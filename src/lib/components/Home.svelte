@@ -520,14 +520,18 @@
   }
   .tab-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    column-gap: 10px;
   }
   .tab-pick {
-    flex: 1;
+    flex: 1 0 150px;
   }
   .tab-actions {
-    padding-right: 10px;
+    flex-wrap: wrap;
+    row-gap: 6px;
+    min-width: 0;
+    padding: 0 10px 0 12px;
   }
   .btn.icon-only {
     padding: 0 9px;

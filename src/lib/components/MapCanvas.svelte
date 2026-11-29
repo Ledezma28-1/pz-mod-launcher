@@ -4,7 +4,8 @@
   import Maximize from '@lucide/svelte/icons/maximize';
   import { onMount, type Snippet } from 'svelte';
   import { inTauri } from '../api';
-  import { t } from '../i18n.svelte';
+  import { i18n, t } from '../i18n.svelte';
+  import { mapBase } from '../os';
   import { MAP_COLORS, TileCache, cellAt, cellRect, fit, fitSquares, levelFor, moveFocus, visibleTiles, zoomAt, CELL, type View } from '../map-view';
   import type { Cell, MapInfo, MapsView, PyramidInfo } from '../types';
 
@@ -36,7 +37,7 @@
     tip: Snippet<[Cell]>;
   } = $props();
 
-  const TILE_BASE = 'http://pzmap.localhost/';
+  const TILE_BASE = $derived(mapBase(i18n.os));
   const tiles = new TileCache(200);
   const pending = new Set<string>();
 

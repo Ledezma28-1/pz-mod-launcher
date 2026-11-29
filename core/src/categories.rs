@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -161,13 +161,8 @@ pub struct FileRule {
     pub category: Option<ModCategory>,
 }
 
-pub fn rules_file() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE").map(|h| {
-        PathBuf::from(h)
-            .join("Zomboid")
-            .join("Lua")
-            .join("sorting_rules.txt")
-    })
+pub fn rules_file(user_folder: &Path) -> PathBuf {
+    user_folder.join("Lua").join("sorting_rules.txt")
 }
 
 pub fn read_rules(text: &str) -> BTreeMap<String, FileRule> {
@@ -307,9 +302,9 @@ pub fn plan_order<'a>(
     (options, by_mod)
 }
 
-pub fn user_rules() -> BTreeMap<String, FileRule> {
-    rules_file()
-        .and_then(|p| std::fs::read_to_string(p).ok())
+pub fn user_rules(user_folder: Option<&Path>) -> BTreeMap<String, FileRule> {
+    user_folder
+        .and_then(|z| std::fs::read_to_string(rules_file(z)).ok())
         .map(|t| read_rules(&t))
         .unwrap_or_default()
 }

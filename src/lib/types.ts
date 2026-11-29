@@ -21,6 +21,8 @@ export interface Environment {
     ref_json: boolean;
     ref_bat: boolean;
     ref_steam: string[];
+    /** How ZombieBuddy is named in the launch options (-agentlib:zbNative, or -javaagent on Linux). */
+    agent: string;
     warning: string | null;
   };
   modifications: string[];

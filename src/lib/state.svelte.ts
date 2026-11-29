@@ -1,6 +1,6 @@
 
 import { onConsole, onChangedMods, onSession, onViewProgress, api, inTauri, message } from './api';
-import { fixMod, t, type Key } from './i18n.svelte';
+import { fixMod, i18n, t, type Key } from './i18n.svelte';
 import { steam } from './steam.svelte';
 import { channelOf, shouldInstall, updateToNotify, type Channel } from './zb-flow';
 import { PALETTES, type Palette } from './palettes';
@@ -135,6 +135,7 @@ class State {
   async loadEnvironment() {
     this.loadingEnvironment = true;
     this.errorEnvironment = null;
+    i18n.os = await api.osName().catch(() => 'windows' as const);
     try {
       this.environment = await api.environment();
       await this.loadProfiles();

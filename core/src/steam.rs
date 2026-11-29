@@ -5,32 +5,12 @@ use std::path::{Path, PathBuf};
 use crate::vdf::{self, Value};
 use crate::{CoreResult, Error};
 
+pub fn steam_folders() -> Vec<PathBuf> {
+    crate::platform::steam_roots()
+}
+
 pub fn steam_folder() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-        let candidates = [
-            (HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
-            (
-                HKEY_LOCAL_MACHINE,
-                r"SOFTWARE\WOW6432Node\Valve\Steam",
-                "InstallPath",
-            ),
-        ];
-        for (root, key, value) in candidates {
-            if let Some(p) = crate::system::log_text(root, key, value) {
-                let p = PathBuf::from(p.replace('/', "\\"));
-                if p.join("steamapps").is_dir() {
-                    return Some(p);
-                }
-            }
-        }
-    }
-    let default_value = PathBuf::from(r"C:\Program Files (x86)\Steam");
-    default_value
-        .join("steamapps")
-        .is_dir()
-        .then_some(default_value)
+    steam_folders().into_iter().next()
 }
 
 fn read_vdf(path: &Path) -> CoreResult<Value> {
@@ -56,8 +36,15 @@ pub fn libraries(steam: &Path) -> Vec<PathBuf> {
 }
 
 fn same(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().to_lowercase().trim_end_matches('\\')
-        == b.to_string_lossy().to_lowercase().trim_end_matches('\\')
+    if let (Ok(x), Ok(y)) = (fs::canonicalize(a), fs::canonicalize(b)) {
+        return x == y;
+    }
+    let text = |p: &Path| {
+        p.to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_string()
+    };
+    crate::platform::same_name(&text(a), &text(b))
 }
 
 #[derive(Debug, Clone, serde::Serialize)]

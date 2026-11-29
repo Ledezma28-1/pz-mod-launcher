@@ -9,7 +9,9 @@
   import { app, SCALE_MAX, SCALE_MIN, type Theme } from '../state.svelte';
   import { steam } from '../steam.svelte';
   import { PALETTES, SWATCH } from '../palettes';
-  import { setLanguage, i18n, t, type Language } from '../i18n.svelte';
+  import { setLanguage, i18n, t, type Key, type Language } from '../i18n.svelte';
+  import { noteOnce, untestedFor } from '../linux-untested';
+  import { issueUrl } from '../update';
   import type { FoldersInfo, MaintenanceInfo, NewProfile, WindowOnPlay } from '../types';
 
   let reading = $state(false);
@@ -74,6 +76,20 @@
   const times = [15, 30, 60, 120, 300, 600];
   const timeText = (s: number) => (s < 60 ? t('settings.seconds', { n: s }) : t('settings.minutes', { n: s / 60 }));
   const windows: WindowOnPlay[] = ['nothing', 'minimize_restore', 'minimize'];
+  const untested = $derived(untestedFor(i18n.os));
+  let minimizeNote = $state(false);
+  const storage = {
+    get: (k: string) => localStorage.getItem(k),
+    set: (k: string, v: string) => localStorage.setItem(k, v),
+  };
+  function chooseWindow(w: WindowOnPlay) {
+    change({ window_on_play: w });
+    if (w !== 'nothing' && noteOnce('minimize', i18n.os, storage)) minimizeNote = true;
+  }
+  function report() {
+    const env = app.environment;
+    api.openUrl(issueUrl(__VERSION__, env?.game.version ?? null, env?.zb.in_game ?? null)).catch((e) => app.notify(message(e), 'error'));
+  }
 
   function size(bytes: number): string {
     const f = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 });
@@ -233,10 +249,11 @@
         <div class="with-help">
           <div class="segmentos" role="radiogroup" aria-label={t('settings.window')} use:arrows={'radio'}>
             {#each windows as w (w)}
-              <button role="radio" aria-checked={s.window_on_play === w} tabindex={s.window_on_play === w ? 0 : -1} onclick={() => change({ window_on_play: w })}>{t(`settings.window.${w}`)}</button>
+              <button role="radio" aria-checked={s.window_on_play === w} tabindex={s.window_on_play === w ? 0 : -1} onclick={() => chooseWindow(w)}>{t(`settings.window.${w}`)}</button>
             {/each}
           </div>
           <p class="help">{t('settings.window_help')}</p>
+          {#if minimizeNote}<p class="help untested-note">{t('untested.note')}</p>{/if}
         </div>
       </div>
       <div class="group">
@@ -413,6 +430,18 @@
         <label class="check-start"><input type="checkbox" checked={app.updateCheck} onchange={(e) => app.setUpdateCheck(e.currentTarget.checked)} />{t('update.check')}</label>
       </div>
     </div>
+    {#if untested.length}
+      <div class="group">
+        <span class="tag">{t('untested.title')}</span>
+        <div class="with-help">
+          <ul class="untested">
+            {#each untested as u (u)}<li>{t(`untested.${u}` as Key)}</li>{/each}
+          </ul>
+          <p class="help">{t('untested.help')}</p>
+          <button class="btn subtle" onclick={report}>{t('help.report')}</button>
+        </div>
+      </div>
+    {/if}
     <div class="group">
       <span class="tag">{t('settings.disclaimer')}</span>
       <div class="row-disclaimer">
@@ -424,6 +453,13 @@
 </section>
 
 <style>
+  .untested {
+    margin: 0 0 6px;
+    padding-left: 18px;
+  }
+  .untested-note {
+    color: var(--warn);
+  }
   .screen {
     height: 100%;
     overflow: auto;

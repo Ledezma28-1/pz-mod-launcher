@@ -16,11 +16,18 @@ pub fn dir_size(path: &Path) -> u64 {
         .sum()
 }
 
-pub fn clear_webview_cache(ebwebview: &Path) -> u64 {
-    let default = ebwebview.join("Default");
-    WEBVIEW_CACHES
-        .iter()
-        .map(|c| default.join(c))
+fn cache_dirs(root: &Path) -> Vec<PathBuf> {
+    if cfg!(windows) {
+        let default = root.join("Default");
+        WEBVIEW_CACHES.iter().map(|c| default.join(c)).collect()
+    } else {
+        vec![root.join("WebKitCache")]
+    }
+}
+
+pub fn clear_webview_cache(root: &Path) -> u64 {
+    cache_dirs(root)
+        .into_iter()
         .filter(|p| p.is_dir())
         .map(|p| {
             let size = dir_size(&p);
@@ -33,12 +40,8 @@ pub fn clear_webview_cache(ebwebview: &Path) -> u64 {
         .sum()
 }
 
-pub fn webview_cache_size(ebwebview: &Path) -> u64 {
-    let default = ebwebview.join("Default");
-    WEBVIEW_CACHES
-        .iter()
-        .map(|c| dir_size(&default.join(c)))
-        .sum()
+pub fn webview_cache_size(root: &Path) -> u64 {
+    cache_dirs(root).iter().map(|p| dir_size(p)).sum()
 }
 
 pub fn old_logs(folder: &Path, today: &str) -> Vec<PathBuf> {

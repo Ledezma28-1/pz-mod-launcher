@@ -23,6 +23,7 @@ const environment: Environment = {
     ref_json: true,
     ref_bat: true,
     ref_steam: new URLSearchParams(location.search).get('zbsteam') === '0' ? [] : ['1848419510'],
+    agent: '-agentlib:zbNative',
     warning: new URLSearchParams(location.search).get('zbwarn') ? 'ZombieBuddy 2.3.2 no carga mods Java en 42.21: actualízalo.' : null,
   },
   modifications: ['ProjectZomboid64.json: -agentlib:zbNative', 'ProjectZomboid64.bat: -agentlib:zbNative'],
@@ -618,6 +619,8 @@ export async function demo<T>(cmd: string, args: Record<string, unknown>): Promi
   switch (cmd) {
     case 'environment':
       return r(environment);
+    case 'os_name':
+      return r(new URLSearchParams(location.search).get('os') === 'linux' ? 'linux' : 'windows');
     case 'steam_profile':
       return r(state === 'nosteam' ? null : { steamid: '76561199808685238', name: 'Superviviente', minutes: 18_760, last_played: Math.floor(Date.now() / 1000) - 86_400 * 2, avatar: null });
     case 'profiles':

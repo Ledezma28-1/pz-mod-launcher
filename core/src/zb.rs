@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::class_file;
+use crate::game::Depot;
 use crate::modinfo::{JavaCandidate, ModInfo};
 use crate::mods::{Layout, ScannedMod};
 
@@ -392,6 +393,23 @@ pub const GAME_FILES: [&str; 4] = [
     "ZombieBuddy.jar.bak",
 ];
 
+/// Windows (and Proton, which runs the Windows game) also the `zbNative.dll` loader.
+pub fn files_of(depot: Depot) -> &'static [&'static str] {
+    match depot {
+        Depot::LinuxNative => &["ZombieBuddy.jar"],
+        Depot::Windows | Depot::Proton => &["ZombieBuddy.jar", "zbNative.dll"],
+    }
+}
+
+/// The file the launch argument loads: `zbNative.dll` (`-agentlib:zbNative`) or, on Linux,
+/// `ZombieBuddy.jar` (`-javaagent`). While anything names it, it is never deleted.
+pub fn loader_of(depot: Depot) -> &'static str {
+    match depot {
+        Depot::LinuxNative => "ZombieBuddy.jar",
+        Depot::Windows | Depot::Proton => "zbNative.dll",
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ZbInstall {
     pub copy: PathBuf,
@@ -402,23 +420,24 @@ pub struct ZbInstall {
 /// `ZombieBuddy.jar.new`: `zbNative.dll` would apply it and overwrite the new JAR.
 pub fn install(
     game: &Path,
+    depot: Depot,
     libs: &Path,
     backups: &Path,
     check_game: bool,
 ) -> crate::CoreResult<ZbInstall> {
     use crate::{Error, backups as cp, system};
     use std::fs;
-    if check_game && !system::game_processes().is_empty() {
+    if check_game && !crate::platform::game_processes().is_empty() {
         return Err(Error::Backup(
             "el juego está abierto: ciérralo antes de instalar ZombieBuddy".into(),
         ));
     }
-    for f in ["ZombieBuddy.jar", "zbNative.dll"] {
+    for f in files_of(depot) {
         if !libs.join(f).is_file() {
             return Err(Error::NotFound(format!("{f} en {}", libs.display())));
         }
     }
-    for f in ["ZombieBuddy.jar", "zbNative.dll"] {
+    for f in files_of(depot) {
         let tmp = game.join(format!("{f}.pzmm-tmp"));
         if tmp.is_file() {
             fs::remove_file(&tmp).map_err(Error::io(&tmp))?;
@@ -430,7 +449,7 @@ pub fn install(
     cp::create(game, &rels, &copy, "instalar o actualizar ZombieBuddy")?;
 
     let step = || -> crate::CoreResult<()> {
-        for f in ["ZombieBuddy.jar", "zbNative.dll"] {
+        for f in files_of(depot) {
             let (origin, target) = (libs.join(f), game.join(f));
             if target.is_file() && cp::sha256(&target)? == cp::sha256(&origin)? {
                 continue;
@@ -479,7 +498,6 @@ pub fn install(
 pub struct References {
     pub json: bool,
     pub bat: bool,
-    /// Steam users with `-agentlib:zbNative` in their launch options.
     pub steam: Vec<String>,
 }
 
@@ -489,22 +507,51 @@ impl References {
     }
 }
 
-fn is_agent_zb(a: &str) -> bool {
-    a.trim()
-        .to_ascii_lowercase()
-        .starts_with("-agentlib:zbnative")
+/// How ZB is loaded, as the user writes it: `-agentlib:zbNative` or, on Linux,
+/// `-javaagent:ZombieBuddy.jar`.
+pub fn agent_of(depot: Depot) -> &'static str {
+    match depot {
+        Depot::LinuxNative => "-javaagent:ZombieBuddy.jar",
+        Depot::Windows | Depot::Proton => "-agentlib:zbNative",
+    }
 }
 
-pub fn references(game: &Path, steam: Option<&Path>) -> References {
+/// `a` loads ZB: `-agentlib:zbNative…`, or on Linux a `-javaagent:` whose JAR is `ZombieBuddy.jar`
+/// (relative or absolute, with or without options).
+fn is_agent_zb(a: &str, depot: Depot) -> bool {
+    let a = a.trim().to_ascii_lowercase();
+    match depot {
+        Depot::Windows | Depot::Proton => a.starts_with("-agentlib:zbnative"),
+        Depot::LinuxNative => a.strip_prefix("-javaagent:").is_some_and(|rest| {
+            let jar = rest
+                .split('=')
+                .next()
+                .unwrap_or(rest)
+                .trim_matches(['"', '\'']);
+            Path::new(jar)
+                .file_name()
+                .is_some_and(|n| n == "zombiebuddy.jar")
+        }),
+    }
+}
+
+pub fn references(game: &Path, depot: Depot, steam: Option<&Path>) -> References {
     let json = std::fs::read_to_string(game.join("ProjectZomboid64.json"))
-        .map(|t| t.to_ascii_lowercase().contains("-agentlib:zbnative"))
+        .map(|t| match depot {
+            Depot::Windows | Depot::Proton => t.to_ascii_lowercase().contains("-agentlib:zbnative"),
+            Depot::LinuxNative => t
+                .split('"')
+                .skip(1)
+                .step_by(2)
+                .any(|a| is_agent_zb(a, depot)),
+        })
         .unwrap_or(false);
     let bat = std::fs::read_to_string(game.join("ProjectZomboid64.bat"))
         .map(|t| {
             t.lines().any(|l| {
                 let l = l.trim().to_ascii_lowercase();
                 l.strip_prefix("set _java_options=")
-                    .is_some_and(|v| v.split_whitespace().any(is_agent_zb))
+                    .is_some_and(|v| v.split_whitespace().any(|a| is_agent_zb(a, depot)))
             })
         })
         .unwrap_or(false);
@@ -512,7 +559,15 @@ pub fn references(game: &Path, steam: Option<&Path>) -> References {
         .map(|s| {
             crate::steam::launch_options(s, crate::PZ_APP_ID)
                 .into_iter()
-                .filter(|(_, o)| o.split_whitespace().any(is_agent_zb))
+                .filter(|(_, o)| match depot {
+                    Depot::Windows | Depot::Proton => {
+                        o.split_whitespace().any(|a| is_agent_zb(a, depot))
+                    }
+                    Depot::LinuxNative => {
+                        let o = o.to_ascii_lowercase();
+                        o.contains("-javaagent:") && o.contains("zombiebuddy.jar")
+                    }
+                })
                 .map(|(u, _)| u)
                 .collect()
         })
@@ -520,16 +575,30 @@ pub fn references(game: &Path, steam: Option<&Path>) -> References {
     References { json, bat, steam }
 }
 
-/// Removes from the JSON only the `"-agentlib:zbNative…"` entries (the official installer rewrites it whole and
-/// loses fields). `None` if there was none or the result is not valid JSON.
-pub fn remove_from_json(text: &str) -> Option<String> {
+fn first_agent(t: &str, depot: Depot) -> Option<usize> {
+    match depot {
+        Depot::Windows | Depot::Proton => t.to_ascii_lowercase().find("\"-agentlib:zbnative"),
+        Depot::LinuxNative => {
+            let mut at = 0;
+            loop {
+                let ini = at + t[at..].find('"')?;
+                let close = ini + 1 + t[ini + 1..].find('"')?;
+                if is_agent_zb(&t[ini + 1..close], depot) {
+                    return Some(ini);
+                }
+                at = close + 1;
+            }
+        }
+    }
+}
+
+/// Removes from the JSON only the entries that load ZB (`-agentlib:zbNative…` or, on Linux, ZB's
+/// `-javaagent`; the official installer rewrites it whole and loses fields). `None` if there was
+/// none or the result is not valid JSON.
+pub fn remove_from_json(text: &str, depot: Depot) -> Option<String> {
     let mut t = text.to_string();
     let mut changed = false;
-    loop {
-        let low = t.to_ascii_lowercase();
-        let Some(ini) = low.find("\"-agentlib:zbnative") else {
-            break;
-        };
+    while let Some(ini) = first_agent(&t, depot) {
         let end = ini + 1 + t[ini + 1..].find('"')? + 1;
         let tail = t[end..].trim_start();
         let (from, to) = if tail.starts_with(',') {
@@ -563,10 +632,12 @@ pub fn remove_from_bat(text: &str) -> Option<String> {
             let (body, cr) = l.strip_suffix('\r').map_or((l, ""), |c| (c, "\r"));
             let indent = &body[..body.len() - body.trim_start().len()];
             match body.trim_start().strip_prefix("SET _JAVA_OPTIONS=") {
-                Some(v) if v.split_whitespace().any(is_agent_zb) => {
+                Some(v) if v.split_whitespace().any(|a| is_agent_zb(a, Depot::Windows)) => {
                     changed = true;
-                    let rest: Vec<&str> =
-                        v.split_whitespace().filter(|a| !is_agent_zb(a)).collect();
+                    let rest: Vec<&str> = v
+                        .split_whitespace()
+                        .filter(|a| !is_agent_zb(a, Depot::Windows))
+                        .collect();
                     format!("{indent}SET _JAVA_OPTIONS={}{cr}", rest.join(" "))
                 }
                 _ => l.to_string(),
@@ -576,9 +647,9 @@ pub fn remove_from_bat(text: &str) -> Option<String> {
     changed.then(|| lines.join("\n"))
 }
 
-/// Steam still names it in its options it does nothing: without `zbNative.dll` the game would not start.
 pub fn uninstall(
     game: &Path,
+    depot: Depot,
     backups: &Path,
     steam: Option<&Path>,
     remove_references: bool,
@@ -586,23 +657,30 @@ pub fn uninstall(
 ) -> crate::CoreResult<PathBuf> {
     use crate::{Error, backups as cp, profiles::write_atomic, system};
     use std::fs;
-    if check_game && !system::game_processes().is_empty() {
+    if check_game && !crate::platform::game_processes().is_empty() {
         return Err(Error::Backup(
             "el juego está abierto: ciérralo antes".into(),
         ));
     }
-    let refs = references(game, steam);
+    let refs = references(game, depot, steam);
     if !refs.steam.is_empty() {
         return Err(Error::Backup(format!(
-            "las opciones de lanzamiento de Steam (usuario {}) tienen -agentlib:zbNative: quítalo en Steam \
+            "las opciones de lanzamiento de Steam (usuario {}) tienen {}: quítalo en Steam \
              (Propiedades del juego > Opciones de lanzamiento) antes de desinstalar",
-            refs.steam.join(", ")
+            refs.steam.join(", "),
+            match depot {
+                Depot::LinuxNative => "un -javaagent con ZombieBuddy.jar",
+                Depot::Windows | Depot::Proton => agent_of(depot),
+            }
         )));
     }
+    let linux = depot == Depot::LinuxNative;
     if (refs.json || refs.bat) && !remove_references {
-        return Err(Error::Backup(
-            "ProjectZomboid64.json o .bat cargan zbNative: hay que quitarlo de ahí también".into(),
-        ));
+        return Err(Error::Backup(if linux {
+            "ProjectZomboid64.json carga ZombieBuddy.jar: hay que quitarlo de ahí también".into()
+        } else {
+            "ProjectZomboid64.json o .bat cargan zbNative: hay que quitarlo de ahí también".into()
+        }));
     }
     let mut rels: Vec<String> = GAME_FILES.iter().map(|s| s.to_string()).collect();
     rels.push("ProjectZomboid64.json".into());
@@ -615,7 +693,7 @@ pub fn uninstall(
     let step = || -> crate::CoreResult<()> {
         let json = game.join("ProjectZomboid64.json");
         if let Ok(t) = fs::read_to_string(&json)
-            && let Some(n) = remove_from_json(&t)
+            && let Some(n) = remove_from_json(&t, depot)
         {
             write_atomic(&json, &n)?;
         }
@@ -625,12 +703,13 @@ pub fn uninstall(
         {
             write_atomic(&bat, &n)?;
         }
-        // never delete zbNative.dll while the JSON or .bat still load it (the edit may have failed)
-        let left = references(game, None);
+        let left = references(game, depot, None);
         if left.json || left.bat {
-            return Err(Error::Backup(
-                "ProjectZomboid64.json o .bat siguen cargando zbNative y no se pudo quitar".into(),
-            ));
+            return Err(Error::Backup(if linux {
+                "ProjectZomboid64.json sigue cargando ZombieBuddy.jar y no se pudo quitar".into()
+            } else {
+                "ProjectZomboid64.json o .bat siguen cargando zbNative y no se pudo quitar".into()
+            }));
         }
         for f in GAME_FILES {
             let p = game.join(f);
@@ -655,9 +734,12 @@ pub fn uninstall(
     Ok(copy)
 }
 
-/// Refuses to restore a backup that would delete `zbNative.dll` (taken before ZB was installed)
-/// while the JSON, the `.bat` or Steam still load it, or a backup of another game folder.
-pub fn check_restore(copy: &Path, game: &Path, steam: Option<&Path>) -> crate::CoreResult<()> {
+pub fn check_restore(
+    copy: &Path,
+    game: &Path,
+    depot: Depot,
+    steam: Option<&Path>,
+) -> crate::CoreResult<()> {
     use crate::Error;
     let m = crate::backups::read(copy)?;
     let norm = |p: &Path| {
@@ -670,16 +752,20 @@ pub fn check_restore(copy: &Path, game: &Path, steam: Option<&Path>) -> crate::C
             "esa copia es de otra carpeta del juego".into(),
         ));
     }
-    let deletes_dll = m
+    let loader = loader_of(depot);
+    let deletes_loader = m
         .files
         .iter()
-        .any(|e| e.sha256.is_none() && e.path.eq_ignore_ascii_case("zbNative.dll"))
-        && game.join("zbNative.dll").is_file();
-    if deletes_dll && references(game, steam).any() {
-        return Err(Error::Backup(
+        .any(|e| e.sha256.is_none() && e.path.eq_ignore_ascii_case(loader))
+        && game.join(loader).is_file();
+    if deletes_loader && references(game, depot, steam).any() {
+        return Err(Error::Backup(if depot == Depot::LinuxNative {
+            "restaurar borraría ZombieBuddy.jar y el juego todavía lo carga (-javaagent:ZombieBuddy.jar): desinstala ZombieBuddy en su lugar"
+                .into()
+        } else {
             "restaurar borraría zbNative.dll y el juego todavía la carga (-agentlib:zbNative): desinstala ZombieBuddy en su lugar"
-                .into(),
-        ));
+                .into()
+        }));
     }
     Ok(())
 }
@@ -688,8 +774,8 @@ pub fn steam_workshop_url(id: u64) -> String {
     format!("steam://url/CommunityFilePage/{id}")
 }
 
-pub fn config_folder() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".zombie_buddy"))
+pub fn config_folder(user_home: &Path) -> PathBuf {
+    user_home.join(".zombie_buddy")
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -44,3 +44,32 @@ pub fn relative(base: &Path, path: &Path) -> Option<String> {
             .join("/"),
     )
 }
+
+pub fn on_disk(base: &Path, rel: &str) -> PathBuf {
+    let plain = base.join(rel);
+    if cfg!(windows) || plain.exists() {
+        return plain;
+    }
+    let mut at = base.to_path_buf();
+    for part in rel.split('/') {
+        let exact = at.join(part);
+        let next = if exact.exists() {
+            Some(exact)
+        } else {
+            std::fs::read_dir(&at).ok().and_then(|it| {
+                it.flatten()
+                    .find(|e| e.file_name().to_string_lossy().to_lowercase() == part)
+                    .map(|e| e.path())
+            })
+        };
+        match next {
+            Some(p) => at = p,
+            None => return plain,
+        }
+    }
+    at
+}
+
+pub fn wine_path(path: &Path) -> String {
+    format!("Z:{}", path.display().to_string().replace('\\', "/"))
+}

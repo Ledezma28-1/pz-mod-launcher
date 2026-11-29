@@ -3,7 +3,6 @@ mod logging;
 mod maps_view;
 
 use std::path::PathBuf;
-use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -59,30 +58,21 @@ fn signature_count(p: &Profile, vis: &Arc<Vec<ScannedMod>>) -> SignatureCount {
 
 struct Session {
     profile: String,
-    child: Child,
+    game: launch::Running,
     start: Instant,
     before: Option<(Vec<PathBuf>, pzmm_core::integrity::Snapshot)>,
     pid: u32,
     cache: PathBuf,
     stopped_by_user: bool,
     launched_at: SystemTime,
+    zb: bool,
 }
 
 fn watched(j: &Game) -> Vec<PathBuf> {
-    let mut v = vec![j.folder.clone()];
-    if let Some(h) = std::env::var_os("USERPROFILE") {
-        v.push(PathBuf::from(&h).join("Zomboid"));
-        v.push(PathBuf::from(&h).join(".zombie_buddy"));
-    }
-    v.retain(|c| c.is_dir());
-    v
+    pzmm_core::integrity::session_folders(j)
 }
 
 const INTEGRITY_LIMITS: [(&str, usize); 1] = [("Saves", 3)];
-
-fn expected_change(folder: &std::path::Path, rel: &str) -> bool {
-    folder.ends_with(".zombie_buddy") && rel == "authors.json"
-}
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -100,9 +90,9 @@ fn store() -> R<ProfileStore> {
 }
 
 fn app_data(name: &str) -> R<PathBuf> {
-    std::env::var_os("APPDATA")
-        .map(|a| PathBuf::from(a).join("PZModManager").join(name))
-        .ok_or_else(|| "no se encuentra %APPDATA%".to_string())
+    pzmm_core::platform::config_dir()
+        .map(|d| d.join(name))
+        .ok_or_else(|| NO_DATA_FOLDER.to_string())
 }
 
 fn settings_file() -> R<PathBuf> {
@@ -146,13 +136,20 @@ fn chosen_game_file() -> Option<PathBuf> {
     app_data("juego.txt").ok()
 }
 
+fn saved_game_folder(text: &str) -> Option<PathBuf> {
+    let p = PathBuf::from(text.trim());
+    if p.as_os_str().is_empty() {
+        return None;
+    }
+    game::depot_of(&p).map(|(_, folder)| folder)
+}
+
 fn game(e: &AppState) -> R<Game> {
     let mut g = lock(&e.game);
     if g.is_none() {
         let chosen = chosen_game_file()
             .and_then(|f| std::fs::read_to_string(f).ok())
-            .map(|s| PathBuf::from(s.trim()))
-            .filter(|p| p.join("projectzomboid.jar").is_file());
+            .and_then(|s| saved_game_folder(&s));
         let j = match chosen {
             Some(c) => game::from_folder(&c),
             None => game::detect(),
@@ -184,8 +181,40 @@ fn folders_info(app: AppHandle) -> R<FoldersInfo> {
 
 const APP_ID: &str = "dev.pzmodmanager.app";
 
+#[cfg(windows)]
 fn webview_dir() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join(APP_ID).join("EBWebView"))
+}
+
+#[cfg(not(windows))]
+fn webview_dir() -> Option<PathBuf> {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| pzmm_core::platform::home_dir().map(|h| h.join(".local").join("share")))?;
+    Some(data.join(APP_ID))
+}
+
+fn end_lines(
+    success: Option<bool>,
+    stopped_by_user: bool,
+    recent: &std::collections::VecDeque<String>,
+) -> Vec<String> {
+    match success {
+        Some(false) if !stopped_by_user => recent.iter().cloned().collect(),
+        _ => Vec::new(),
+    }
+}
+
+const NO_DATA_FOLDER: &str = if cfg!(windows) {
+    "no se encuentra %APPDATA%"
+} else {
+    "no se encuentra la carpeta de configuración (~/.config)"
+};
+
+#[tauri::command]
+fn os_name() -> &'static str {
+    if cfg!(windows) { "windows" } else { "linux" }
 }
 
 fn clear_webview_if_pending(s: &mut AppSettings) {
@@ -313,13 +342,15 @@ async fn choose_game(app: AppHandle, path: String) -> R<()> {
                 .is_some(),
         )?;
         let folder = PathBuf::from(path.trim().trim_matches('"'));
-        game::from_folder(&folder).map_err(|_| {
-            format!(
-                "{} no parece la carpeta de Project Zomboid: falta projectzomboid.jar",
-                folder.display()
-            )
-        })?;
-        let f = chosen_game_file().ok_or("no se encuentra %APPDATA%")?;
+        let folder = game::from_folder(&folder)
+            .map_err(|_| {
+                format!(
+                    "{} no parece la carpeta de Project Zomboid: falta projectzomboid.jar",
+                    folder.display()
+                )
+            })?
+            .folder;
+        let f = chosen_game_file().ok_or(NO_DATA_FOLDER)?;
         if let Some(d) = f.parent() {
             std::fs::create_dir_all(d).map_err(err)?;
         }
@@ -341,8 +372,8 @@ fn version_of(j: &Game) -> Version {
         .unwrap_or(Version::new(42, 0))
 }
 
-fn user_mods_folder() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Zomboid").join("mods"))
+fn user_mods_folder(j: Option<&Game>) -> Option<PathBuf> {
+    pzmm_core::game::user_folder_of(j).map(|z| z.join("mods"))
 }
 
 fn profile_mods(e: &AppState, id: &str) -> R<Arc<Vec<ScannedMod>>> {
@@ -399,7 +430,7 @@ fn visible_mods(e: &AppState, force: bool) -> R<Arc<Vec<ScannedMod>>> {
             .iter()
             .filter(|m| matches!(m.source, mods::Source::Workshop { id } if keep(id)))
             .count();
-        if let Some(local_dir) = user_mods_folder() {
+        if let Some(local_dir) = user_mods_folder(Some(&j)) {
             all.extend(mods::scan_folder(
                 &local_dir,
                 mods::Source::Local,
@@ -507,13 +538,8 @@ async fn profile_create(app: AppHandle, name: String, do_import: bool) -> R<Prof
         if do_import {
             let e = app.state::<AppState>();
             let vis = visible_mods(&e, false)?;
-            let path = std::env::var_os("USERPROFILE")
-                .map(|h| {
-                    PathBuf::from(h)
-                        .join("Zomboid")
-                        .join("mods")
-                        .join("default.txt")
-                })
+            let path = user_mods_folder(game(&e).ok().as_ref())
+                .map(|m| m.join("default.txt"))
                 .ok_or("no se encuentra la carpeta del usuario")?;
             if let Ok(l) = pzmm_core::mod_list::ModList::read_file(&path) {
                 p.mods = profiles::entries_from(&l, |id| {
@@ -605,7 +631,10 @@ fn game_list_of(id: &str) -> R<Option<pzmm_core::mod_list::ModList>> {
 
 fn no_game_open(app: &AppHandle) -> R<()> {
     let e = app.state::<AppState>();
-    if lock(&e.session).is_some() || !pzmm_core::system::game_processes().is_empty() {
+    if lock(&e.session).is_some()
+        || starting_profile().is_some()
+        || !pzmm_core::platform::game_processes().is_empty()
+    {
         return Err("cierra el juego antes de cambiar la lista".into());
     }
     Ok(())
@@ -866,7 +895,9 @@ async fn sections_from_categories(
             .iter()
             .map(|x| (x.id.as_str(), x.enabled, x.found))
             .collect();
-        let rules = pzmm_core::categories::user_rules();
+        let rules = pzmm_core::categories::user_rules(
+            pzmm_core::game::user_folder_of(game(&e).ok().as_ref()).as_deref(),
+        );
         let (_, info) = pzmm_core::categories::plan_order(&list, &rules, &p.accepted_overrides);
         let entries: Vec<_> = resolved.iter().map(|x| x.order_entry()).collect();
         let edges = pzmm_core::order::edges(&entries);
@@ -1018,7 +1049,7 @@ fn context<'a>(
     p: &Profile,
     media: &'a std::collections::BTreeSet<String>,
 ) -> Context<'a> {
-    let cfg = zb::config_folder();
+    let cfg = j.user_home().map(|h| zb::config_folder(&h));
     Context {
         game: version_of(j),
         game_files: Some(media),
@@ -1191,7 +1222,9 @@ async fn profile_sort(
         let mut p = a.load(&id).map_err(err)?;
         let resolved = conflicts::profile_entries(&p, &vis);
         let entries: Vec<order::Entry> = resolved.iter().map(|x| x.order_entry()).collect();
-        let rules = pzmm_core::categories::user_rules();
+        let rules = pzmm_core::categories::user_rules(
+            pzmm_core::game::user_folder_of(game(&e).ok().as_ref()).as_deref(),
+        );
         let list: Vec<(&str, bool, Option<&ScannedMod>)> = resolved
             .iter()
             .map(|x| (x.id.as_str(), x.enabled, x.found))
@@ -1289,7 +1322,10 @@ fn watch_mods(app: AppHandle) {
                         .join(format!("appworkshop_{PZ_APP_ID}.acf")),
                 );
             }
-            if let Some(local) = user_mods_folder() {
+            let j = app
+                .try_state::<AppState>()
+                .and_then(|e| e.game.lock().ok().and_then(|g| g.clone()));
+            if let Some(local) = user_mods_folder(j.as_ref()) {
                 paths.push(local.clone());
                 for m in std::fs::read_dir(&local).into_iter().flatten().flatten() {
                     let dir = m.path();
@@ -1368,22 +1404,33 @@ async fn mod_details(app: AppHandle, key: String) -> R<ModDetails> {
     .await
 }
 
+static STARTING: Mutex<Option<String>> = Mutex::new(None);
+static CANCEL_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn starting_profile() -> Option<String> {
+    lock(&STARTING).clone()
+}
+
 #[tauri::command]
 async fn launch(app: AppHandle, id: String) -> R<u32> {
     in_thread(move || {
-        static LAUNCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         struct Launching;
         impl Drop for Launching {
             fn drop(&mut self) {
-                LAUNCHING.store(false, std::sync::atomic::Ordering::SeqCst);
+                *lock(&STARTING) = None;
             }
         }
-        if LAUNCHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            return Err("el juego ya está arrancando".into());
+        {
+            let mut s = lock(&STARTING);
+            if s.is_some() {
+                return Err("el juego ya está arrancando".into());
+            }
+            *s = Some(id.clone());
         }
+        CANCEL_START.store(false, std::sync::atomic::Ordering::SeqCst);
         let _launching = Launching;
         let e = app.state::<AppState>();
-        if lock(&e.session).is_some() || !pzmm_core::system::game_processes().is_empty() {
+        if lock(&e.session).is_some() || !pzmm_core::platform::game_processes().is_empty() {
             return Err("el juego ya está abierto".into());
         }
         let j = game(&e)?;
@@ -1391,8 +1438,7 @@ async fn launch(app: AppHandle, id: String) -> R<u32> {
         let a = store()?;
         let p = a.load(&id).map_err(err)?;
         let cache = a.cache(&p.id);
-        let options = std::env::var_os("USERPROFILE")
-            .map(|h| PathBuf::from(h).join("Zomboid").join("options.ini"));
+        let options = j.user_folder().map(|z| z.join("options.ini"));
         profiles::prepare_cache(&cache, &p, options.as_deref()).map_err(err)?;
         if p.launch.probe {
             let media = game_media(&e)?;
@@ -1426,7 +1472,7 @@ async fn launch(app: AppHandle, id: String) -> R<u32> {
             "no" => false,
             _ => has_java,
         };
-        if use_zb && !j.folder.join("zbNative.dll").is_file() {
+        if use_zb && !j.folder.join(zb::loader_of(j.depot)).is_file() {
             return Err("este perfil usa mods Java y ZombieBuddy no está instalado".into());
         }
         let zb_opts = use_zb.then(|| launch::ZbOptions {
@@ -1450,17 +1496,18 @@ async fn launch(app: AppHandle, id: String) -> R<u32> {
                 .map_or(0, |b| b.folders.values().map(|m| m.len()).sum::<usize>()),
             t0.elapsed()
         ));
-        let child = launch::launch(&line).map_err(err)?;
-        let pid = child.id();
+        let game = launch::launch(&line, &CANCEL_START).map_err(err)?;
+        let pid = game.id();
         *lock(&e.session) = Some(Session {
             profile: id.clone(),
-            child,
+            game,
             start: Instant::now(),
             before: before.map(|b| (folders, b)),
             pid,
             cache: cache.clone(),
             stopped_by_user: false,
             launched_at: SystemTime::now() - Duration::from_secs(2),
+            zb: use_zb,
         });
         watch(app.clone(), cache.join("console.txt"), active.len());
         window_on_play(&app, true);
@@ -1551,21 +1598,23 @@ fn watch(app: AppHandle, console: PathBuf, requested: usize) {
             }
             let Ok(mut g) = e.session.lock() else { return };
             let Some(session) = g.as_mut() else { return };
-            let exit = session.child.try_wait().ok().flatten();
+            let exit = session.game.ended();
             if exit.is_none() && back % 2 == 1 {
                 continue;
             }
+            let code_known = session.game.code_known();
             let mut state = SessionState {
                 profile: session.profile.clone(),
                 seconds: session.start.elapsed().as_secs(),
                 requested,
                 loaded,
                 finished: exit.is_some(),
-                code: exit.and_then(|s| s.code()),
-                recent_lines: match exit {
-                    Some(s) if !s.success() => recent_lines.iter().cloned().collect(),
-                    _ => Vec::new(),
-                },
+                code: exit.flatten(),
+                recent_lines: end_lines(
+                    exit.filter(|_| code_known).map(|code| code == Some(0)),
+                    session.stopped_by_user,
+                    &recent_lines,
+                ),
                 integrity: None,
                 integrity_skipped: false,
                 diagnosis: None,
@@ -1587,6 +1636,7 @@ fn watch(app: AppHandle, console: PathBuf, requested: usize) {
                     },
                 );
             }
+            let zb_used = ended.as_ref().is_some_and(|s| s.zb);
             let (before, ended) = match ended {
                 Some(s) => (
                     s.before,
@@ -1597,14 +1647,24 @@ fn watch(app: AppHandle, console: PathBuf, requested: usize) {
             state.integrity_skipped = ended.is_some() && before.is_none();
             if let Some((folders, before)) = before {
                 let after = pzmm_core::integrity::take_with_limits(&folders, &INTEGRITY_LIMITS);
-                let diff = pzmm_core::integrity::compare(&before, &after);
+                let (diff, zb_own) = pzmm_core::integrity::without_zb_update(
+                    pzmm_core::integrity::compare(&before, &after),
+                    &before,
+                    &after,
+                );
+                for (c, r) in &zb_own {
+                    logging::info(&format!(
+                        "integridad: ZombieBuddy se actualizó a sí mismo: {}/{r}",
+                        c.display()
+                    ));
+                }
                 let all: Vec<String> = diff
                     .added
                     .iter()
                     .map(|x| ("nuevo", x))
                     .chain(diff.deleted.iter().map(|x| ("borrado", x)))
                     .chain(diff.changed.iter().map(|x| ("cambiado", x)))
-                    .filter(|(_, (c, r))| !expected_change(c, r))
+                    .filter(|(_, (c, r))| !pzmm_core::integrity::declared(c, r, zb_used))
                     .map(|(q, (c, r))| format!("{q}: {}/{r}", c.display()))
                     .collect();
                 for x in &all {
@@ -1627,6 +1687,7 @@ fn watch(app: AppHandle, console: PathBuf, requested: usize) {
                     stopped,
                     since,
                     code: state.code,
+                    code_known,
                 };
                 state.diagnosis = diagnose(&app, &id, &cache, &ended)
                     .map_err(|e| logging::error(&format!("diagnóstico: {e}")))
@@ -1644,6 +1705,7 @@ struct Ended {
     stopped: bool,
     since: SystemTime,
     code: Option<i32>,
+    code_known: bool,
 }
 
 fn find_crash_report(cache: &std::path::Path, pid: u32, since: SystemTime) -> Option<PathBuf> {
@@ -1928,7 +1990,11 @@ fn diagnose(app: &AppHandle, id: &str, cache: &std::path::Path, ended: &Ended) -
             Some((m.id()?.to_string(), classes))
         })
         .collect();
-    let end = diagnosis::classify_end(ended.code, ended.stopped, crash.as_ref(), &text, loaded_all);
+    let end = if ended.code_known {
+        diagnosis::classify_end(ended.code, ended.stopped, crash.as_ref(), &text, loaded_all)
+    } else {
+        diagnosis::classify_end_unknown_code(ended.stopped, crash.as_ref(), &text, loaded_all)
+    };
     let version = j.version.as_ref().map(|v| v.text()).unwrap_or_default();
     let zb = zb::jar_version(&j.folder.join("ZombieBuddy.jar"));
     let workshop = j
@@ -1994,11 +2060,8 @@ fn diagnose(app: &AppHandle, id: &str, cache: &std::path::Path, ended: &Ended) -
             (x.id.clone(), ws)
         })
         .collect();
-    let user = std::env::var_os("USERPROFILE").and_then(|h| {
-        PathBuf::from(h)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-    });
+    let user = pzmm_core::platform::home_dir()
+        .and_then(|h| h.file_name().map(|n| n.to_string_lossy().into_owned()));
     let report = diagnosis::report_text(&diagnosis::ReportInput {
         game_version: &version,
         zb_version: zb.as_deref(),
@@ -2141,7 +2204,13 @@ fn not_playing(running: Option<&str>, id: &str) -> R<()> {
 fn check_not_playing(app: &AppHandle, id: &str) -> R<()> {
     let e = app.state::<AppState>();
     let g = lock(&e.session);
-    not_playing(g.as_ref().map(|s| s.profile.as_str()), id)
+    let starting = starting_profile();
+    not_playing(
+        g.as_ref()
+            .map(|s| s.profile.as_str())
+            .or(starting.as_deref()),
+        id,
+    )
 }
 
 fn read_bisect(id: &str) -> R<BisectFile> {
@@ -2408,7 +2477,9 @@ fn console_path(id: String) -> R<String> {
 fn session_stop(state: State<AppState>) -> R<()> {
     if let Some(p) = lock(&state.session).as_mut() {
         p.stopped_by_user = true;
-        p.child.kill().map_err(err)?;
+        p.game.kill().map_err(err)?;
+    } else if starting_profile().is_some() {
+        CANCEL_START.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     Ok(())
 }
@@ -2432,7 +2503,8 @@ async fn zb_install(app: AppHandle, channel: String) -> R<String> {
             .into_iter()
             .find(|c| c.workshop_id == id)
             .ok_or("no estás suscrito a ZombieBuddy en el Workshop de ese canal")?;
-        let install = zb::install(&j.folder, &copy.libs, &backups_folder()?, true).map_err(err)?;
+        let install =
+            zb::install(&j.folder, j.depot, &copy.libs, &backups_folder()?, true).map_err(err)?;
         *lock(&e.game) = None;
         Ok(install.after.unwrap_or_default())
     })
@@ -2450,6 +2522,7 @@ async fn zb_uninstall(app: AppHandle) -> R<String> {
         let j = game(&e)?;
         let copy = zb::uninstall(
             &j.folder,
+            j.depot,
             &backups_folder()?,
             steam::steam_folder().as_deref(),
             true,
@@ -2478,7 +2551,7 @@ fn backups_list() -> R<Vec<Backup>> {
 #[tauri::command]
 async fn backup_restore(app: AppHandle, name: String) -> R<usize> {
     in_thread(move || {
-        if !pzmm_core::system::game_processes().is_empty() {
+        if !pzmm_core::platform::game_processes().is_empty() {
             return Err("cierra el juego antes de restaurar".into());
         }
         if name.contains(['/', '\\']) || name.contains("..") {
@@ -2487,7 +2560,8 @@ async fn backup_restore(app: AppHandle, name: String) -> R<usize> {
         let e = app.state::<AppState>();
         let j = game(&e)?;
         let copy = backups_folder()?.join(&name);
-        zb::check_restore(&copy, &j.folder, steam::steam_folder().as_deref()).map_err(err)?;
+        zb::check_restore(&copy, &j.folder, j.depot, steam::steam_folder().as_deref())
+            .map_err(err)?;
         let n = backups::restore(&copy, &j.folder, None).map_err(err)?;
         *lock(&e.game) = None;
         Ok(n)
@@ -2514,13 +2588,13 @@ fn workshop_idle(state: State<AppState>, seconds: u64) {
 
 fn with_steam<T>(app: &AppHandle, f: impl FnOnce(&mut Steamworks) -> R<T>) -> R<T> {
     let e = app.state::<AppState>();
-    if lock(&e.session).is_some() || !pzmm_core::system::game_processes().is_empty() {
+    if lock(&e.session).is_some() || !pzmm_core::platform::game_processes().is_empty() {
         return Err("cierra el juego para usar el Workshop desde aquí".into());
     }
-    let folder = game(&e)?.folder;
+    let j = game(&e)?;
     let mut g = lock(&e.steam);
     if g.is_none() {
-        *g = Some((Steamworks::start(&folder).map_err(err)?, Instant::now()));
+        *g = Some((Steamworks::start(&j).map_err(err)?, Instant::now()));
     }
     let (s, last_used) = g.as_mut().expect("recién abierta");
     *last_used = Instant::now();
@@ -2762,7 +2836,7 @@ async fn featured_refresh(app: AppHandle) -> R<Featured> {
 
 #[tauri::command(async)]
 fn logs_folder() -> R<String> {
-    let d = logging::folder().ok_or("no se encuentra %APPDATA%")?;
+    let d = logging::folder().ok_or(NO_DATA_FOLDER)?;
     std::fs::create_dir_all(&d).map_err(err)?;
     Ok(d.display().to_string())
 }
@@ -2860,8 +2934,7 @@ fn profile_share(id: String) -> R<String> {
         },
         zombiebuddy: Default::default(),
     };
-    let dir =
-        pzmm_core::system::downloads_folder().ok_or("no se encuentra la carpeta Descargas")?;
+    let dir = pzmm_core::platform::downloads_dir().ok_or("no se encuentra la carpeta Descargas")?;
     let base: String = p
         .name
         .chars()
@@ -2980,7 +3053,8 @@ async fn mod_trash(app: AppHandle, key: String) -> R<()> {
         if !matches!(m.source, mods::Source::Local) {
             return Err("los mods del Workshop se quitan anulando la suscripción".into());
         }
-        let base = user_mods_folder().ok_or("no se encuentra la carpeta mods")?;
+        let base =
+            user_mods_folder(game(&e).ok().as_ref()).ok_or("no se encuentra la carpeta mods")?;
         if m.folder.parent() != Some(base.as_path()) {
             return Err("el mod no está en la carpeta mods del usuario".into());
         }
@@ -3087,8 +3161,7 @@ async fn sandbox_schema(app: AppHandle, id: String, language: String) -> R<Sandb
         let e = app.state::<AppState>();
         let j = game(&e)?;
         let cache = store()?.cache(&id);
-        let user_presets = std::env::var_os("USERPROFILE")
-            .map(|h| PathBuf::from(h).join("Zomboid").join("Sandbox Presets"));
+        let user_presets = j.user_folder().map(|z| z.join("Sandbox Presets"));
         Ok(SandboxSchema {
             schema: def.schema(),
             game_presets: pzmm_core::sandbox::game_presets(&j.folder),
@@ -3143,12 +3216,10 @@ async fn sandbox_values(
                 Default::default(),
             ),
             Some(("user", n)) => {
-                let h = std::env::var_os("USERPROFILE").ok_or("sin carpeta de usuario")?;
+                let z = j.user_folder().ok_or("sin carpeta de usuario")?;
                 (
                     sb::read_ini(&read(
-                        PathBuf::from(h)
-                            .join("Zomboid/Sandbox Presets")
-                            .join(format!("{}.cfg", valid(n)?)),
+                        z.join("Sandbox Presets").join(format!("{}.cfg", valid(n)?)),
                     )?),
                     Default::default(),
                 )
@@ -3519,6 +3590,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             environment,
+            os_name,
             choose_game,
             settings_get,
             settings_set,

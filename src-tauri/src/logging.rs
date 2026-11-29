@@ -8,7 +8,7 @@ const KEEP_FILES: usize = 10;
 static LOCK: Mutex<()> = Mutex::new(());
 
 pub fn folder() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("PZModManager").join("registro"))
+    pzmm_core::platform::config_dir().map(|d| d.join("registro"))
 }
 
 fn date(seconds: u64) -> (i64, u32, u32, u64, u64, u64) {

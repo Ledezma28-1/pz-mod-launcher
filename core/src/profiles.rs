@@ -542,9 +542,9 @@ impl ProfileStore {
     }
 
     pub fn default_location() -> Option<ProfileStore> {
-        let home = std::env::var_os("USERPROFILE")?;
+        let home = crate::platform::home_dir()?;
         Some(ProfileStore {
-            root: PathBuf::from(home).join("PZModManager").join("perfiles"),
+            root: home.join("PZModManager").join("perfiles"),
         })
     }
 

@@ -61,15 +61,117 @@ pub enum Modification {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Depot {
+    Windows,
+    LinuxNative,
+    Proton,
+}
+
+pub fn depot_of(folder: &Path) -> Option<(Depot, PathBuf)> {
+    let native =
+        |d: &Path| d.join("projectzomboid.jar").is_file() && d.join("ProjectZomboid64").is_file();
+    let sub = folder.join("projectzomboid");
+    if native(&sub) {
+        return Some((Depot::LinuxNative, sub));
+    }
+    if native(folder) {
+        return Some((Depot::LinuxNative, folder.to_path_buf()));
+    }
+    if folder.join("projectzomboid.jar").is_file() {
+        let d = if cfg!(windows) {
+            Depot::Windows
+        } else {
+            Depot::Proton
+        };
+        return Some((d, folder.to_path_buf()));
+    }
+    None
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Game {
+    pub depot: Depot,
     pub folder: PathBuf,
     pub library: Option<PathBuf>,
+    pub steam: Option<PathBuf>,
     pub manifest: Option<AppManifest>,
     pub version: Option<GameVersion>,
     pub java: Option<String>,
     pub launcher: Option<Launcher>,
     pub modifications: Vec<Modification>,
+}
+
+impl Game {
+    pub fn user_home(&self) -> Option<PathBuf> {
+        match self.depot {
+            Depot::LinuxNative if self.sandbox().is_some() => self.sandbox(),
+            Depot::Windows | Depot::LinuxNative => crate::platform::home_dir(),
+            Depot::Proton => {
+                let library = self.library.clone().or_else(|| {
+                    self.folder
+                        .ancestors()
+                        .find(|a| a.file_name().is_some_and(|n| n == "steamapps"))
+                        .and_then(Path::parent)
+                        .map(Path::to_path_buf)
+                })?;
+                Some(
+                    library
+                        .join("steamapps/compatdata")
+                        .join(PZ_APP_ID.to_string())
+                        .join("pfx/drive_c/users/steamuser"),
+                )
+            }
+        }
+    }
+
+    pub fn sandbox(&self) -> Option<PathBuf> {
+        self.steam
+            .as_deref()
+            .and_then(sandbox_of)
+            .or_else(|| sandbox_of(&self.folder))
+    }
+
+    pub fn root(&self) -> PathBuf {
+        match (self.depot, self.folder.parent()) {
+            (Depot::LinuxNative, Some(p)) if p.join("projectzomboid.sh").is_file() => {
+                p.to_path_buf()
+            }
+            _ => self.folder.clone(),
+        }
+    }
+
+    pub fn java(&self) -> PathBuf {
+        let exe = match self.depot {
+            Depot::LinuxNative => "java",
+            Depot::Windows | Depot::Proton => "java.exe",
+        };
+        self.folder.join("jre64").join("bin").join(exe)
+    }
+
+    pub fn user_folder(&self) -> Option<PathBuf> {
+        self.user_home().map(|h| h.join("Zomboid"))
+    }
+}
+
+pub fn sandbox_of(folder: &Path) -> Option<PathBuf> {
+    folder
+        .ancestors()
+        .find(|a| {
+            let app = a.parent();
+            app.and_then(Path::file_name).is_some_and(|n| n == "app")
+                && app
+                    .and_then(Path::parent)
+                    .and_then(Path::file_name)
+                    .is_some_and(|n| n == ".var")
+        })
+        .map(Path::to_path_buf)
+}
+
+pub fn user_folder_of(game: Option<&Game>) -> Option<PathBuf> {
+    game.and_then(Game::user_folder)
+        .or_else(|| crate::platform::home_dir().map(|h| h.join("Zomboid")))
 }
 
 const GAME_FOLDERS: &[&str] = &[
@@ -81,6 +183,8 @@ const GAME_FOLDERS: &[&str] = &[
     "workshop",
     "steamapps",
     "win64",
+    "natives",
+    "linux64",
 ];
 
 pub fn foreign_arg(a: &str) -> bool {
@@ -93,27 +197,39 @@ pub fn foreign_arg(a: &str) -> bool {
 }
 
 pub fn detect() -> CoreResult<Game> {
-    let steam = steam::steam_folder().ok_or_else(|| Error::NotFound("Steam".into()))?;
-    let libs = steam::libraries(&steam);
-    let (lib, man, folder) = steam::find_app(&libs, PZ_APP_ID)
-        .ok_or_else(|| Error::NotFound(format!("Project Zomboid en {} bibliotecas", libs.len())))?;
+    let steams = steam::steam_folders();
+    if steams.is_empty() {
+        return Err(Error::NotFound("Steam".into()));
+    }
+    let mut searched = 0;
+    let found = steams.iter().find_map(|s| {
+        let libs = steam::libraries(s);
+        searched += libs.len();
+        steam::find_app(&libs, PZ_APP_ID).map(|f| (s, f))
+    });
+    let (steam_folder, (lib, man, folder)) = found
+        .ok_or_else(|| Error::NotFound(format!("Project Zomboid en {searched} bibliotecas")))?;
     let mut j = from_folder(&folder)?;
     j.library = Some(lib);
+    j.steam = Some(steam_folder.clone());
     j.manifest = Some(man);
     Ok(j)
 }
 
 pub fn from_folder(folder: &Path) -> CoreResult<Game> {
-    let jar = folder.join("projectzomboid.jar");
-    if !jar.is_file() {
+    let Some((depot, folder)) = depot_of(folder) else {
         return Err(Error::NotFound(format!(
             "projectzomboid.jar en {}",
             folder.display()
         )));
-    }
+    };
+    let folder = folder.as_path();
+    let jar = folder.join("projectzomboid.jar");
     Ok(Game {
+        depot,
         folder: folder.to_path_buf(),
         library: None,
+        steam: None,
         manifest: None,
         version: version_saved(&jar),
         java: read_java(folder),
@@ -125,11 +241,7 @@ pub fn from_folder(folder: &Path) -> CoreResult<Game> {
 fn version_saved(jar: &Path) -> Option<GameVersion> {
     let md = fs::metadata(jar).ok()?;
     let signature = format!("{}|{:?}", md.len(), md.modified().ok()?);
-    let copy = std::env::var_os("APPDATA").map(|a| {
-        PathBuf::from(a)
-            .join("PZModManager")
-            .join("version-juego.json")
-    });
+    let copy = crate::platform::config_dir().map(|d| d.join("version-juego.json"));
     let saved = copy
         .as_ref()
         .and_then(|c| fs::read_to_string(c).ok())

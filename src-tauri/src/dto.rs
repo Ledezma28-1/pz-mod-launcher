@@ -34,6 +34,7 @@ pub struct ZbInfo {
     pub ref_json: bool,
     pub ref_bat: bool,
     pub ref_steam: Vec<String>,
+    pub agent: String,
     pub warning: Option<String>,
 }
 
@@ -60,7 +61,7 @@ impl Environment {
                 version: c.version,
             })
             .collect();
-        let r = zb::references(&j.folder, steam_dir);
+        let r = zb::references(&j.folder, j.depot, steam_dir);
         let warning = match (&j.version, &in_game) {
             (Some(v), Some(z)) => zb::incompatible_with_game(v.version, z).map(str::to_string),
             _ => None,
@@ -86,6 +87,7 @@ impl Environment {
                 ref_json: r.json,
                 ref_bat: r.bat,
                 ref_steam: r.steam,
+                agent: zb::agent_of(j.depot).to_string(),
                 warning,
             },
             modifications: j

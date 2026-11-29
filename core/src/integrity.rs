@@ -109,6 +109,46 @@ pub fn compare(before: &Snapshot, after: &Snapshot) -> Diff {
     d
 }
 
+pub fn without_zb_update(
+    mut diff: Diff,
+    before: &Snapshot,
+    after: &Snapshot,
+) -> (Diff, Vec<(PathBuf, String)>) {
+    let mut zb: Vec<(PathBuf, String)> = Vec::new();
+    for (c, a) in &before.folders {
+        let Some(b) = after.folders.get(c) else {
+            continue;
+        };
+        let is_zb = |r: &str| r == "ZombieBuddy.jar" || r.ends_with("/ZombieBuddy.jar");
+        for (rel, old) in a.iter().filter(|(r, _)| is_zb(r)) {
+            let bak = format!("{rel}.bak");
+            if b.get(&bak) == Some(old) && a.get(&bak) != Some(old) {
+                zb.push((c.clone(), rel.clone()));
+                zb.push((c.clone(), bak));
+            }
+        }
+    }
+    for list in [&mut diff.added, &mut diff.changed] {
+        list.retain(|x| !zb.contains(x));
+    }
+    (diff, zb)
+}
+
+pub fn session_folders(game: &crate::game::Game) -> Vec<PathBuf> {
+    let mut v = vec![game.root()];
+    if let Some(h) = game.user_home() {
+        v.push(h.join("Zomboid"));
+        v.push(h.join(".zombie_buddy"));
+    }
+    v
+}
+
+pub fn declared(folder: &Path, rel: &str, zb_used: bool) -> bool {
+    (folder.ends_with(".zombie_buddy")
+        && (rel == "authors.json" || (zb_used && rel == "mod_approvals.json")))
+        || (folder.ends_with("Zomboid") && rel == "projectzomboid.sh.log")
+}
+
 pub fn save(install: &Snapshot, path: &Path) -> crate::CoreResult<()> {
     let json = serde_json::to_string(install).map_err(|source| crate::Error::Json {
         path: path.into(),

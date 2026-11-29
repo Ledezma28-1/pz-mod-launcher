@@ -10,7 +10,7 @@
   import { api, message } from '../api';
   import { app, readText, ZB_IDS } from '../state.svelte';
   import { channelOf, zbAction, type Action, type Channel } from '../zb-flow';
-  import { t } from '../i18n.svelte';
+  import { i18n, t } from '../i18n.svelte';
 
   const zb = $derived(app.environment!.zb);
   let working = $state(false);
@@ -51,8 +51,8 @@
 
   async function copyOption() {
     try {
-      await navigator.clipboard.writeText('-agentlib:zbNative');
-      app.notify(t('zb.remove.copied'));
+      await navigator.clipboard.writeText(zb.agent);
+      app.notify(t('zb.remove.copied', { a: zb.agent }));
     } catch {
       app.notify(t('sb.not_copied'), 'error');
     }
@@ -135,7 +135,7 @@
       <dt>{t('zb.load')}</dt>
       <dd>
         <ul class="refs">
-          {#each [[zb.ref_json, t('zb.json')], [zb.ref_bat, t('zb.bat')], [zb.ref_steam.length > 0, t('zb.steam')]] as [yes, text] (text)}
+          {#each [[zb.ref_json, t('zb.json')], ...(i18n.os === 'linux' ? [] : [[zb.ref_bat, t('zb.bat')]]), [zb.ref_steam.length > 0, t('zb.steam')]] as [yes, text] (text)}
             <li class:yes>
               {#if yes}<Check size={13} strokeWidth={2} />{:else}<Minus size={13} strokeWidth={2} />{/if}
               <span>{text}</span>
@@ -158,14 +158,14 @@
           </li>
           <li>
             <Check size={14} strokeWidth={2} />
-            <span>{launch ? t('zb.remove.step_launch', { f: launch }) : t('zb.remove.step_launch_nothing')}</span>
+            <span>{launch ? t('zb.remove.step_launch', { f: launch, a: zb.agent }) : t('zb.remove.step_launch_nothing')}</span>
           </li>
           {#if steamPending}
             <li class="pending">
               <TriangleAlert size={14} strokeWidth={2} />
               <div>
-                <p><strong>{t('zb.remove.steam_pending')}</strong></p>
-                <p>{t('zb.remove.steam_how')}</p>
+                <p><strong>{t('zb.remove.steam_pending', { a: zb.agent })}</strong></p>
+                <p>{t('zb.remove.steam_how', { a: zb.agent })}</p>
                 <p class="dim">{t('zb.remove.steam_close')}</p>
                 <div class="actions">
                   <button class="btn" onclick={copyOption}><Copy size={14} strokeWidth={1.75} />{t('zb.remove.copy')}</button>

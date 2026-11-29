@@ -2,7 +2,7 @@
 
 English | [Español](README.es.md)
 
-A mod manager for Project Zomboid (Build 42) on Windows. Each profile has its own mod list, load order, and folder for saves and options, and when you play, the app launches the game with that profile. It also installs and updates ZombieBuddy so you can use Java mods.
+A mod manager for Project Zomboid (Build 42) on Windows, with a Linux version in beta. Each profile has its own mod list, load order, and folder for saves and options, and when you play, the app launches the game with that profile. It also installs and updates ZombieBuddy so you can use Java mods.
 
 The interface is available in English and Spanish.
 
@@ -17,6 +17,8 @@ Each installer is built by [GitHub Actions](.github/workflows/release.yml) from 
 ```bash
 gh attestation verify PZ.Mod.Manager_0.5.0_x64-setup.exe --repo Ledezma28-1/pz-mod-launcher
 ```
+
+**Linux (beta):** the same release has an AppImage and a `.deb` for 64-bit Linux. Make the AppImage executable and run it, or install the `.deb` with `sudo apt install ./PZ.Mod.Manager_<version>_amd64.deb`. The app needs WebKitGTK 4.1: the `.deb` installs it and most desktops already have it. Some things have not been tested on real Linux yet, and the app lists them in Settings › Version. Reports of what works or fails are welcome.
 
 [VirusTotal report for v0.1.0](https://www.virustotal.com/gui/file/ce47540fafe8558b1a718a4bd1cec76fddf5c78f9b91287d96c80678ddf47890): 2 of 69 engines flag it (Arctic Wolf and SecureAge, both machine-learning engines). These are false positives that unsigned installers often get; Microsoft Defender, Kaspersky, ESET, BitDefender and the rest find nothing.
 
@@ -62,13 +64,14 @@ The app has to do some things that an antivirus or a code review may flag. This 
 - Steam: for the Workshop it loads the `steam_api64.dll` that ships with the game and identifies itself as Project Zomboid (App ID 108600). While the Workshop screen is open, Steam shows you as playing Project Zomboid. The session is closed before the game is launched.
 - Steam data: it reads, without changing them, `loginusers.vdf`, `localconfig.vdf` and the avatar cache to show your name, picture and hours played. It also reads the Windows registry to find where Steam is installed.
 - Its own files: profiles go in `%USERPROFILE%\PZModManager\perfiles`, and settings, caches and logs in `%APPDATA%\PZModManager`.
+- On Linux: profiles go in `~/PZModManager/perfiles`, and settings and logs in `~/.config/PZModManager`. ZombieBuddy is only `ZombieBuddy.jar`, loaded with `-javaagent` instead of `-agentlib:zbNative`, and the Workshop uses the game's `natives/libsteam_api.so`. Steam is found in `~/.steam`, `~/.local/share/Steam` or its Flatpak folder, not in the registry.
 - Network: it talks to Steam (through the running Steam client), loads Workshop page images from wherever they are hosted, and when it opens asks GitHub for the latest release of this repository to tell you about a new version (you can turn this off in Settings). It never downloads or installs anything by itself. There is no telemetry and no server of its own.
 
 The installer is not signed with a Windows certificate, so SmartScreen will warn that the publisher is unknown.
 
 ## Requirements
 
-- Windows 11 (not tested on other versions). Linux and macOS versions are possible if someone helps port it: the Windows-specific parts (Steam, ZombieBuddy, launching the game, file links, the WebView2 window) live in a few modules of `core/src` and in `src-tauri/src/lib.rs`, and pull requests are welcome.
+- Windows 11 (not tested on other versions), or 64-bit Linux with Steam (beta, tested on Ubuntu under WSL; the app lists what is still untested in Settings › Version).
 - Project Zomboid Build 42 installed through Steam.
 
 ## Building
@@ -87,6 +90,8 @@ npx tauri build
 ```
 
 The installer ends up in `target/release/bundle/nsis/`.
+
+On Linux you also need the WebKitGTK development packages (`libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf` on Ubuntu). `npx tauri build --bundles appimage,deb` leaves the packages in `target/release/bundle/appimage/` and `target/release/bundle/deb/`.
 
 ## Credits
 

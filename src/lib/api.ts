@@ -42,6 +42,7 @@ import type {
 } from './types';
 import { translateError } from './errors';
 import { i18n } from './i18n.svelte';
+import type { Os } from './os';
 
 export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -58,6 +59,7 @@ async function call<T>(cmd: string, args?: Args): Promise<T> {
 
 export const api = {
   environment: () => call<Environment>('environment'),
+  osName: () => call<Os>('os_name'),
   chooseGame: (path: string) => call<void>('choose_game', { path }),
   rescan: () => call<number>('rescan'),
   profiles: () => call<ProfileSummary[]>('profiles'),

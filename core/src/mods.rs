@@ -60,6 +60,7 @@ struct FileIndex {
     paths: Vec<String>,
     roots: Vec<u8>,
     shadows: Vec<bool>,
+    disk: Vec<String>,
 }
 
 impl ScannedMod {
@@ -95,7 +96,7 @@ impl ScannedMod {
             .collect()
     }
 
-    fn files_by_root(&self) -> BTreeMap<String, (PathBuf, usize, bool)> {
+    fn files_by_root(&self) -> BTreeMap<String, (PathBuf, usize, bool, String)> {
         let mut out = BTreeMap::new();
         for (n, root) in self.roots().into_iter().enumerate() {
             let long = paths::long(&root);
@@ -109,9 +110,9 @@ impl ScannedMod {
                 if rel.eq_ignore_ascii_case("mod.info") {
                     continue;
                 }
-                let rel = rel.to_lowercase();
-                let shadows = out.contains_key(&rel);
-                out.insert(rel, (e.path().to_path_buf(), n, shadows));
+                let key = rel.to_lowercase();
+                let shadows = out.contains_key(&key);
+                out.insert(key, (e.path().to_path_buf(), n, shadows, rel));
             }
         }
         out
@@ -157,7 +158,8 @@ impl ScannedMod {
     fn index(&self) -> &FileIndex {
         self.index.get_or_init(|| {
             let mut ix = FileIndex::default();
-            for (rel, (_, n, shadows)) in self.files_by_root() {
+            for (rel, (_, n, shadows, disk)) in self.files_by_root() {
+                ix.disk.push(if disk == rel { String::new() } else { disk });
                 ix.paths.push(rel);
                 ix.roots.push(n as u8);
                 ix.shadows.push(shadows);
@@ -290,7 +292,12 @@ impl ScannedMod {
         let ix = self.index();
         let i = ix.paths.binary_search_by(|p| p.as_str().cmp(rel)).ok()?;
         let root = self.roots().into_iter().nth(ix.roots[i] as usize)?;
-        Some(paths::long(&root.join(rel)))
+        let disk = ix.disk[i].as_str();
+        Some(paths::long(&root.join(if disk.is_empty() {
+            rel
+        } else {
+            disk
+        })))
     }
 }
 

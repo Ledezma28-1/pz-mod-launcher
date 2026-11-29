@@ -152,6 +152,18 @@ pub fn classify_end(
     }
 }
 
+pub fn classify_end_unknown_code(
+    stopped_by_user: bool,
+    crash: Option<&JavaCrash>,
+    console_text: &str,
+    loaded_all: bool,
+) -> EndKind {
+    match classify_end(None, stopped_by_user, crash, console_text, loaded_all) {
+        EndKind::Exited => EndKind::Normal,
+        kind => kind,
+    }
+}
+
 fn ends_out_of_memory(console_text: &str) -> bool {
     console_text
         .lines()

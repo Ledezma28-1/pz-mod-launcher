@@ -3,7 +3,8 @@
   import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
   import { inTauri } from '../api';
   import { app } from '../state.svelte';
-  import { t } from '../i18n.svelte';
+  import { i18n, t } from '../i18n.svelte';
+  import { mapBase } from '../os';
   import type { CellInfo, MapInfo, MapsView } from '../types';
 
   let {
@@ -44,7 +45,7 @@
     <h3>{map.title}</h3>
     <p class="dim">{map.mod_name}</p>
     {#if map.thumb && inTauri}
-      <img class="thumb" src={`http://pzmap.localhost/${map.thumb}`} alt="" />
+      <img class="thumb" src={`${mapBase(i18n.os)}${map.thumb}`} alt="" />
     {/if}
     <dl>
       <dt>{t('maps.detail_folder')}</dt>

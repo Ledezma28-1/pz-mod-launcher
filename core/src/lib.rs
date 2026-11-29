@@ -20,6 +20,7 @@ pub mod modinfo;
 pub mod mods;
 pub mod order;
 pub mod paths;
+pub mod platform;
 pub mod probe;
 pub mod profiles;
 pub mod sandbox;

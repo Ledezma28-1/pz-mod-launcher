@@ -52,6 +52,15 @@ fn main() -> ExitCode {
 fn environment() -> pzmm_core::CoreResult<()> {
     let j = game::detect()?;
     println!("Juego        {}", j.folder.display());
+    let depot = match j.depot {
+        game::Depot::Windows => "Windows",
+        game::Depot::LinuxNative => "Linux nativo",
+        game::Depot::Proton => "Windows con Proton",
+    };
+    println!("Disposición  {depot}");
+    if let Some(z) = j.user_folder() {
+        println!("Usuario      {}", z.display());
+    }
     if let Some(m) = &j.manifest {
         println!(
             "Steam        build {} · rama {}",
@@ -138,7 +147,7 @@ fn scan(args: &[String]) -> pzmm_core::CoreResult<()> {
         .position(|a| a == "--cache")
         .and_then(|i| args.get(i + 1))
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Zomboid")));
+        .or_else(|| j.user_folder());
     let mut all_mods: Vec<ScannedMod> = Vec::new();
     if let Some(b) = &j.library {
         all_mods.extend(mods::scan_workshop(
@@ -211,7 +220,7 @@ fn scan(args: &[String]) -> pzmm_core::CoreResult<()> {
     }
 
     println!("Mods Java (JAR que elegiría ZB 2.3.2 / 2.3.4 / 3.0.0):");
-    let cfg = zb::config_folder();
+    let cfg = j.user_home().map(|h| zb::config_folder(&h));
     let approval = cfg.as_deref().map(zb::read_approvals).unwrap_or_default();
     let conflict = cfg.as_deref().map(zb::trusted_authors).unwrap_or_default();
     for m in all_mods
@@ -307,8 +316,8 @@ fn scan_mods(j: &Game) -> Vec<ScannedMod> {
         .as_ref()
         .map(|b| mods::scan_workshop(&steam::workshop_content_folder(b, PZ_APP_ID), v))
         .unwrap_or_default();
-    if let Some(h) = std::env::var_os("USERPROFILE") {
-        let local_dir = PathBuf::from(h).join("Zomboid").join("mods");
+    if let Some(z) = j.user_folder() {
+        let local_dir = z.join("mods");
         all_mods.extend(mods::scan_folder(&local_dir, Source::Local, "local:", v));
     }
     all_mods
@@ -388,8 +397,7 @@ fn prepare(args: &[String]) -> pzmm_core::CoreResult<Prepared> {
     let a = store(args)?;
     let p = a.load(id)?;
     let j = game::detect()?;
-    let options = std::env::var_os("USERPROFILE")
-        .map(|h| PathBuf::from(h).join("Zomboid").join("options.ini"));
+    let options = j.user_folder().map(|z| z.join("options.ini"));
     profiles::prepare_cache(&a.cache(&p.id), &p, options.as_deref())?;
     let seen = scan_for(&j, &a.cache(&p.id));
     let cache = a.cache(&p.id);
@@ -431,10 +439,11 @@ fn prepare(args: &[String]) -> pzmm_core::CoreResult<Prepared> {
         "no" => false,
         _ => has_java,
     };
-    if use_zb && !j.folder.join("zbNative.dll").is_file() {
-        return Err(pzmm_core::Error::NotFound(
-            "zbNative.dll en la carpeta del juego (instala ZombieBuddy)".into(),
-        ));
+    let loader = zb::loader_of(j.depot);
+    if use_zb && !j.folder.join(loader).is_file() {
+        return Err(pzmm_core::Error::NotFound(format!(
+            "{loader} en la carpeta del juego (instala ZombieBuddy)"
+        )));
     }
     let zb_opts = use_zb.then(|| launch::ZbOptions {
         policy: p.zombiebuddy.policy.clone(),
@@ -454,12 +463,11 @@ fn launch(args: &[String]) -> pzmm_core::CoreResult<()> {
     let (j, a, p, l) = prepare(args)?;
     let cache = a.cache(&p.id);
     println!("Línea: {}", l.text());
-    let mut watched = vec![j.folder.clone()];
-    if let Some(h) = std::env::var_os("USERPROFILE") {
-        watched.push(PathBuf::from(&h).join("Zomboid"));
-        watched.push(PathBuf::from(&h).join(".zombie_buddy"));
-    }
-    watched.retain(|c| c.is_dir());
+    let watched = integrity::session_folders(&j);
+    let zb_used = l
+        .args
+        .iter()
+        .any(|a| a.contains("-agentlib") && a.contains("zbNative") || a.contains("-javaagent"));
     let before = args
         .iter()
         .any(|x| x == "--verify")
@@ -470,18 +478,17 @@ fn launch(args: &[String]) -> pzmm_core::CoreResult<()> {
     let max: u64 = option(args, "--max")
         .and_then(|s| s.parse().ok())
         .unwrap_or(3600);
-    let mut child = launch::launch(&l)?;
-    println!("Juego en marcha (PID {})", child.id());
+    let mut game = launch::launch(&l, &std::sync::atomic::AtomicBool::new(false))?;
+    println!("Juego en marcha (PID {})", game.id());
     let wait_idle = if idle > 0 { idle } else { u64::MAX / 4 };
     let end = launch::wait(
-        &mut child,
+        &mut game,
         &cache.join("console.txt"),
         Duration::from_secs(wait_idle),
         Duration::from_secs(max),
     );
     if !matches!(end, launch::End::Exited(_)) {
-        let _ = child.kill();
-        let _ = child.wait();
+        let _ = game.kill();
     }
     println!("Fin: {end:?}");
     let text = std::fs::read_to_string(cache.join("console.txt")).unwrap_or_default();
@@ -528,7 +535,16 @@ fn launch(args: &[String]) -> pzmm_core::CoreResult<()> {
         list.mods.len()
     );
     if let Some(before) = before {
-        let diff = integrity::compare(&before, &integrity::take(&watched));
+        let after = integrity::take(&watched);
+        let (diff, zb_own) =
+            integrity::without_zb_update(integrity::compare(&before, &after), &before, &after);
+        for (c, r) in &zb_own {
+            println!("ZombieBuddy se actualizó a sí mismo: {}/{r}", c.display());
+        }
+        let mut diff = diff;
+        for list in [&mut diff.added, &mut diff.deleted, &mut diff.changed] {
+            list.retain(|(c, r)| !integrity::declared(c, r, zb_used));
+        }
         println!(
             "Integridad (juego, Zomboid, .zombie_buddy): {} diferencias",
             diff.total()
@@ -558,8 +574,12 @@ fn zb_order(args: &[String]) -> pzmm_core::CoreResult<()> {
             } else {
                 steam::steam_folder()
             };
+            let (depot, game) = game::depot_of(&game).ok_or_else(|| {
+                pzmm_core::Error::NotFound(format!("el juego en {}", game.display()))
+            })?;
             let copy = zb::uninstall(
                 &game,
+                depot,
                 &cps,
                 steam.as_deref(),
                 args.iter().any(|a| a == "--remove-references"),
@@ -573,7 +593,15 @@ fn zb_order(args: &[String]) -> pzmm_core::CoreResult<()> {
     let game = PathBuf::from(option(args, "--game").ok_or_else(|| missing("--game"))?);
     let libs = PathBuf::from(option(args, "--from").ok_or_else(|| missing("--from"))?);
     let cps = PathBuf::from(option(args, "--backups").ok_or_else(|| missing("--backups"))?);
-    let install = zb::install(&game, &libs, &cps, !args.iter().any(|a| a == "--no-check"))?;
+    let (depot, game) = game::depot_of(&game)
+        .ok_or_else(|| pzmm_core::Error::NotFound(format!("el juego en {}", game.display())))?;
+    let install = zb::install(
+        &game,
+        depot,
+        &libs,
+        &cps,
+        !args.iter().any(|a| a == "--no-check"),
+    )?;
     println!(
         "ZombieBuddy {} -> {} · copia en {}",
         install.before.as_deref().unwrap_or("(no había)"),
@@ -631,7 +659,7 @@ fn zb_state() -> pzmm_core::CoreResult<()> {
             }
         }
     }
-    let r = zb::references(&j.folder, steam_dir.as_deref());
+    let r = zb::references(&j.folder, j.depot, steam_dir.as_deref());
     println!(
         "Lo cargan: JSON {} · BAT {} · opciones de Steam {}",
         if r.json { "sí" } else { "no" },
@@ -685,7 +713,7 @@ fn order_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
         .collect();
     let edges = order::edges(&entries);
     let broken_before = order::unmet_edges(&before, &edges);
-    let rules = pzmm_core::categories::user_rules();
+    let rules = pzmm_core::categories::user_rules(j.user_folder().as_deref());
     let list: Vec<(&str, bool, Option<&ScannedMod>)> = resolved
         .iter()
         .map(|x| (x.id.as_str(), x.enabled, x.found))
@@ -921,7 +949,7 @@ fn context_of<'a>(
     p: &profiles::Profile,
     media: &'a std::collections::BTreeSet<String>,
 ) -> conflicts::Context<'a> {
-    let cfg = zb::config_folder();
+    let cfg = j.user_home().map(|h| zb::config_folder(&h));
     conflicts::Context {
         game: j
             .version
@@ -1095,7 +1123,8 @@ fn overrides_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
         .as_ref()
         .map(|v| v.version)
         .unwrap_or(Version::new(42, 0));
-    let in_game = |rel: &str| j.folder.join(rel).is_file();
+    let media = game::media_index(&j.folder);
+    let in_game = |rel: &str| media.contains(rel);
     for (m, rel) in conflicts::predicted_overrides(&resolved, &vis, v, &in_game) {
         println!("mod \"{m}\" overrides {rel}");
     }
@@ -1139,7 +1168,7 @@ fn predict_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
 fn workshop_steamworks(args: &[String]) -> pzmm_core::CoreResult<()> {
     use pzmm_core::steamworks::{Options, Order, Query, Steamworks};
     let j = game::detect()?;
-    let mut s = Steamworks::start(&j.folder)?;
+    let mut s = Steamworks::start(&j)?;
     let ids: Vec<u64> = args[1..].iter().filter_map(|a| a.parse().ok()).collect();
     let print = |e: &pzmm_core::steamworks::Item| {
         println!(
@@ -1606,9 +1635,9 @@ fn sandbox_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
 fn integrity_cli() -> pzmm_core::CoreResult<()> {
     let j = game::detect()?;
     let mut v = vec![j.folder.clone()];
-    if let Some(h) = std::env::var_os("USERPROFILE") {
-        v.push(PathBuf::from(&h).join("Zomboid"));
-        v.push(PathBuf::from(&h).join(".zombie_buddy"));
+    if let Some(h) = j.user_home() {
+        v.push(h.join("Zomboid"));
+        v.push(h.join(".zombie_buddy"));
     }
     v.retain(|c| c.is_dir());
     let t0 = std::time::Instant::now();

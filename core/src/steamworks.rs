@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_void};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::game::{Depot, Game};
 use crate::{CoreResult, Error, PZ_APP_ID};
 
 type Ptr = *mut c_void;
@@ -16,22 +17,66 @@ const CB_SUBSCRIBED: i32 = 1313;
 const CB_UNSUBSCRIBED: i32 = 1315;
 
 const SIZE_DETAILS: usize = 16384;
+
+macro_rules! ugc_details {
+    ($name:ident, $($repr:tt)*) => {
+        #[allow(dead_code)]
+        #[repr($($repr)*)]
+        struct $name {
+            id: u64,
+            result: i32,
+            kind: i32,
+            creator_app: u32,
+            consumer_app: u32,
+            title: [u8; 129],
+            description: [u8; 8000],
+            owner: u64,
+            created: u32,
+            updated: u32,
+            added: u32,
+            visibility: i32,
+            banned: bool,
+            accepted: bool,
+            tags_truncated: bool,
+            tags: [u8; 1025],
+            file: u64,
+            preview_file: u64,
+            file_name: [u8; 260],
+            size: i32,
+            preview_size: i32,
+            url: [u8; 256],
+            votes_up: u32,
+            votes_down: u32,
+            score: f32,
+            num_children: u32,
+        }
+    };
+}
+ugc_details!(DetailsLarge, C);
+ugc_details!(DetailsSmall, C, packed(4));
+#[cfg(windows)]
+type Details = DetailsLarge;
+#[cfg(not(windows))]
+type Details = DetailsSmall;
+
 mod off {
-    pub const ID: usize = 0;
-    pub const RESULT: usize = 8;
-    pub const KIND: usize = 12;
-    pub const TITLE: (usize, usize) = (24, 129);
-    pub const DESCRIPTION: (usize, usize) = (153, 8000);
-    pub const OWNER: usize = 8160;
-    pub const CREATED: usize = 8168;
-    pub const UPDATED: usize = 8172;
-    pub const BANNED: usize = 8184;
-    pub const TAGS: (usize, usize) = (8187, 1025);
-    pub const SIZE: usize = 9492;
-    pub const VOTES_UP: usize = 9756;
-    pub const VOTES_DOWN: usize = 9760;
-    pub const NOTE: usize = 9764;
-    pub const NUM_CHILDREN: usize = 9768;
+    use super::Details;
+    use std::mem::offset_of;
+    pub const ID: usize = offset_of!(Details, id);
+    pub const RESULT: usize = offset_of!(Details, result);
+    pub const KIND: usize = offset_of!(Details, kind);
+    pub const TITLE: (usize, usize) = (offset_of!(Details, title), 129);
+    pub const DESCRIPTION: (usize, usize) = (offset_of!(Details, description), 8000);
+    pub const OWNER: usize = offset_of!(Details, owner);
+    pub const CREATED: usize = offset_of!(Details, created);
+    pub const UPDATED: usize = offset_of!(Details, updated);
+    pub const BANNED: usize = offset_of!(Details, banned);
+    pub const TAGS: (usize, usize) = (offset_of!(Details, tags), 1025);
+    pub const SIZE: usize = offset_of!(Details, size);
+    pub const VOTES_UP: usize = offset_of!(Details, votes_up);
+    pub const VOTES_DOWN: usize = offset_of!(Details, votes_down);
+    pub const NOTE: usize = offset_of!(Details, score);
+    pub const NUM_CHILDREN: usize = offset_of!(Details, num_children);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -133,12 +178,26 @@ fn changed() -> &'static Mutex<std::collections::BTreeSet<u64>> {
     C.get_or_init(Default::default)
 }
 
-pub fn available(game: &Path) -> CoreResult<()> {
-    let dll = game.join("steam_api64.dll");
-    if !dll.is_file() {
-        return Err(Error::NotFound(dll.display().to_string()));
+pub fn library_file(game: &Game) -> CoreResult<PathBuf> {
+    match game.depot {
+        Depot::Windows => Ok(game.folder.join("steam_api64.dll")),
+        Depot::LinuxNative if game.sandbox().is_some() => Err(Error::Backup(
+            "con Steam de Flatpak el Workshop dentro de la app no está disponible: usa el de Steam"
+                .into(),
+        )),
+        Depot::LinuxNative => Ok(game.folder.join("natives").join("libsteam_api.so")),
+        Depot::Proton => Err(Error::Backup(
+            "con Proton el Workshop dentro de la app no está disponible: usa el de Steam".into(),
+        )),
     }
-    Ok(())
+}
+
+pub fn available(game: &Game) -> CoreResult<PathBuf> {
+    let lib = library_file(game)?;
+    if !lib.is_file() {
+        return Err(Error::NotFound(lib.display().to_string()));
+    }
+    Ok(lib)
 }
 
 macro_rules! api {
@@ -148,13 +207,15 @@ macro_rules! api {
         impl Api {
             /// SAFETY: `lib` is a loaded module; each symbol is converted to the signature of the
             /// Steamworks flat API (`steam_api_flat.h`) of SDK version 021.
-            unsafe fn load(lib: windows_sys::Win32::Foundation::HMODULE) -> CoreResult<Api> {
-                use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
+            unsafe fn load(lib: &crate::platform::Library, file: &Path) -> CoreResult<Api> {
                 Ok(Api { $( $field: {
-                    let p = unsafe { GetProcAddress(lib, concat!($name, "\0").as_ptr()) }
-                        .ok_or_else(|| Error::NotFound(format!(
-                            "{} en steam_api64.dll del juego (otra versión de Steamworks)", $name)))?;
-                    unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "C" fn($($arg),*) $(-> $ret)?>(p) }
+                    let name = std::ffi::CStr::from_bytes_with_nul(concat!($name, "\0").as_bytes())
+                        .expect("symbol name without NUL inside");
+                    let p = lib.symbol(name).ok_or_else(|| Error::NotFound(format!(
+                        "{} en {} del juego (otra versión de Steamworks)",
+                        $name,
+                        file.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())))?;
+                    unsafe { std::mem::transmute::<*const std::ffi::c_void, unsafe extern "C" fn($($arg),*) $(-> $ret)?>(p) }
                 }, )* })
             }
         }
@@ -215,26 +276,17 @@ pub struct Steamworks {
 unsafe impl Send for Steamworks {}
 
 impl Steamworks {
-    pub fn start(game: &Path) -> CoreResult<Steamworks> {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
-        available(game)?;
-        let dll = game.join("steam_api64.dll");
+    pub fn start(game: &Game) -> CoreResult<Steamworks> {
+        let dll = available(game)?;
         // SAFETY: it only changes this process's environment variables; Steamworks reads the App ID
         // from `SteamAppId` (without writing `steam_appid.txt` anywhere).
         unsafe {
             std::env::set_var("SteamAppId", PZ_APP_ID.to_string());
             std::env::set_var("SteamGameId", PZ_APP_ID.to_string());
         }
-        let width: Vec<u16> = dll.as_os_str().encode_wide().chain([0]).collect();
-        // SAFETY: NUL-terminated path. The module is not freed (Steamworks does not handle that well
-        // after `Shutdown`, and loading it again returns the same one).
-        let lib = unsafe { LoadLibraryW(width.as_ptr()) };
-        if lib.is_null() {
-            return Err(Error::io(&dll)(std::io::Error::last_os_error()));
-        }
+        let lib = crate::platform::Library::open(&dll)?;
         // SAFETY: flat API symbols with their signatures (see `api!`).
-        let api = unsafe { Api::load(lib)? };
+        let api = unsafe { Api::load(&lib, &dll)? };
         let mut err = [0 as c_char; 1024];
         // SAFETY: 1024-byte buffer, the size `SteamAPI_InitFlat` asks for (SteamErrMsg).
         let r = unsafe { (api.init)(err.as_mut_ptr()) };

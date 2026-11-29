@@ -444,7 +444,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    height: 26px;
+    min-height: 26px;
     padding: 0 12px 0 16px;
     border-top: 1px solid var(--line);
     background: var(--surface-2);
@@ -458,6 +458,13 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .msg.severity-blocks {
+    min-width: 0;
+    padding-block: 4px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    user-select: text;
   }
   .right {
     margin-left: auto;

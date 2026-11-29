@@ -606,8 +606,29 @@ type GameMemo = HashMap<PathBuf, (Option<u64>, Option<Option<String>>)>;
 static GAME_FILES: std::sync::LazyLock<Mutex<GameMemo>> =
     std::sync::LazyLock::new(Default::default);
 
+static GAME_PATHS: std::sync::LazyLock<Mutex<HashMap<String, PathBuf>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn game_path(game: &Path, rel: &str) -> PathBuf {
+    if cfg!(windows) {
+        return crate::paths::long(&game.join(rel));
+    }
+    let key = format!("{}|{rel}", game.display());
+    if let Some(p) = GAME_PATHS.lock().ok().and_then(|g| g.get(&key).cloned()) {
+        return p;
+    }
+    let p = crate::paths::on_disk(game, rel);
+    if let Ok(mut g) = GAME_PATHS.lock() {
+        g.insert(key, p.clone());
+    }
+    p
+}
+
 pub(crate) fn forget_game_files() {
     if let Ok(mut g) = GAME_FILES.lock() {
+        g.clear();
+    }
+    if let Ok(mut g) = GAME_PATHS.lock() {
         g.clear();
     }
     if let Ok(mut g) = GAME_LUA.lock() {
@@ -641,7 +662,12 @@ fn with_game_lua<R>(
                     s.spawn(move || {
                         chunk
                             .iter()
-                            .map(|r| (r.to_string(), crate::lua::definitions_of(&game.join(r))))
+                            .map(|r| {
+                                (
+                                    r.to_string(),
+                                    crate::lua::definitions_of(&game_path(game, r)),
+                                )
+                            })
                             .collect::<Vec<_>>()
                     })
                 })
@@ -695,7 +721,7 @@ fn same_file(a: &ScannedMod, b: &ScannedMod, rel: &str) -> bool {
 }
 
 fn same_as_game(m: &ScannedMod, rel: &str, game: &Path) -> bool {
-    let path = crate::paths::long(&game.join(rel));
+    let path = game_path(game, rel);
     match (m.size_of(rel), game_size(&path)) {
         (Some(x), Some(y)) if x == y => m.hash_of(rel).is_some_and(|h| Some(h) == game_hash(&path)),
         _ => false,
@@ -942,7 +968,7 @@ fn lua_globals(
         Some(o) => loaded[o].1.hash_of(r.rel),
         None => ctx
             .game_folder
-            .and_then(|g| game_hash(&crate::paths::long(&g.join(r.rel)))),
+            .and_then(|g| game_hash(&game_path(g, r.rel))),
     };
     type Key = (Option<usize>, BTreeSet<usize>);
     let mut groups: BTreeMap<Key, (Vec<LuaFn>, bool)> = BTreeMap::new();
