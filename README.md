@@ -20,7 +20,7 @@ gh attestation verify PZ.Mod.Manager_0.5.0_x64-setup.exe --repo Ledezma28-1/pz-m
 
 **Linux (beta):** the same release has an AppImage and a `.deb` for 64-bit Linux. Make the AppImage executable and run it, or install the `.deb` with `sudo apt install ./PZ.Mod.Manager_<version>_amd64.deb`. The app needs WebKitGTK 4.1: the `.deb` installs it and most desktops already have it. Some things have not been tested on real Linux yet, and the app lists them in Settings › Version. Reports of what works or fails are welcome.
 
-[VirusTotal report for v0.1.0](https://www.virustotal.com/gui/file/ce47540fafe8558b1a718a4bd1cec76fddf5c78f9b91287d96c80678ddf47890): 2 of 69 engines flag it (Arctic Wolf and SecureAge, both machine-learning engines). These are false positives that unsigned installers often get; Microsoft Defender, Kaspersky, ESET, BitDefender and the rest find nothing.
+[VirusTotal report for v0.6.0](https://www.virustotal.com/gui/file/a11db07cb2805e9a8915035e64fae696685423b9565f6b3203d6b31704d254cd): 3 of 68 engines flag it (Arctic Wolf, SecureAge and DeepInstinct, all machine-learning engines). These are false positives that unsigned installers often get; Microsoft Defender, Kaspersky, ESET, BitDefender and the rest find nothing.
 
 ## In action
 
