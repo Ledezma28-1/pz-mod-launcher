@@ -2,7 +2,7 @@
 
 English | [Español](README.es.md)
 
-A mod manager for Project Zomboid (Build 42) on Windows, with a Linux version in beta. Each profile has its own mod list, load order, and folder for saves and options, and when you play, the app launches the game with that profile. It also installs and updates ZombieBuddy so you can use Java mods.
+A mod manager for Project Zomboid (Build 42) on Windows and Linux. Each profile has its own mod list, load order, and folder for saves and options, and when you play, the app launches the game with that profile. It also installs and updates ZombieBuddy so you can use Java mods.
 
 The interface is available in English and Spanish.
 
@@ -18,7 +18,7 @@ Each installer is built by [GitHub Actions](.github/workflows/release.yml) from 
 gh attestation verify PZ.Mod.Manager_0.5.0_x64-setup.exe --repo Ledezma28-1/pz-mod-launcher
 ```
 
-**Linux (beta):** the same release has an AppImage and a `.deb` for 64-bit Linux. Make the AppImage executable and run it, or install the `.deb` with `sudo apt install ./PZ.Mod.Manager_<version>_amd64.deb`. The app needs WebKitGTK 4.1: the `.deb` installs it and most desktops already have it. Some things have not been tested on real Linux yet, and the app lists them in Settings › Version. Reports of what works or fails are welcome.
+**Linux:** the same release has an AppImage and a `.deb` for 64-bit Linux. Make the AppImage executable and run it, or install the `.deb` with `sudo apt install ./PZ.Mod.Manager_<version>_amd64.deb`. The app needs WebKitGTK 4.1: the `.deb` installs it and most desktops already have it. Some things have not been tested on real Linux yet, and the app lists them in Settings › Version. Reports of what works or fails are welcome.
 
 [VirusTotal report for v0.6.0](https://www.virustotal.com/gui/file/a11db07cb2805e9a8915035e64fae696685423b9565f6b3203d6b31704d254cd): 3 of 68 engines flag it (Arctic Wolf, SecureAge and DeepInstinct, all machine-learning engines). These are false positives that unsigned installers often get; Microsoft Defender, Kaspersky, ESET, BitDefender and the rest find nothing.
 
@@ -71,7 +71,7 @@ The installer is not signed with a Windows certificate, so SmartScreen will warn
 
 ## Requirements
 
-- Windows 11 (not tested on other versions), or 64-bit Linux with Steam (beta, tested on Ubuntu under WSL; the app lists what is still untested in Settings › Version).
+- Windows 11 (not tested on other versions), or 64-bit Linux with Steam (tested on Ubuntu under WSL; the app lists what is still untested in Settings › Version).
 - Project Zomboid Build 42 installed through Steam.
 
 ## Building

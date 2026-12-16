@@ -2,7 +2,7 @@
 
 [English](README.md) | Español
 
-Gestor de mods para Project Zomboid (Build 42) en Windows, con una versión para Linux en beta. Cada perfil tiene su lista de mods, su orden de carga y su propia carpeta de partidas y opciones, y al jugar la app arranca el juego con ese perfil. También instala y actualiza ZombieBuddy para usar mods Java.
+Gestor de mods para Project Zomboid (Build 42) en Windows y Linux. Cada perfil tiene su lista de mods, su orden de carga y su propia carpeta de partidas y opciones, y al jugar la app arranca el juego con ese perfil. También instala y actualiza ZombieBuddy para usar mods Java.
 
 La interfaz está en español y en inglés.
 
@@ -18,7 +18,7 @@ Cada instalador lo compila [GitHub Actions](.github/workflows/release.yml) a par
 gh attestation verify PZ.Mod.Manager_0.5.0_x64-setup.exe --repo Ledezma28-1/pz-mod-launcher
 ```
 
-**Linux (beta):** la misma versión trae un AppImage y un `.deb` para Linux de 64 bits. Dale permiso de ejecución al AppImage y ábrelo, o instala el `.deb` con `sudo apt install ./PZ.Mod.Manager_<versión>_amd64.deb`. La app necesita WebKitGTK 4.1: el `.deb` lo instala y casi todos los escritorios ya lo tienen. Hay cosas que todavía no se han probado en un Linux real, y la app las enumera en Ajustes › Versión. Se agradece cualquier aviso de lo que funcione o falle.
+**Linux:** la misma versión trae un AppImage y un `.deb` para Linux de 64 bits. Dale permiso de ejecución al AppImage y ábrelo, o instala el `.deb` con `sudo apt install ./PZ.Mod.Manager_<versión>_amd64.deb`. La app necesita WebKitGTK 4.1: el `.deb` lo instala y casi todos los escritorios ya lo tienen. Hay cosas que todavía no se han probado en un Linux real, y la app las enumera en Ajustes › Versión. Se agradece cualquier aviso de lo que funcione o falle.
 
 [Informe de VirusTotal de la v0.6.0](https://www.virustotal.com/gui/file/a11db07cb2805e9a8915035e64fae696685423b9565f6b3203d6b31704d254cd): 3 de 68 motores lo marcan (Arctic Wolf, SecureAge y DeepInstinct, todos de aprendizaje automático). Son falsos positivos habituales en instaladores sin firmar; Microsoft Defender, Kaspersky, ESET, BitDefender y los demás no encuentran nada.
 
@@ -71,7 +71,7 @@ El instalador no está firmado con un certificado de Windows, así que SmartScre
 
 ## Requisitos
 
-- Windows 11 (no está probada en otras versiones), o Linux de 64 bits con Steam (beta, probada en Ubuntu dentro de WSL; la app enumera lo que falta por probar en Ajustes › Versión).
+- Windows 11 (no está probada en otras versiones), o Linux de 64 bits con Steam (probada en Ubuntu dentro de WSL; la app enumera lo que falta por probar en Ajustes › Versión).
 - Project Zomboid Build 42 instalado desde Steam.
 
 ## Compilar
