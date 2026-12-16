@@ -1,4 +1,12 @@
+<script module lang="ts">
+  import type { Draft } from '../sandbox-draft';
+
+  const drafts = new Map<string, Draft>();
+  let restored = $state(0);
+</script>
+
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Search from '@lucide/svelte/icons/search';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Save from '@lucide/svelte/icons/save';
@@ -9,15 +17,17 @@
   import { onSandboxProgress, api, message } from '../api';
   import { app } from '../state.svelte';
   import { i18n, t } from '../i18n.svelte';
+  import { unsaved, withDefaults, type Values } from '../sandbox-draft';
   import type { SandboxSchema, SandboxOption, SandboxPage, SandboxProgress, SandboxValue } from '../types';
 
-  const id = $derived(app.view!.id);
+  const id = app.view!.id;
 
   let data = $state<SandboxSchema | null>(null);
   let error = $state<string | null>(null);
-  let sandbox = $state<Record<string, SandboxValue>>({});
-  let server = $state<Record<string, SandboxValue>>({});
+  let sandbox = $state<Values>({});
+  let server = $state<Values>({});
   let origin = $state('default');
+  let saved = $state.raw<Draft['saved']>({ origin: 'default', sandbox: {}, server: {} });
   let loading = $state(false);
   let page = $state<string | null>(null);
   let search = $state('');
@@ -28,14 +38,14 @@
   let saving = $state(false);
   let menuCopy = $state(false);
   let boxCopy: HTMLDivElement | undefined = $state();
-  const backups = ['ini', 'lua', 'cfg', 'mods'] as const;
+  const copyKinds = ['ini', 'lua', 'cfg', 'mods'] as const;
 
-  async function copy(que: (typeof backups)[number]) {
+  async function copy(what: (typeof copyKinds)[number]) {
     menuCopy = false;
     try {
       const x = await api.sandboxTexts(id, i18n.language, $state.snapshot(sandbox), $state.snapshot(server));
-      await navigator.clipboard.writeText(x[que]);
-      app.notify(t('sb.copied', { q: t(`sb.copy.${que}`), n: x[que].split('\n').length - 1 }));
+      await navigator.clipboard.writeText(x[what]);
+      app.notify(t('sb.copied', { q: t(`sb.copy.${what}`), n: x[what].split('\n').length - 1 }));
     } catch (e) {
       app.notify(e instanceof Error || typeof e === 'string' ? message(e) : t('sb.not_copied'), 'error');
     }
@@ -58,6 +68,33 @@
 
   let turn = 0;
 
+  const changes = $derived(unsaved(saved.sandbox, sandbox) + unsaved(saved.server, server));
+  $effect(() => {
+    if (!data || loading) return;
+    if (changes) drafts.set(id, { origin, name, sandbox: $state.snapshot(sandbox), server: $state.snapshot(server), saved });
+    else drafts.delete(id);
+  });
+
+  function noticeGone(draft: Draft, n: number) {
+    app.notify(t('sb.replaced', { n }), 'ok', async () => {
+      drafts.set(id, draft);
+      restored++;
+    });
+  }
+
+  async function replace(o: string) {
+    const [draft, n] = [drafts.get(id), changes];
+    if ((await loadValues(o)) && draft) noticeGone(draft, n);
+  }
+
+  function discard() {
+    const [draft, n] = [drafts.get(id), changes];
+    ({ origin } = saved);
+    sandbox = { ...saved.sandbox };
+    server = { ...saved.server };
+    if (draft) noticeGone(draft, n);
+  }
+
   async function loadSchema() {
     const mine = ++turn;
     error = null;
@@ -70,11 +107,18 @@
       const d = await api.sandboxSchema(id, i18n.language);
       if (mine !== turn) return;
       data = d;
-      page = d.schema.server[0]?.id ?? d.schema.sandbox[0]?.id ?? null;
+      const { server: serverPages, sandbox: sandboxPages } = d.schema;
+      if (![...serverPages, ...sandboxPages].some((p) => p.id === page)) page = serverPages[0]?.id ?? sandboxPages[0]?.id ?? null;
       const qs = new URLSearchParams(location.search);
       if (qs.get('sbpage')) page = qs.get('sbpage');
       if (qs.get('sbsearch')) search = qs.get('sbsearch')!;
-      if (d.servers.length) {
+      const draft = drafts.get(id);
+      if (draft) {
+        ({ origin, name } = draft);
+        sandbox = withDefaults(sandboxPages, draft.sandbox);
+        server = withDefaults(serverPages, draft.server);
+        saved = { origin: draft.saved.origin, sandbox: withDefaults(sandboxPages, draft.saved.sandbox), server: withDefaults(serverPages, draft.saved.server) };
+      } else if (d.servers.length) {
         name = d.servers[0];
         await loadValues(`server:${d.servers[0]}`, mine);
       } else {
@@ -88,22 +132,25 @@
   }
 
   $effect(() => {
-    void id;
-    void i18n.language;
-    loadSchema();
+    void [i18n.language, restored];
+    untrack(loadSchema);
   });
 
-  async function loadValues(o: string, mine = turn) {
+  async function loadValues(o: string, mine = turn): Promise<boolean> {
     loading = true;
     try {
       const v = await api.sandboxValues(id, i18n.language, o);
-      if (mine !== turn) return;
+      if (mine !== turn) return false;
+      const whole = o === 'default' || o.startsWith('server:');
       sandbox = v.sandbox;
-      if (o === 'default' || o.startsWith('server:') || Object.keys(server).length === 0) server = v.server;
+      if (whole || Object.keys(server).length === 0) server = v.server;
       origin = o;
       if (o.startsWith('server:') || o.startsWith('profile:')) name = o.split(':')[1];
+      if (whole || o.startsWith('profile:')) saved = { origin: o, sandbox: { ...v.sandbox }, server: whole ? { ...v.server } : saved.server };
+      return true;
     } catch (e) {
       app.notify(message(e), 'error');
+      return false;
     } finally {
       loading = false;
     }
@@ -182,7 +229,9 @@
     if (!asServer && !asPreset) return;
     saving = true;
     try {
-      const written = await api.sandboxSave(id, i18n.language, name, $state.snapshot(sandbox), $state.snapshot(server), asServer, asPreset);
+      const [sb, sv] = [$state.snapshot(sandbox), $state.snapshot(server)];
+      const written = await api.sandboxSave(id, i18n.language, name, sb, sv, asServer, asPreset);
+      saved = { origin: `${asServer ? 'server' : 'profile'}:${name.trim()}`, sandbox: sb, server: asServer ? sv : saved.server };
       app.notify(t('sb.saved', { n: written.length, name }));
       if (data) {
         const d = await api.sandboxSchema(id, i18n.language);
@@ -249,7 +298,7 @@
     <div class="bar">
       <label class="row-field">
         <span class="tag">{t('sb.load_of')}</span>
-        <select class="field" value={origin} disabled={loading} aria-label={t('sb.load_of')} onchange={(e) => loadValues(e.currentTarget.value)}>
+        <select class="field" bind:value={() => origin, replace} disabled={loading} aria-label={t('sb.load_of')}>
           <option value="default">{t('sb.default')}</option>
           {#if data.servers.length}
             <optgroup label={t('sb.servers_profile')}>
@@ -289,7 +338,7 @@
               if (e.key === 'Escape') menuCopy = false;
             }}
           >
-            {#each backups as c (c)}
+            {#each copyKinds as c (c)}
               <button class="item" role="menuitem" onclick={() => copy(c)}>
                 <span class="item-title">{t(`sb.copy.${c}`)}</span>
                 <span class="item-help">{t(`sb.copy.${c}_help`)}</span>
@@ -305,6 +354,10 @@
         <button class="btn primary" type="submit" disabled={saving || !name.trim() || (!asServer && !asPreset)}>
           <Save size={14} strokeWidth={1.75} />{t('sb.save')}
         </button>
+        {#if changes}
+          <span class="num severity-warning">{t('sb.unsaved', { n: changes })}</span>
+          <button class="btn subtle" type="button" onclick={discard} disabled={saving} title={t('sb.discard_help')}>{t('sb.discard')}</button>
+        {/if}
       </form>
     </div>
 

@@ -290,12 +290,12 @@
         <label class="row" class:inside class:chosen={chosen.has(m.key)}>
           <input type="checkbox" disabled={!m.id} checked={chosen.has(m.key)} onclick={(e) => mark(e, i)} />
           <span class="name">
-            <span>{m.name}</span>
-            {#if m.id && m.id !== m.name}<span class="id mono">{m.id}</span>{/if}
+            <span title={m.name}>{m.name}</span>
+            {#if m.id && m.id !== m.name}<span class="id mono" title={m.id}>{m.id}</span>{/if}
             {#if inside}<span class="inside-txt">{t('lib.in_profile')}</span>{/if}
-            {#if m.error}<span class="severity-warning err"><TriangleAlert size={12} strokeWidth={2} class="inline-icon" />{m.error}</span>{/if}
+            {#if m.error}<span class="severity-warning err"><TriangleAlert size={12} strokeWidth={2} class="inline-icon" />{message(m.error)}</span>{/if}
           </span>
-          <span class="author">{m.author ?? ''}</span>
+          <span class="author" title={m.author}>{m.author ?? ''}</span>
           <span class="origin">
             {#if m.pending}
               <span class="new" title={t('lib.pending')}><Download size={13} strokeWidth={2} /><span>{t('lib.pending')}</span></span>
@@ -315,7 +315,7 @@
             <Confirm
               text={m.workshop_id ? t('lib.unsubscribe_confirm', { n: m.name }) : t('detail.trash_confirm', { n: m.name })}
               yes={m.workshop_id ? t('detail.unsubscribe') : t('detail.trash')}
-              onsi={() => uninstall(m)}
+              onyes={() => uninstall(m)}
             >
               {#snippet button(request)}
                 <button

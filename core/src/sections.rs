@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::modinfo::normalize_id;
-use crate::profiles::{ModEntry, Profile};
+use crate::profiles::{AcceptedOverride, ModEntry, Profile};
 
 const MAX_NAME: usize = 60;
 
@@ -15,6 +15,7 @@ pub fn clean_name(s: &str) -> Option<String> {
 pub struct Layout {
     pub sections: Vec<String>,
     pub mods: Vec<(String, Option<String>)>,
+    pub accepted: Vec<AcceptedOverride>,
 }
 
 type Edit = Result<Layout, String>;
@@ -41,6 +42,7 @@ impl Profile {
                 .iter()
                 .map(|m| (m.id.clone(), m.section.clone()))
                 .collect(),
+            accepted: self.accepted_overrides.clone(),
         }
     }
 
@@ -53,6 +55,7 @@ impl Profile {
             }
         }
         self.sections = l.sections;
+        self.accepted_overrides = l.accepted;
         apply_order(self, &ids);
     }
 

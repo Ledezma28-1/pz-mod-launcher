@@ -7,7 +7,7 @@
   import Info from '@lucide/svelte/icons/info';
   import ExternalLink from '@lucide/svelte/icons/external-link';
   import { api, message } from '../api';
-  import { app } from '../state.svelte';
+  import { app, bareId } from '../state.svelte';
   import { t } from '../i18n.svelte';
   import type { BisectAnswer } from '../types';
 
@@ -19,9 +19,8 @@
     app.bisectPlayed === b.round && !!app.session?.finished && app.session.profile === b.profile && !playing,
   );
 
-  const norm = (id: string) => id.replace(/^\\/, '').trim();
-  const nameOf = (id: string) => app.view?.rows.find((r) => norm(r.id) === norm(id))?.name ?? id;
-  const workshopOf = (id: string) => app.view?.rows.find((r) => norm(r.id) === norm(id))?.workshop_id ?? null;
+  const nameOf = (id: string) => app.view?.rows.find((r) => bareId(r.id) === bareId(id))?.name ?? id;
+  const workshopOf = (id: string) => app.view?.rows.find((r) => bareId(r.id) === bareId(id))?.workshop_id ?? null;
 
   const answers: BisectAnswer[] = ['failed', 'passed', 'skip'];
 
@@ -31,7 +30,7 @@
   }
 
   async function disableInOrigin(id: string) {
-    await app.runView(() => api.setEnabled(b.origin, id, false), t('bisect.disabled', { m: nameOf(id), p: originName }));
+    await app.run(() => api.setEnabled(b.origin, id, false), t('bisect.disabled', { m: nameOf(id), p: originName }));
   }
 </script>
 

@@ -2,6 +2,7 @@
 import type { Edge, Fix, Finding, LuaFn, Pair, ModKind } from './types';
 import type { Cluster } from './conflict-groups';
 
+import { translateError } from './errors';
 import { languageFor, type Language } from './language';
 import { textKey, type Os } from './os';
 export type { Language };
@@ -127,8 +128,8 @@ const es = {
   'help.diagnosis.p2': "Si no está claro qué mod es, «Buscar el culpable» crea una copia del perfil y prueba partes de la lista, empezando por los mods sospechosos: los que aparecen en el fallo, los que dan errores y los que cambiaron desde la última partida buena. Juegas cada ronda y, al cerrar el juego, la app propone la respuesta: «Sigue fallando», «Ya no falla» o «Falló por otra cosa» si falló de otra forma. Tú la confirmas. Antes de culpar a un mod comprueba que falla con él solo y que no falla sin él. Si ninguno falla por sí solo, busca los que fallan juntos. Marca «El fallo no sale siempre» si a veces el juego aguanta sin cambios. Puedes deshacer la última respuesta o cancelar, y «Terminar» manda la copia a la Papelera. Tu perfil y tus partidas no se tocan.",
   'help.diagnosis.p2@linux': "Si no está claro qué mod es, «Buscar el culpable» crea una copia del perfil y prueba partes de la lista, empezando por los mods sospechosos: los que aparecen en el fallo, los que dan errores y los que cambiaron desde la última partida buena. Juegas cada ronda y, al cerrar el juego, la app propone la respuesta: «Sigue fallando», «Ya no falla» o «Falló por otra cosa» si falló de otra forma. Tú la confirmas. Antes de culpar a un mod comprueba que falla con él solo y que no falla sin él. Si ninguno falla por sí solo, busca los que fallan juntos. Marca «El fallo no sale siempre» si a veces el juego aguanta sin cambios. Puedes deshacer la última respuesta o cancelar, y «Terminar» manda la copia a la Papelera. Tu perfil y tus partidas no se tocan.",
   'help.server.t': "Servidor y sandbox",
-  'help.server.p1': "La pestaña «Servidor y sandbox» del perfil edita las opciones del servidor y de sandbox, las del juego y las de los mods activos. Puedes partir de los valores por defecto, de un preset o de un servidor del perfil. Al guardar escribe solo en la carpeta del perfil (`Server\\<nombre>.ini` y `<nombre>_SandboxVars.lua`, o `Sandbox Presets\\<nombre>.cfg`) y deja lo anterior como `.bak`. Las partidas que ya existen no cambian.",
-  'help.server.p1@linux': "La pestaña «Servidor y sandbox» del perfil edita las opciones del servidor y de sandbox, las del juego y las de los mods activos. Puedes partir de los valores por defecto, de un preset o de un servidor del perfil. Al guardar escribe solo en la carpeta del perfil (`Server/<nombre>.ini` y `<nombre>_SandboxVars.lua`, o `Sandbox Presets/<nombre>.cfg`) y deja lo anterior como `.bak`. Las partidas que ya existen no cambian.",
+  'help.server.p1': "La pestaña «Servidor y sandbox» del perfil edita las opciones del servidor y de sandbox, las del juego y las de los mods activos. Puedes partir de los valores por defecto, de un preset o de un servidor del perfil. Los cambios sin guardar siguen ahí si vas a otra pestaña u otro perfil, hasta que cierres la app. Al guardar escribe solo en la carpeta del perfil (`Server\\<nombre>.ini` y `<nombre>_SandboxVars.lua`, o `Sandbox Presets\\<nombre>.cfg`) y deja lo anterior como `.bak`. Las partidas que ya existen no cambian.",
+  'help.server.p1@linux': "La pestaña «Servidor y sandbox» del perfil edita las opciones del servidor y de sandbox, las del juego y las de los mods activos. Puedes partir de los valores por defecto, de un preset o de un servidor del perfil. Los cambios sin guardar siguen ahí si vas a otra pestaña u otro perfil, hasta que cierres la app. Al guardar escribe solo en la carpeta del perfil (`Server/<nombre>.ini` y `<nombre>_SandboxVars.lua`, o `Sandbox Presets/<nombre>.cfg`) y deja lo anterior como `.bak`. Las partidas que ya existen no cambian.",
   'help.server.p2': "La pestaña Exportar tiene las líneas `Mods=`, `WorkshopItems=` y `Map=` con los mods activos en el orden del perfil, para pegarlas en el `.ini` de un servidor. El orden de los mapas y cuáles van en el servidor se eligen en la pestaña Mapas. «Copiar» en el editor da los mismos textos sin escribir ningún archivo.",
   'help.share.t': "Compartir un perfil",
   'help.share.p1': "En la pestaña Exportar, «Guardar como archivo» crea un `.pzprofile` en tu carpeta Descargas. Quien lo abra con «Importar perfil», en Inicio, tendrá la misma lista y el mismo orden, y el launcher le ofrecerá suscribirse a los mods del Workshop que le falten. De los ajustes de arranque solo viaja la memoria; los de ZombieBuddy se quedan en tu PC.",
@@ -232,8 +233,10 @@ const es = {
   'diag.prediction_files': "{n} archivos pisados no coinciden con lo previsto. El detalle está en el registro.",
   'diag.flaky': "El fallo no sale siempre",
   'diag.flaky_help': "Márcalo si a veces el juego no falla aunque nada haya cambiado. La búsqueda tarda más rondas, pero un «ya no falla» por casualidad no la despista.",
-  'diag.not_loaded': "No cargaron",
   'diag.why.ModNotFound': "no está instalado",
+  'diag.why.IdChanged': "una actualización le cambió el ID",
+  'diag.why.InfoRejected': "el juego no acepta su mod.info",
+  'diag.why.RequireTypo': "su require está mal escrito",
   'diag.why.MissingDependency': "falta un requisito",
   'diag.why.WontLoad': "un requisito suyo no carga",
   'diag.why.GameVersion': "no es para tu versión del juego",
@@ -251,8 +254,6 @@ const es = {
   'diag.copy': "Copiar informe",
   'diag.copied': "Informe copiado: pégalo donde pidas ayuda",
   'diag.show': "Ver qué pasó",
-  'diag.hide': "Ocultar",
-  'diag.expand': "Mostrar",
   'diag.find_culprit': "Buscar el culpable",
   'diag.find_culprit_help': "Empieza por los mods sospechosos y prueba partes de la lista en una copia del perfil hasta dar con el que falla. Tu perfil y tus partidas no se tocan.",
   'bisect.profile_name': "Búsqueda: {p}",
@@ -320,7 +321,6 @@ const es = {
   'detail.trash_ok': "Mod movido a la papelera.",
   'detail.trash_ok@linux': "Mod movido a la papelera.",
   'lib.unsubscribe_confirm': "¿Anular la suscripción a «{n}»? Steam lo desinstalará; en los perfiles que lo usen aparecerá como no instalado.",
-  'home.next': 'Siguiente partida',
   'home.play': 'Jugar',
   'home.not_will_load': '{n} bloqueos · Ver conflictos',
   'home.system': 'Estado del juego',
@@ -343,7 +343,9 @@ const es = {
   'home.your_profiles': 'Tus perfiles',
   'home.enabled_of': '{a} activos de {n}',
   'home.n_blockers': '{n} bloqueos',
+  'home.n_blockers_one': '1 bloqueo',
   'home.n_warnings': '{n} avisos',
+  'home.n_warnings_one': '1 aviso',
   'home.without_conflicts': 'Sin conflictos',
   'home.used': 'Usado {c}',
   'home.never': 'nunca',
@@ -352,6 +354,7 @@ const es = {
   'home.older': 'Anteriores',
   'home.next_many': 'Siguientes',
   'home.n_mods': '{n} mods',
+  'home.n_mods_one': '1 mod',
   'home.shelf_empty': 'Steam no devolvió nada esta vez.',
   'home.parsed': 'Leído de Steam {c}',
   'home.update': 'Actualizar',
@@ -366,11 +369,12 @@ const es = {
   'nav.profiles': 'Perfiles',
   'nav.main': 'Navegación',
   'profile.tabs': 'Secciones del perfil',
-  'profile.counter': '{b} bloquean, {w} avisos, {i} de información',
+  'profile.counter': 'bloquean: {b}, avisos: {w}, información: {i}',
   'export.mod_id': 'Mod ID',
   'export.workshop_id': 'Workshop ID',
   'nav.new': 'Nuevo perfil',
   'nav.zb_warning': 'Aviso: {a}',
+  'nav.version_unknown': 'No se pudo leer la versión del juego. La app supone la más nueva que conoce; si el juego es más nuevo, busca una versión nueva de PZ Mod Manager.',
   'nav.library': 'Biblioteca',
   'nav.workshop': 'Workshop',
   'ws.title': 'Workshop',
@@ -425,6 +429,9 @@ const es = {
   'ws.all': 'Seleccionar todos',
   'ws.none': 'Ninguno',
   'ws.subscribe_n': 'Suscribirse a {n}',
+  'ws.subscribing': 'Suscripciones: {c} de {n}',
+  'ws.subscribe_stop': 'Parar',
+  'ws.subscribed_part': 'Suscrito a {c} de {n}.',
   'ws.picks': 'Elige un mod para ver su ficha.',
   'ws.picks_col': 'Elige una colección o pega su enlace para ver sus mods.',
   'ws.separator': 'Arrastra para cambiar el ancho de la ficha (doble clic: ancho normal)',
@@ -440,7 +447,11 @@ const es = {
   'profile.active': '{n} activos',
   'profile.of': 'de {n}',
   'profile.block': '{n} bloqueos',
+  'profile.block_one': '1 bloqueo',
+  'profile.wont_load_one': '1 mod no cargará',
+  'profile.wont_load': '{n} mods no cargarán',
   'profile.warnings': '{n} avisos',
+  'profile.warnings_one': '1 aviso',
   'profile.all_fine': 'Sin conflictos',
   'profile.play': 'Jugar',
   'profile.sort': 'Ordenar',
@@ -469,6 +480,10 @@ const es = {
   'sb.as_preset': 'Preset',
   'sb.as_preset_help': 'Aparece en «Cargar» de la pantalla de sandbox al crear una partida con este perfil (Sandbox Presets/<nombre>.cfg).',
   'sb.save': 'Guardar',
+  'sb.unsaved': 'Sin guardar: {n}',
+  'sb.discard': 'Descartar',
+  'sb.discard_help': 'Vuelve a los valores guardados',
+  'sb.replaced': 'Cambios sin guardar descartados: {n}.',
   'sb.copy': 'Copiar',
   'sb.copy.ini': '.ini del servidor',
   'sb.copy.ini_help': 'Opciones del servidor con Mods=, WorkshopItems= y Map= del perfil',
@@ -516,7 +531,6 @@ const es = {
   'maps.cells': '{n} celdas',
   'maps.cells_one': '1 celda',
   'maps.spawn_only': 'solo puntos de aparición',
-  'maps.clash': 'Se pisa con otro mapa',
   'maps.map_line': 'Línea Map= del servidor',
   'maps.to_export': 'Ir a Exportar',
   'maps.candidates': 'Mapas instalados sin activar',
@@ -580,10 +594,6 @@ const es = {
   'maps.demo': 'Datos de ejemplo: sin la imagen del mapa del juego.',
   'export.maps_moved': 'El orden de los mapas y cuáles van en el servidor se cambian en la pestaña Mapas.',
   'export.maps_open': 'Abrir Mapas',
-  'export.maps_text_auto': 'Mapas que traen los mods activos, en el orden de carga. Muévelos con las flechas: el orden se guarda en el perfil y se usa en Map= y en default.txt.',
-  'export.maps_saved_text': 'Orden guardado en el perfil (Map= y default.txt). Los mapas nuevos que traigan otros mods van detrás.',
-  'export.maps_auto': 'Volver al orden automático',
-  'export.base_map': 'Mapa del juego',
   'export.base_map_fixed': 'El mapa del juego va siempre el último',
   'export.lost_maps': 'Guardados pero ya no los trae ningún mod activo (no entran en Map=): {m}',
   'export.list': 'Lista de mods',
@@ -689,16 +699,18 @@ const es = {
   'conflict.lua_more': 'y {n} función(es) más',
   'conflict.group.game': 'Instalación del juego',
   'conflict.summary': '{n} mods no cargarán.',
+  'conflict.summary_one': '1 mod no cargará.',
   'conflict.disable_all': 'Desactivarlos todos',
   'conflict.disable_all_confirm': 'Se desactivan {n} mods en este perfil. Puedes deshacerlo con Ctrl+Z.',
   'conflict.only_blocks': 'Ver solo bloqueos',
   'conflict.disable_n': 'Desactivar los {n}',
   'conflict.show_n': 'Ver los {n}',
-  'conflict.hide_list': 'Ocultar la lista',
   'conflict.cluster.b41': '{n} mods de Build 41',
   'conflict.cluster.version': '{n} mods para otra versión del juego (tienes {g})',
   'conflict.cluster.nofolder': '{n} mods sin carpeta para {g}',
   'conflict.cluster.notfound': '{n} mods del perfil que no están instalados',
+  'conflict.cluster.renamed': '{n} mods que cambiaron de ID',
+  'conflict.cluster.rejected': '{n} mods con un mod.info que el juego no acepta',
   'conflict.cluster.typo': '{n} mods con requisitos mal escritos',
   'conflict.cluster.missing_none': '{n} mods necesitan «{r}», que no está instalado',
   'conflict.cluster.missing_off': '{n} mods necesitan «{r}», que está desactivado',
@@ -708,6 +720,8 @@ const es = {
   'conflict.why.version': 'para {r} · tienes {g}',
   'conflict.why.nofolder': 'sin carpeta para {g}',
   'conflict.why.notfound': 'no está instalado',
+  'conflict.why.renamed': 'su ID ahora es «{i}»',
+  'conflict.why.rejected': 'mod.info no válido: {l}',
   'conflict.why.missing_none': 'falta «{r}»',
   'conflict.why.missing_off': '«{r}» está desactivado',
   'conflict.why.missing_broken': '«{r}» no puede cargar',
@@ -740,7 +754,6 @@ const es = {
   'summary.end.exited': "Se cerró con un error (código {c})",
   'summary.see_console': "Ver qué pasó en la Consola",
   'summary.hint': "Elige un mod de la lista para ver sus detalles.",
-  'detail.id': 'ID',
   'detail.author': 'Autor',
   'detail.folder': 'Carpeta usada',
   'detail.versions': 'Carpetas de versión',
@@ -820,7 +833,6 @@ const es = {
   'gamelist.discard_help': 'Vuelve a escribir la lista del perfil; si no, el próximo arranque la escribirá igualmente',
   'gamelist.taken': 'La lista del juego pasó al perfil',
   'gamelist.discarded': 'Se mantiene la lista del perfil',
-  'conflict.show': 'Ver conflictos',
   'conflict.fix.Enable': 'Activar {d}',
   'conflict.fix.Disable': 'Desactivar {d}',
   'conflict.fix.OpenWorkshop': 'Buscar el requisito en el Workshop',
@@ -833,6 +845,8 @@ const es = {
   'conflict.fix.Accept_help': 'Deja el grupo como está; no vuelve a avisar mientras ganen los mismos',
   'conflict.fix.Win_help': 'Pone «{d}» detrás de {r} y recuerda que gana a todos',
   'conflict.done.Enable': '«{d}» activado en el perfil',
+  'conflict.done.Disable': '«{d}» desactivado en el perfil',
+  'conflict.done.UseId': 'Ahora el perfil usa el ID «{d}»',
   'conflict.done.Win': 'Ahora gana «{d}»: carga detrás de los demás del grupo',
   'conflict.done.Accept': 'Hecho: no se volverá a avisar mientras ganen los mismos',
   'conflict.fix.Keep': 'Quedarme con {d}',
@@ -900,8 +914,6 @@ const es = {
   'zb.in_game': 'En la carpeta del juego',
   'zb.not_installed': 'No instalado',
   'zb.workshop': 'Workshop {c}',
-  'zb.not_subscribed': 'No suscrito',
-  'zb.subscribe': 'Suscribirse en Steam',
   'zb.install': 'Instalar {v}',
   'zb.update': 'Actualizar a {v}',
   'zb.uninstall': 'Desinstalar ZombieBuddy',
@@ -976,7 +988,6 @@ const es = {
   'session.starting': 'Arrancando el juego',
   'session.loading': 'cargando mods {c} de {p}',
   'session.running': 'Jugando',
-  'session.end_ok': 'El juego se cerró.',
   'session.end_error': 'El juego se cerró con un error (código {c}).',
   'session.log': 'Últimas líneas del registro',
   'common.close': 'Cerrar',
@@ -986,7 +997,6 @@ const es = {
   'settings.steam_help': 'Sin usar el Workshop durante este tiempo, se cierra la conexión con Steam. Mientras está abierta, Steam te muestra «Jugando a Project Zomboid». Siempre se cierra antes de jugar.',
   'settings.seconds': '{n} segundos',
   'settings.minutes': '{n} min',
-  'common.accept': 'Aceptar',
   'common.yes': 'Sí',
   'common.no': 'No',
   'order.applied': 'Orden aplicado.',
@@ -1020,6 +1030,8 @@ const es = {
   'sections.done.move_mod': 'Mod movido.',
   'conflict.fix.MoveToSection': 'Mover {d} a «{s}»',
   'conflict.fix.MoveToSection_help': 'El juego lo carga antes de todos modos: así la lista enseña el orden real',
+  'conflict.fix.UseId': 'Usar {d}',
+  'conflict.fix.UseId_help': 'Cambia el ID en el perfil y deja el mod en su sitio',
   'saves.title': 'Partidas sin los mods nuevos:',
   'saves.summary': '{s} no tienen {m}. El juego carga cada partida con su propia lista.',
   'saves.summary_one': '«{p}» no tiene {m}. El juego carga cada partida con su propia lista.',
@@ -1160,8 +1172,8 @@ const en: Record<Key, string> = {
   'help.diagnosis.p2': "If it’s not clear which mod it is, “Find the culprit” makes a copy of the profile and tries parts of the list, starting with the suspect mods: the ones that show up in the crash, the ones with errors and the ones that changed since the last good session. You play each round and, once the game closes, the app suggests the answer: “Still fails”, “No longer fails”, or “Failed for another reason” if it failed in a different way. You confirm it. Before blaming a mod it checks that the game fails with only that mod and works without it. If no mod fails on its own, it looks for the ones that fail together. Tick “The failure does not always show up” if the game sometimes holds up without changes. You can undo the last answer or cancel, and “Finish” sends the copy to the Recycle Bin. Your profile and your saves are left alone.",
   'help.diagnosis.p2@linux': "If it’s not clear which mod it is, “Find the culprit” makes a copy of the profile and tries parts of the list, starting with the suspect mods: the ones that show up in the crash, the ones with errors and the ones that changed since the last good session. You play each round and, once the game closes, the app suggests the answer: “Still fails”, “No longer fails”, or “Failed for another reason” if it failed in a different way. You confirm it. Before blaming a mod it checks that the game fails with only that mod and works without it. If no mod fails on its own, it looks for the ones that fail together. Tick “The failure does not always show up” if the game sometimes holds up without changes. You can undo the last answer or cancel, and “Finish” sends the copy to the Trash. Your profile and your saves are left alone.",
   'help.server.t': "Server and sandbox",
-  'help.server.p1': "The profile’s “Server & sandbox” tab edits the server and sandbox options, the game’s and those of the enabled mods. You can start from the defaults, a preset or one of the profile’s servers. Saving writes only to the profile folder (`Server\\<name>.ini` and `<name>_SandboxVars.lua`, or `Sandbox Presets\\<name>.cfg`) and keeps what was there as `.bak`. Existing saves don’t change.",
-  'help.server.p1@linux': "The profile’s “Server & sandbox” tab edits the server and sandbox options, the game’s and those of the enabled mods. You can start from the defaults, a preset or one of the profile’s servers. Saving writes only to the profile folder (`Server/<name>.ini` and `<name>_SandboxVars.lua`, or `Sandbox Presets/<name>.cfg`) and keeps what was there as `.bak`. Existing saves don’t change.",
+  'help.server.p1': "The profile’s “Server & sandbox” tab edits the server and sandbox options, the game’s and those of the enabled mods. You can start from the defaults, a preset or one of the profile’s servers. Unsaved changes stay there if you go to another tab or profile, until you close the app. Saving writes only to the profile folder (`Server\\<name>.ini` and `<name>_SandboxVars.lua`, or `Sandbox Presets\\<name>.cfg`) and keeps what was there as `.bak`. Existing saves don’t change.",
+  'help.server.p1@linux': "The profile’s “Server & sandbox” tab edits the server and sandbox options, the game’s and those of the enabled mods. You can start from the defaults, a preset or one of the profile’s servers. Unsaved changes stay there if you go to another tab or profile, until you close the app. Saving writes only to the profile folder (`Server/<name>.ini` and `<name>_SandboxVars.lua`, or `Sandbox Presets/<name>.cfg`) and keeps what was there as `.bak`. Existing saves don’t change.",
   'help.server.p2': "The Export tab has the `Mods=`, `WorkshopItems=` and `Map=` lines with the enabled mods in the profile’s order, to paste into a server’s `.ini`. The map order and which maps go on the server are set in the Maps tab. “Copy” in the editor gives the same texts without writing any file.",
   'help.share.t': "Sharing a profile",
   'help.share.p1': "On the Export tab, “Save as file” creates a `.pzprofile` in your Downloads folder. Whoever opens it with “Import profile”, on Home, gets the same list and order, and the launcher offers to subscribe to the Workshop mods they’re missing. Of the launch settings only the memory travels; ZombieBuddy settings stay on your PC.",
@@ -1265,8 +1277,10 @@ const en: Record<Key, string> = {
   'diag.prediction_files': "{n} overridden files don’t match the prediction. The details are in the log.",
   'diag.flaky': "The failure does not always show up",
   'diag.flaky_help': "Tick it if the game sometimes works even though nothing changed. The search takes more rounds, but a lucky “no longer fails” does not throw it off.",
-  'diag.not_loaded': "Did not load",
   'diag.why.ModNotFound': "not installed",
+  'diag.why.IdChanged': "an update changed its ID",
+  'diag.why.InfoRejected': "the game rejects its mod.info",
+  'diag.why.RequireTypo': "its require is misspelled",
   'diag.why.MissingDependency': "a requirement is missing",
   'diag.why.WontLoad': "one of its requirements doesn’t load",
   'diag.why.GameVersion': "not for your game version",
@@ -1284,8 +1298,6 @@ const en: Record<Key, string> = {
   'diag.copy': "Copy report",
   'diag.copied': "Report copied: paste it wherever you ask for help",
   'diag.show': "See what happened",
-  'diag.hide': "Hide",
-  'diag.expand': "Show",
   'diag.find_culprit': "Find the culprit",
   'diag.find_culprit_help': "Starts with the suspect mods and tries parts of the list on a copy of the profile until it finds the one that fails. Your profile and saves are not touched.",
   'bisect.profile_name': "Search: {p}",
@@ -1353,7 +1365,6 @@ const en: Record<Key, string> = {
   'detail.trash_ok': "Mod moved to the Recycle Bin.",
   'detail.trash_ok@linux': "Mod moved to the Trash.",
   'lib.unsubscribe_confirm': "Unsubscribe from “{n}”? Steam will uninstall it; profiles that use it will show it as not installed.",
-  'home.next': 'Next game',
   'home.play': 'Play',
   'home.not_will_load': '{n} blocking · See conflicts',
   'home.system': 'Game status',
@@ -1376,7 +1387,9 @@ const en: Record<Key, string> = {
   'home.your_profiles': 'Your profiles',
   'home.enabled_of': '{a} of {n} enabled',
   'home.n_blockers': '{n} blocking',
+  'home.n_blockers_one': '1 blocking',
   'home.n_warnings': '{n} warnings',
+  'home.n_warnings_one': '1 warning',
   'home.without_conflicts': 'No conflicts',
   'home.used': 'Used {c}',
   'home.never': 'never',
@@ -1385,6 +1398,7 @@ const en: Record<Key, string> = {
   'home.older': 'Previous',
   'home.next_many': 'Next',
   'home.n_mods': '{n} mods',
+  'home.n_mods_one': '1 mod',
   'home.shelf_empty': 'Steam returned nothing this time.',
   'home.parsed': 'Read from Steam {c}',
   'home.update': 'Refresh',
@@ -1399,11 +1413,12 @@ const en: Record<Key, string> = {
   'nav.profiles': 'Profiles',
   'nav.main': 'Navigation',
   'profile.tabs': 'Profile sections',
-  'profile.counter': '{b} blocking, {w} warnings, {i} for information',
+  'profile.counter': 'blocking: {b}, warnings: {w}, information: {i}',
   'export.mod_id': 'Mod ID',
   'export.workshop_id': 'Workshop ID',
   'nav.new': 'New profile',
   'nav.zb_warning': 'Warning: {a}',
+  'nav.version_unknown': 'Couldn’t read the game’s version. The app assumes the newest one it knows; if the game is newer, look for a new version of PZ Mod Manager.',
   'nav.library': 'Library',
   'nav.workshop': 'Workshop',
   'ws.title': 'Workshop',
@@ -1458,6 +1473,9 @@ const en: Record<Key, string> = {
   'ws.all': 'Select all',
   'ws.none': 'None',
   'ws.subscribe_n': 'Subscribe to {n}',
+  'ws.subscribing': 'Subscribing: {c} of {n}',
+  'ws.subscribe_stop': 'Stop',
+  'ws.subscribed_part': 'Subscribed to {c} of {n}.',
   'ws.picks': 'Pick a mod to see its page.',
   'ws.picks_col': 'Pick a collection or paste its link to see its mods.',
   'ws.separator': 'Drag to change the panel width (double-click: normal width)',
@@ -1473,7 +1491,11 @@ const en: Record<Key, string> = {
   'profile.active': '{n} active',
   'profile.of': 'of {n}',
   'profile.block': '{n} blocking',
+  'profile.block_one': '1 blocking',
+  'profile.wont_load_one': '1 mod won’t load',
+  'profile.wont_load': '{n} mods won’t load',
   'profile.warnings': '{n} warnings',
+  'profile.warnings_one': '1 warning',
   'profile.all_fine': 'No conflicts',
   'profile.play': 'Play',
   'profile.sort': 'Sort',
@@ -1502,6 +1524,10 @@ const en: Record<Key, string> = {
   'sb.as_preset': 'Preset',
   'sb.as_preset_help': 'Shows up under “Load” in the sandbox screen when creating a game with this profile (Sandbox Presets/<name>.cfg).',
   'sb.save': 'Save',
+  'sb.unsaved': 'Unsaved: {n}',
+  'sb.discard': 'Discard',
+  'sb.discard_help': 'Goes back to the saved values',
+  'sb.replaced': 'Unsaved changes discarded: {n}.',
   'sb.copy': 'Copy',
   'sb.copy.ini': 'Server .ini',
   'sb.copy.ini_help': 'Server options with the profile’s Mods=, WorkshopItems= and Map=',
@@ -1549,7 +1575,6 @@ const en: Record<Key, string> = {
   'maps.cells': '{n} cells',
   'maps.cells_one': '1 cell',
   'maps.spawn_only': 'spawn points only',
-  'maps.clash': 'Overlaps another map',
   'maps.map_line': 'Server Map= line',
   'maps.to_export': 'Go to Export',
   'maps.candidates': 'Installed maps not enabled',
@@ -1613,10 +1638,6 @@ const en: Record<Key, string> = {
   'maps.demo': 'Sample data: without the game map image.',
   'export.maps_moved': 'Map order and which maps go on the server are set in the Maps tab.',
   'export.maps_open': 'Open Maps',
-  'export.maps_text_auto': 'Maps from the enabled mods, in load order. Move them with the arrows: the order is saved in the profile and used in Map= and default.txt.',
-  'export.maps_saved_text': 'Order saved in the profile (Map= and default.txt). New maps from other mods go after.',
-  'export.maps_auto': 'Back to automatic order',
-  'export.base_map': 'Game map',
   'export.base_map_fixed': 'The game map always goes last',
   'export.lost_maps': 'Saved but no enabled mod brings them anymore (not in Map=): {m}',
   'export.list': 'Mod list',
@@ -1721,16 +1742,18 @@ const en: Record<Key, string> = {
   'conflict.lua_more': 'and {n} more function(s)',
   'conflict.group.game': 'Game installation',
   'conflict.summary': '{n} mods won’t load.',
+  'conflict.summary_one': '1 mod won’t load.',
   'conflict.disable_all': 'Disable them all',
   'conflict.disable_all_confirm': '{n} mods get disabled in this profile. You can undo it with Ctrl+Z.',
   'conflict.only_blocks': 'Show only blocking',
   'conflict.disable_n': 'Disable the {n}',
   'conflict.show_n': 'Show the {n}',
-  'conflict.hide_list': 'Hide the list',
   'conflict.cluster.b41': '{n} Build 41 mods',
   'conflict.cluster.version': '{n} mods for another game version (you have {g})',
   'conflict.cluster.nofolder': '{n} mods with no folder for {g}',
   'conflict.cluster.notfound': '{n} mods in the profile that aren’t installed',
+  'conflict.cluster.renamed': '{n} mods whose ID changed',
+  'conflict.cluster.rejected': '{n} mods with a mod.info the game rejects',
   'conflict.cluster.typo': '{n} mods with misspelled requirements',
   'conflict.cluster.missing_none': '{n} mods need “{r}”, which isn’t installed',
   'conflict.cluster.missing_off': '{n} mods need “{r}”, which is disabled',
@@ -1740,6 +1763,8 @@ const en: Record<Key, string> = {
   'conflict.why.version': 'for {r} · you have {g}',
   'conflict.why.nofolder': 'no folder for {g}',
   'conflict.why.notfound': 'not installed',
+  'conflict.why.renamed': 'its ID is now “{i}”',
+  'conflict.why.rejected': 'invalid mod.info: {l}',
   'conflict.why.missing_none': 'missing “{r}”',
   'conflict.why.missing_off': '“{r}” is disabled',
   'conflict.why.missing_broken': '“{r}” can’t load',
@@ -1772,7 +1797,6 @@ const en: Record<Key, string> = {
   'summary.end.exited': "Closed with an error (code {c})",
   'summary.see_console': "See what happened in the Console",
   'summary.hint': "Choose a mod from the list to see its details.",
-  'detail.id': 'ID',
   'detail.author': 'Author',
   'detail.folder': 'Folder used',
   'detail.versions': 'Version folders',
@@ -1852,7 +1876,6 @@ const en: Record<Key, string> = {
   'gamelist.discard_help': 'Writes the profile’s list back; otherwise the next launch writes it anyway',
   'gamelist.taken': 'The game’s list is now the profile’s',
   'gamelist.discarded': 'The profile’s list stays',
-  'conflict.show': 'See conflicts',
   'conflict.fix.Enable': 'Enable {d}',
   'conflict.fix.Disable': 'Disable {d}',
   'conflict.fix.OpenWorkshop': 'Find the requirement in the Workshop',
@@ -1865,6 +1888,8 @@ const en: Record<Key, string> = {
   'conflict.fix.Accept_help': 'Keep the group as it is and stop warning while the same mods win',
   'conflict.fix.Win_help': 'Puts “{d}” after {r} and remembers that it wins over all of them',
   'conflict.done.Enable': '“{d}” enabled in the profile',
+  'conflict.done.Disable': '“{d}” disabled in the profile',
+  'conflict.done.UseId': 'The profile now uses the ID “{d}”',
   'conflict.done.Win': '“{d}” wins now: it loads after the rest of the group',
   'conflict.done.Accept': 'Done: no more warnings while the same mods win',
   'conflict.fix.Keep': 'Keep {d}',
@@ -1932,8 +1957,6 @@ const en: Record<Key, string> = {
   'zb.in_game': 'In the game folder',
   'zb.not_installed': 'Not installed',
   'zb.workshop': 'Workshop {c}',
-  'zb.not_subscribed': 'Not subscribed',
-  'zb.subscribe': 'Subscribe in Steam',
   'zb.install': 'Install {v}',
   'zb.update': 'Update to {v}',
   'zb.uninstall': 'Uninstall ZombieBuddy',
@@ -2008,7 +2031,6 @@ const en: Record<Key, string> = {
   'session.starting': 'Starting the game',
   'session.loading': 'loading mods {c} of {p}',
   'session.running': 'Playing',
-  'session.end_ok': 'The game closed.',
   'session.end_error': 'The game closed with an error (code {c}).',
   'session.log': 'Last log lines',
   'common.close': 'Close',
@@ -2018,7 +2040,6 @@ const en: Record<Key, string> = {
   'settings.steam_help': 'After this long without using the Workshop, the connection to Steam closes. While it is open, Steam shows you as “Playing Project Zomboid”. It always closes before you play.',
   'settings.seconds': '{n} seconds',
   'settings.minutes': '{n} min',
-  'common.accept': 'OK',
   'common.yes': 'Yes',
   'common.no': 'No',
   'order.applied': 'Order applied.',
@@ -2052,6 +2073,8 @@ const en: Record<Key, string> = {
   'sections.done.move_mod': 'Mod moved.',
   'conflict.fix.MoveToSection': 'Move {d} to “{s}”',
   'conflict.fix.MoveToSection_help': 'The game loads it earlier anyway: this way the list shows the real order',
+  'conflict.fix.UseId': 'Use {d}',
+  'conflict.fix.UseId_help': 'Changes the ID in the profile and keeps the mod in its place',
   'saves.title': 'Saves without the new mods:',
   'saves.summary': '{s} lack {m}. The game loads each save with its own list.',
   'saves.summary_one': '“{p}” lacks {m}. The game loads each save with its own list.',
@@ -2093,7 +2116,8 @@ export function setLanguage(i: Language) {
 
 export function t(key: Key, p: Record<string, string | number> = {}): string {
   const d = dictionaries[i18n.language];
-  const k = textKey(key, i18n.os, (x) => x in d) as Key;
+  const one = p.n === 1 && `${key}_one` in d ? (`${key}_one` as Key) : key;
+  const k = textKey(one, i18n.os, (x) => x in d) as Key;
   const base = d[k] ?? es[k] ?? key;
   return base.replace(/\{(\w+)\}/g, (_, k) => String(p[k] ?? `{${k}}`));
 }
@@ -2113,6 +2137,7 @@ export function fixText(a: Fix): string {
 
 export function fixMod(a: Fix): string {
   if (a.action === 'Win' || a.action === 'Keep' || a.action === 'MoveToSection') return a.data[0];
+  if (a.action === 'UseId') return a.data[1];
   if (a.action === 'Accept') return '';
   return 'data' in a ? String(a.data) : '';
 }
@@ -2122,6 +2147,7 @@ export function fixHelp(a: Fix): string | undefined {
   if (a.action === 'Accept') return t('conflict.fix.Accept_help');
   if (a.action === 'Keep') return t('conflict.fix.Keep_help', { r: a.data[1].map((x) => `«${x}»`).join(', ') });
   if (a.action === 'MoveToSection') return t('conflict.fix.MoveToSection_help');
+  if (a.action === 'UseId') return t('conflict.fix.UseId_help');
   return undefined;
 }
 
@@ -2161,6 +2187,10 @@ export function findingCause(h: Finding, id: string): string {
       return h.severity === 'Blocks' ? (en ? `${x.requires} won’t load` : `${x.requires} no carga`) : en ? `${x.requires} off` : `${x.requires} inactivo`;
     case 'ModNotFound':
       return en ? 'not installed' : 'no instalado';
+    case 'IdChanged':
+      return en ? `now ${x.now}` : `ahora es ${x.now}`;
+    case 'InfoRejected':
+      return en ? 'invalid mod.info' : 'mod.info no válido';
     case 'WontLoad': {
       const root = x.because[x.because.length - 1];
       return en ? `${root} won’t load` : `${root} no carga`;
@@ -2252,6 +2282,10 @@ export function whyText(h: Finding): string {
       return t('conflict.why.nofolder', { g: x.game });
     case 'ModNotFound':
       return t('conflict.why.notfound');
+    case 'IdChanged':
+      return t('conflict.why.renamed', { i: x.now });
+    case 'InfoRejected':
+      return t('conflict.why.rejected', { l: x.line });
     case 'MissingDependency':
       return t(x.inactive_installed ? (h.severity === 'Blocks' ? 'conflict.why.missing_broken' : 'conflict.why.missing_off') : 'conflict.why.missing_none', { r: x.requires });
     case 'WontLoad':
@@ -2274,6 +2308,10 @@ export function clusterTitle(c: Cluster): string {
       return t('conflict.cluster.nofolder', { n, g: x.game });
     case 'ModNotFound':
       return t('conflict.cluster.notfound', { n });
+    case 'IdChanged':
+      return t('conflict.cluster.renamed', { n });
+    case 'InfoRejected':
+      return t('conflict.cluster.rejected', { n });
     case 'RequireTypo':
       return t('conflict.cluster.typo', { n });
     case 'MissingDependency':
@@ -2318,6 +2356,14 @@ export function findingText(h: Finding): string {
           : `«${m}» requiere «${x.requires}», que no está instalado. El juego no cargará «${m}» y no avisará.`;
     case 'ModNotFound':
       return inEnglish ? `“${m}” is in the profile but isn’t installed.` : `«${m}» está en el perfil pero no está instalado.`;
+    case 'IdChanged':
+      return inEnglish
+        ? `An update changed the ID of “${m}”: it is now “${x.now}”. The game looks for the old one, doesn’t find it and won’t load the mod.`
+        : `Una actualización cambió el ID de «${m}»: ahora es «${x.now}». El juego busca el de antes, no lo encuentra y no cargará el mod.`;
+    case 'InfoRejected':
+      return inEnglish
+        ? `The game won’t load “${m}”: it doesn’t accept the line “${x.line}” of its mod.info. Only its author can fix it.`
+        : `El juego no cargará «${m}»: no acepta la línea «${x.line}» de su mod.info. Solo puede arreglarlo su autor.`;
     case 'WontLoad': {
       const chain = x.because.map((b) => (inEnglish ? `“${b}”` : `«${b}»`)).join(' → ');
       const root = x.because[x.because.length - 1];
@@ -2340,6 +2386,10 @@ export function findingText(h: Finding): string {
         : `«${m}» está instalado en varios sitios: ${x.keys.join(', ')}.`;
     }
     case 'RequireTypo': {
+      if (x.empty)
+        return inEnglish
+          ? `“${m}”: its mod.info has an empty require=, or one with two commas in a row. The game won’t load “${m}” and doesn’t say why.`
+          : `«${m}»: su mod.info tiene un require= vacío o con dos comas seguidas. El juego no cargará «${m}» y no dice por qué.`;
       const lost = [...x.spaced, ...x.semicolon].map((r) => `“${r}”`).join(', ');
       if (x.spaced.length || x.semicolon.length)
         return inEnglish
@@ -2513,6 +2563,6 @@ export function findingText(h: Finding): string {
         ? `“${m}” asks to load after “${x.after}”, which is in the later section “${x.section}”. The automatic order doesn’t cross sections, so it isn’t applied.`
         : `«${m}» pide cargar después de «${x.after}», que está en la sección posterior «${x.section}». El orden automático no cruza secciones, así que no se aplica.`;
     case 'ModifiedInstall':
-      return inEnglish ? `Game installation modified: ${x.detail}.` : `Instalación del juego modificada: ${x.detail}.`;
+      return inEnglish ? `Game installation modified: ${translateError(x.detail, 'en')}.` : `Instalación del juego modificada: ${x.detail}.`;
   }
 }

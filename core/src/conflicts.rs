@@ -1,14 +1,13 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
+use std::sync::Mutex;
 
 use serde::Serialize;
 
 use crate::game::Modification;
 use crate::modinfo::normalize_id;
-use crate::mods::{Layout, ScannedMod, Source};
+use crate::mods::{Layout, STAGED, ScannedMod, Source};
 use crate::order::{self, Effect, Entry, OrderResult};
 use crate::scripts;
 use crate::version::Version;
@@ -30,12 +29,19 @@ pub enum Kind {
         inactive_installed: bool,
     },
     ModNotFound,
+    IdChanged {
+        now: String,
+    },
+    InfoRejected {
+        line: String,
+    },
     WontLoad {
         because: Vec<String>,
     },
     RequireTypo {
         spaced: Vec<String>,
         semicolon: Vec<String>,
+        empty: bool,
         ignored: Vec<String>,
     },
     Cycle {
@@ -210,6 +216,7 @@ pub enum Fix {
     RemoveCopy(String),
     Keep(String, Vec<String>),
     MoveToSection(String, String),
+    UseId(String, String),
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -225,73 +232,78 @@ impl Finding {
         let m = self.mods.join(", ");
         match &self.kind {
             Kind::MissingDependency { requires, inactive_installed: true } if self.severity != Severity::Blocks => {
-                format!("«{m}» requiere «{requires}», que está instalado pero no activo: el juego lo cargará igualmente, justo antes de «{m}»")
+                format!("“{m}” requires “{requires}”, which is installed but not enabled: the game loads it anyway, right before “{m}”")
             }
             Kind::MissingDependency { requires, inactive_installed: true } => {
-                format!("«{m}» requiere «{requires}», que está instalado pero el juego no podrá cargarlo: tampoco cargará «{m}»")
+                format!("“{m}” requires “{requires}”, which is installed but the game cannot load it: “{m}” will not load either")
             }
             Kind::MissingDependency { requires, .. } => {
-                format!("«{m}» requiere «{requires}», que no está instalado: el juego no cargará «{m}» (y no avisa)")
+                format!("“{m}” requires “{requires}”, which is not installed: the game will not load “{m}” (and does not say so)")
             }
-            Kind::ModNotFound => format!("«{m}» está en la lista pero no se encuentra en el Workshop ni en local"),
+            Kind::ModNotFound => format!("“{m}” is in the list but is neither in the Workshop folder nor among the local mods"),
+            Kind::InfoRejected { line } => format!("the game drops “{m}”: it does not accept the line “{line}” of its mod.info"),
+            Kind::IdChanged { now } => format!("an update changed the ID of “{m}” to “{now}”: the game looks for the old one and does not load it"),
             Kind::WontLoad { because } => format!(
-                "«{m}» no cargará: depende de {} y «{}» no carga",
-                because.iter().map(|b| format!("«{b}»")).collect::<Vec<_>>().join(" → "),
+                "“{m}” will not load: it needs {}, and “{}” does not load",
+                because.iter().map(|b| format!("“{b}”")).collect::<Vec<_>>().join(" → "),
                 because.last().map(String::as_str).unwrap_or("?")
             ),
-            Kind::RequireTypo { spaced, semicolon, ignored } => {
+            Kind::RequireTypo { spaced, semicolon, empty, ignored } => {
                 let mut parts = Vec::new();
                 for x in spaced {
-                    parts.push(format!("el juego busca «{x}» con el espacio (required mod \"{x}\" not found) y no carga «{m}»"));
+                    parts.push(format!("the game looks for “{x}” with the space (required mod \"{x}\" not found) and does not load “{m}”"));
                 }
                 for x in semicolon {
-                    parts.push(format!("«{x}»: el juego solo separa por comas, no encuentra ese mod y no carga «{m}» (sin avisar)"));
+                    parts.push(format!("“{x}”: the game only splits at commas, does not find that mod and does not load “{m}” (without saying so)"));
+                }
+                if *empty {
+                    parts.push(format!("its require is empty or has two commas together, and the game does not load “{m}” (without saying so)"));
                 }
                 if !ignored.is_empty() {
-                    parts.push(format!("el juego no lee require {} (clave con mayúscula o línea anterior a otra require=)", ignored.join(", ")));
+                    parts.push(format!("the game does not read require {} (key with a capital letter, or a line followed by another require=)", ignored.join(", ")));
                 }
-                format!("mod.info de «{m}»: {}", parts.join("; "))
+                format!("mod.info of “{m}”: {}", parts.join("; "))
             }
             Kind::Cycle { hard, .. } => format!(
-                "ciclo entre {m}{}",
+                "cycle between {m}{}",
                 if *hard {
-                    " (de require: el juego carga los requisitos sin vigilar bucles y se cierra al arrancar con StackOverflowError)"
+                    " (of require: the game loads requirements without checking for loops and closes on startup with StackOverflowError)"
                 } else {
-                    " (cede la regla blanda)"
+                    " (the soft rule gives way)"
                 }
             ),
             Kind::DuplicatedId { keys, used: Some(u) } => format!(
-                "«{m}» existe en varios sitios: el juego usa {u} e ignora {}",
+                "“{m}” is installed in more than one place: the game uses {u} and ignores {}",
                 keys.iter().filter(|k| *k != u).cloned().collect::<Vec<_>>().join(", ")
             ),
-            Kind::DuplicatedId { keys, .. } => format!("«{m}» existe en varios sitios: {}", keys.join(", ")),
+            Kind::DuplicatedId { keys, .. } => format!("“{m}” is installed in more than one place: {}", keys.join(", ")),
             Kind::Incompatible { declared } => format!(
-                "no deben ir juntos ({}): el juego los carga igualmente",
+                "they must not go together ({}): the game loads them anyway",
                 declared
                     .iter()
-                    .map(|(a, b)| format!("«{a}» declara incompatible a «{b}»"))
+                    .map(|(a, b)| format!("“{a}” declares “{b}” incompatible"))
                     .collect::<Vec<_>>()
                     .join("; ")
             ),
             Kind::GameVersion { min, max, game } => format!(
-                "«{m}» pide el juego {}–{} y tienes {game}: el juego no lo cargará",
+                "“{m}” asks for game {}–{} and you have {game}: the game will not load it",
                 min.as_deref().unwrap_or("…"),
                 max.as_deref().unwrap_or("…")
             ),
-            Kind::OnlyB41 => format!("«{m}» solo tiene estructura de Build 41: Build 42 no lo carga"),
-            Kind::NoValidFolder { game } => format!("«{m}» no tiene carpeta de versión para {game} ni mod.info en common"),
+            Kind::OnlyB41 => format!("“{m}” only has the Build 41 layout: Build 42 does not load it"),
+            Kind::NoValidFolder { game } => format!("“{m}” has no version folder for {game} and no mod.info in common"),
             Kind::OverriddenFiles { pairs } => format!(
-                "{m} tienen archivos en las mismas rutas: {}",
+                "{m} have files in the same paths: {}",
                 pairs
                     .iter()
                     .map(|p| format!(
-                        "«{}» pisa a «{}» en {}{}{}{}{}{}",
+                        "“{}” overrides “{}” in {}{}{}{}{}{}",
                         p.wins,
                         p.loses,
                         p.total,
                         if p.total_lost > 0 {
                             format!(
-                                ", «{}» pierde {} objeto(s) de script ({}{})",
+                                ", “{}” loses {} script object(s) ({}{})",
                                 p.loses,
                                 p.total_lost,
                                 p.lost_objects.join(", "),
@@ -301,51 +313,51 @@ impl Finding {
                             String::new()
                         },
                         if p.related {
-                            " (relacionados: uno requiere al otro o son del mismo elemento)"
+                            " (related: one requires the other or both come in the same item)"
                         } else if p.accepted {
-                            " (dado por bueno)"
+                            " (accepted)"
                         } else {
                             ""
                         },
-                        if p.identical > 0 { format!(", {} idénticos", p.identical) } else { String::new() },
-                        if p.total_not_load > 0 { format!(", {} que el juego no carga", p.total_not_load) } else { String::new() },
-                        if p.files.is_empty() { String::new() } else { format!(" (ej.: {})", p.files.join(", ")) },
+                        if p.identical > 0 { format!(", {} identical", p.identical) } else { String::new() },
+                        if p.total_not_load > 0 { format!(", {} the game does not load", p.total_not_load) } else { String::new() },
+                        if p.files.is_empty() { String::new() } else { format!(" (e.g. {})", p.files.join(", ")) },
                     ))
                     .collect::<Vec<_>>()
                     .join("; ")
             ),
             Kind::OverridesGame { files, total, behavior } => format!(
-                "«{m}» sustituye {total} archivo(s) del juego{}. Ej.: {}",
-                if *behavior > 0 { format!(", {behavior} de Lua o scripts") } else { String::new() },
+                "“{m}” replaces {total} game file(s){}. E.g. {}",
+                if *behavior > 0 { format!(", {behavior} of them Lua or scripts") } else { String::new() },
                 files.join(", ")
             ),
-            Kind::TiledefRepeated { num } => format!("{m} usan el mismo tiledef {num}"),
+            Kind::TiledefRepeated { num } => format!("{m} use the same tiledef {num}"),
             Kind::JavaLinkBroken { missing, total, game } => format!(
-                "«{m}» usa {total} cosa(s) del juego que no existen en {game} (compilado para otra versión): {}",
+                "“{m}” uses {total} thing(s) of the game that {game} does not have (built for another version): {}",
                 missing.join(", ")
             ),
             Kind::LuaGlobalReplaced { wins, functions, total, related, movable, .. } => format!(
-                "{total} función(es) Lua global(es) definidas por varios: manda {} y no se ejecutan las de {}{}{}. Ej.: {}",
-                wins.as_deref().map_or("el juego".to_string(), |w| format!("«{w}»")),
+                "{total} global Lua function(s) defined by several mods: {} wins and those of {} never run{}{}. E.g. {}",
+                wins.as_deref().map_or("the game".to_string(), |w| format!("“{w}”")),
                 functions
                     .iter()
-                    .flat_map(|f| f.lost.iter().map(|l| format!("«{}»", l.mod_id)))
+                    .flat_map(|f| f.lost.iter().map(|l| format!("“{}”", l.mod_id)))
                     .collect::<BTreeSet<_>>()
                     .into_iter()
                     .collect::<Vec<_>>()
                     .join(", "),
-                if *related { " (relacionados: probablemente un parche)" } else { "" },
-                if *movable { "" } else { " (un archivo pisa a otro: el orden no lo cambia)" },
+                if *related { " (related: probably a patch)" } else { "" },
+                if *movable { "" } else { " (one file replaces the other: the order does not change it)" },
                 functions
                     .iter()
                     .map(|f| format!(
-                        "{} {} {} (pierden: {})",
+                        "{} {} {} (losing: {})",
                         f.name,
-                        if f.remade { "borrada al recrear su tabla en" } else { "en" },
+                        if f.remade { "deleted when its table is created again in" } else { "in" },
                         f.wins_at,
                         f.lost
                             .iter()
-                            .map(|l| format!("{} {}{}", l.mod_id, l.at, if l.wraps { ", envolvía" } else { "" }))
+                            .map(|l| format!("{} {}{}", l.mod_id, l.at, if l.wraps { ", it wrapped it" } else { "" }))
                             .collect::<Vec<_>>()
                             .join("; ")
                     ))
@@ -353,74 +365,74 @@ impl Finding {
                     .join(" · ")
             ),
             Kind::ScriptRedefined { total: 0, identical, .. } => {
-                format!("{m} definen {identical} objeto(s) de script idénticos: da igual cuál mande")
+                format!("{m} define {identical} identical script object(s): it does not matter which one wins")
             }
             Kind::ScriptRedefined { wins, objects, total, identical, properties, related, accepted } => format!(
-                "{m} definen {total} objeto(s) de script distintos con el mismo nombre ({}{}): mandan las propiedades de «{wins}» porque su archivo va después por nombre; el orden de mods no lo cambia{}{}{}",
+                "{m} define {total} different script object(s) with the same name ({}{}): the properties of “{wins}” win because its file goes later by name; the mod order does not change it{}{}{}",
                 objects.join(", "),
                 if *total > objects.len() { ", …" } else { "" },
-                if properties.is_empty() { String::new() } else { format!(" (cambian: {})", properties.join(", ")) },
-                if *identical > 0 { format!(" ({identical} más son idénticos)") } else { String::new() },
-                if *related { " (relacionados: uno requiere al otro o son del mismo elemento)" } else if *accepted { " (dado por bueno)" } else { "" }
+                if properties.is_empty() { String::new() } else { format!(" (they change: {})", properties.join(", ")) },
+                if *identical > 0 { format!(" ({identical} more are identical)") } else { String::new() },
+                if *related { " (related: one requires the other or both come in the same item)" } else if *accepted { " (accepted)" } else { "" }
             ),
             Kind::MapCellsShared { maps: (a, b), cells, sample, squares } => match squares {
                 Some(0) => format!(
-                    "los mapas «{a}» y «{b}» comparten {cells} celda(s) ({}) sin ocupar las mismas casillas: conviven sin pisarse",
+                    "maps “{a}” and “{b}” share {cells} cell(s) ({}) without filling the same squares: they live together",
                     sample.join(", ")
                 ),
                 Some(n) => format!(
-                    "los mapas «{a}» y «{b}» ocupan {n} casilla(s) a la vez en {cells} celda(s) ({}): en esas casillas manda «{a}» porque va antes en el orden de mapas",
+                    "maps “{a}” and “{b}” both fill {n} square(s) in {cells} cell(s) ({}): “{a}” wins there because it goes first in the map order",
                     sample.join(", ")
                 ),
                 None => format!(
-                    "los mapas «{a}» y «{b}» comparten {cells} celda(s) ({}) y no se pudo medir qué casillas ocupan: si coinciden, manda «{a}» porque va antes en el orden de mapas",
+                    "maps “{a}” and “{b}” share {cells} cell(s) ({}) and the squares they fill could not be measured: where they coincide “{a}” wins because it goes first in the map order",
                     sample.join(", ")
                 ),
             },
             Kind::MapOverTown { map, cells } => format!(
-                "el mapa «{map}» ocupa {cells} celda(s) de zona urbana del juego: en las casillas que ocupa cambia lo que había"
+                "map “{map}” fills {cells} cell(s) of the game's towns: what was in those squares changes"
             ),
-            Kind::ZbNotInstalled => format!("«{m}» es un mod Java y ZombieBuddy no está instalado en el juego"),
+            Kind::ZbNotInstalled => format!("“{m}” is a Java mod and ZombieBuddy is not installed in the game"),
             Kind::ZbVersion { zb, ranges } => format!(
-                "«{m}» no vale para ZombieBuddy {zb} (pide {}): ZB no cargará su parte Java",
+                "“{m}” is not valid for ZombieBuddy {zb} (it asks for {}): ZB will not load its Java part",
                 ranges
                     .iter()
                     .map(|(a, b)| format!("{}–{}", a.as_deref().unwrap_or("…"), b.as_deref().unwrap_or("…")))
                     .collect::<Vec<_>>()
-                    .join(" o ")
+                    .join(" or ")
             ),
-            Kind::ZbJarInvalid { reason } => format!("«{m}»: mod.info Java no válido ({reason})"),
-            Kind::ZbJarMissing { jar } => format!("«{m}»: el JAR {jar} no existe"),
+            Kind::ZbJarInvalid { reason } => format!("“{m}”: invalid Java mod.info ({reason})"),
+            Kind::ZbJarMissing { jar } => format!("“{m}”: the JAR {jar} does not exist"),
             Kind::ZbRepeatedPackage { pkg, load } => {
-                format!("{m} usan el paquete Java {pkg}: ZB solo carga «{load}»")
+                format!("{m} use the Java package {pkg}: ZB only loads “{load}”")
             }
             Kind::ZbIncompatibleGame { reason, .. } => reason.clone(),
             Kind::ZbApproval { state, policy } => match (state, policy.as_str()) {
-                (ApprovalState::Denied, _) => format!("«{m}»: lo denegaste en ZombieBuddy; no se cargará"),
+                (ApprovalState::Denied, _) => format!("“{m}”: you denied it in ZombieBuddy; it will not load"),
                 (ApprovalState::Pending, "prompt") => {
-                    format!("«{m}»: JAR nuevo o cambiado; ZombieBuddy te pedirá aprobarlo al arrancar")
+                    format!("“{m}”: new or changed JAR; ZombieBuddy will ask you to approve it on startup")
                 }
-                (_, "deny-new") => format!("«{m}»: sin aprobación guardada; con la política deny-new no se cargará"),
-                _ => format!("«{m}»: {state:?}"),
+                (_, "deny-new") => format!("“{m}”: no saved approval; with the deny-new policy it will not load"),
+                _ => format!("“{m}”: {state:?}"),
             },
             Kind::ZbModNotEnabled => {
-                "hay mods Java activos y el mod «ZombieBuddy» no está en la lista: sin él no se autoactualiza".into()
+                "there are enabled Java mods and the “ZombieBuddy” mod is not in the list: without it ZombieBuddy does not update itself".into()
             }
             Kind::JavaPatchOverlap { methods, replaced } if !replaced.is_empty() => format!(
-                "{m} sustituyen los mismos métodos del juego ({}): ZombieBuddy solo admite una sustitución por método, uno de los dos no funcionará",
+                "{m} replace the same game methods ({}): ZombieBuddy takes only one replacement per method, so one of the two will not work",
                 replaced.join(", ")
             ),
             Kind::JavaPatchOverlap { methods, .. } => format!(
-                "{m} parchean los mismos métodos del juego ({}): suelen encadenarse; si el juego falla ahí, son los primeros sospechosos",
+                "{m} patch the same game methods ({}): they usually chain; if the game crashes there, they are the first suspects",
                 methods.join(", ")
             ),
             Kind::SectionOrder { needs, .. } => format!(
-                "«{m}» necesita «{needs}», que está en una sección posterior: el juego lo cargará antes igualmente"
+                "“{m}” needs “{needs}”, which is in a later section: the game loads it first anyway"
             ),
             Kind::SectionSoftRule { after, section } => format!(
-                "«{m}» pide cargar después de «{after}», que está en la sección posterior «{section}»: no se aplica"
+                "“{m}” asks to load after “{after}”, which is in the later section “{section}”: it is not applied"
             ),
-            Kind::ModifiedInstall { detail } => format!("instalación del juego modificada: {detail}"),
+            Kind::ModifiedInstall { detail } => format!("modified game installation: {detail}"),
         }
     }
 }
@@ -466,15 +478,15 @@ pub fn java_patch_overlaps(patched: &[(String, Vec<zb::JavaPatch>)]) -> Vec<Find
 }
 
 pub fn used_copy<'a>(copies: &[&'a ScannedMod]) -> Option<&'a ScannedMod> {
-    let steam: Vec<&&ScannedMod> = copies
-        .iter()
-        .filter(|m| matches!(m.source, crate::mods::Source::Workshop { .. }))
-        .collect();
-    match steam.len() {
-        1 => Some(*steam[0]),
-        0 if copies.len() == 1 => copies.first().copied(),
-        _ => None,
-    }
+    let place = |m: &ScannedMod| match m.source {
+        _ if m.key.starts_with(STAGED) => 0,
+        Source::Workshop { .. } => 1,
+        Source::Local => 2,
+    };
+    let first = copies.iter().map(|m| place(m)).min()?;
+    let mut there = copies.iter().copied().filter(|m| place(m) == first);
+    let used = there.next();
+    if there.next().is_some() { None } else { used }
 }
 
 pub struct Context<'a> {
@@ -497,6 +509,7 @@ pub struct ProfileEntry<'a> {
     pub enabled: bool,
     pub pinned: bool,
     pub found: Option<&'a ScannedMod>,
+    pub renamed: Option<&'a str>,
     pub section: usize,
 }
 
@@ -580,26 +593,6 @@ pub fn read(rel: &str) -> Load {
         Some((_, ext)) if EXTENSIONS_READ.contains(&ext) => Load::Reads,
         _ => Load::Unverified,
     }
-}
-
-fn fingerprint(path: &Path) -> Option<String> {
-    type Cache = Mutex<HashMap<PathBuf, (u64, SystemTime, String)>>;
-    static CACHE: OnceLock<Cache> = OnceLock::new();
-    let md = std::fs::metadata(path).ok()?;
-    let (size, date) = (md.len(), md.modified().ok()?);
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some((t, f, h)) = cache.lock().ok()?.get(path)
-        && *t == size
-        && *f == date
-    {
-        return Some(h.clone());
-    }
-    let h = crate::backups::sha256(path).ok()?;
-    cache
-        .lock()
-        .ok()?
-        .insert(path.to_path_buf(), (size, date, h.clone()));
-    Some(h)
 }
 
 type GameMemo = HashMap<PathBuf, (Option<u64>, Option<Option<String>>)>;
@@ -959,6 +952,7 @@ fn lua_globals(
     loaded_ids: &[String],
     ctx: &Context,
     requires: &dyn Fn(usize, usize) -> bool,
+    needs: &dyn Fn(&str, &str) -> bool,
     out: &mut Vec<Finding>,
 ) {
     let mods: Vec<&ScannedMod> = loaded.iter().map(|(_, m)| *m).collect();
@@ -1062,7 +1056,10 @@ fn lua_globals(
             if let Some(w) = wins
                 && !moved
             {
-                for &l in &losers {
+                for &l in losers
+                    .iter()
+                    .filter(|&&l| !needs(&loaded_ids[w], &loaded_ids[l]))
+                {
                     fixes.push(Fix::Win(loaded_ids[l].clone(), vec![loaded_ids[w].clone()]));
                 }
             }
@@ -1172,21 +1169,13 @@ fn loaded_mods<'a>(
         .collect()
 }
 
-fn same_content(a: Option<PathBuf>, b: Option<&PathBuf>) -> bool {
-    let (Some(a), Some(b)) = (a, b) else {
-        return false;
-    };
-    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
-    match (size(&a), size(b)) {
-        (Some(x), Some(y)) if x == y => fingerprint(&a).is_some_and(|h| Some(h) == fingerprint(b)),
-        _ => false,
-    }
-}
-
 fn valid_for(m: &ScannedMod, game: Version) -> bool {
-    m.info.as_ref().is_some_and(|i| {
-        !(i.version_min().is_some_and(|v| v > game) || i.version_max().is_some_and(|v| v < game))
-    })
+    !matches!(m.layout, Layout::OnlyB41)
+        && m.info.as_ref().is_some_and(|i| {
+            !(i.rejected.is_some()
+                || i.version_min().is_some_and(|v| v > game)
+                || i.version_max().is_some_and(|v| v < game))
+        })
 }
 
 fn game_load_order(
@@ -1219,12 +1208,17 @@ fn game_load_order(
             return true;
         }
         let Some(m) = search(id) else { return false };
+        if out
+            .iter()
+            .any(|x| search(x).is_some_and(|o| std::ptr::eq(o, m)))
+        {
+            return true;
+        }
         in_progress.insert(id.to_string());
         let reqs: Vec<String> = m
             .info
             .iter()
             .flat_map(|i| i.game_require.iter().flatten())
-            .filter(|r| !r.is_empty())
             .cloned()
             .collect();
         let ok = reqs.iter().all(|r| put(r, search, in_progress, out));
@@ -1331,13 +1325,13 @@ pub fn check_prediction(
     let mut examples: Vec<String> = missed
         .iter()
         .take(10)
-        .map(|(m, p)| format!("no previsto: {m}: {p}"))
+        .map(|(m, p)| format!("not predicted: {m}: {p}"))
         .collect();
     examples.extend(
         extra
             .iter()
             .take(10)
-            .map(|(m, p)| format!("no pasó: {m}: {p}")),
+            .map(|(m, p)| format!("did not happen: {m}: {p}")),
     );
     PredictionCheck {
         order_ok: order == real_order.as_slice(),
@@ -1357,16 +1351,16 @@ pub fn check_prediction(
     }
 }
 
-fn winners(
-    active: &[&ProfileEntry],
-    by_id: &BTreeMap<String, Vec<&ScannedMod>>,
+fn winners<'a>(
+    active: &[&ProfileEntry<'a>],
+    by_id: &BTreeMap<String, Vec<&'a ScannedMod>>,
     game: Version,
-) -> BTreeMap<String, (String, PathBuf)> {
-    let in_list: BTreeMap<String, &ScannedMod> = active
+) -> BTreeMap<String, (String, &'a ScannedMod)> {
+    let in_list: BTreeMap<String, &'a ScannedMod> = active
         .iter()
         .filter_map(|e| e.found.map(|m| (normalize_id(&e.id), m)))
         .collect();
-    let loaded: Vec<(String, &ScannedMod)> = game_load_order(active, by_id, game)
+    let loaded: Vec<(String, &'a ScannedMod)> = game_load_order(active, by_id, game)
         .into_iter()
         .filter_map(|id| {
             let m = in_list.get(&id).copied().or_else(|| {
@@ -1393,7 +1387,7 @@ fn winners(
         .filter(|(_, v)| v.len() > 1)
         .filter_map(|(rel, v)| {
             let (id, m) = &loaded[*v.last()?];
-            Some((rel.to_string(), (id.clone(), m.path_of(rel)?)))
+            Some((rel.to_string(), (id.clone(), *m)))
         })
         .collect()
 }
@@ -1426,10 +1420,10 @@ pub fn mark_winner_moves(
     let before = winners(&active, &by_id, game);
     let after = winners(&proposed, &by_id, game);
     let mut changed: BTreeSet<&str> = BTreeSet::new();
-    for (rel, (old, old_path)) in &before {
-        if let Some((new, new_path)) = after.get(rel)
+    for (rel, (old, old_mod)) in &before {
+        if let Some((new, new_mod)) = after.get(rel)
             && old != new
-            && !same_content(Some(old_path.clone()), Some(new_path))
+            && !same_file(old_mod, new_mod, rel)
         {
             changed.insert(old);
             changed.insert(new);
@@ -1453,6 +1447,7 @@ fn loads_alone(
         enabled: true,
         pinned: false,
         found: None,
+        renamed: None,
         section: 0,
     };
     let mut list: Vec<&ProfileEntry> = active.to_vec();
@@ -1489,11 +1484,21 @@ pub fn analyze_with(
 
     for e in &active {
         let Some(m) = e.found else {
+            let mut fixes = vec![Fix::Disable(e.id.clone())];
+            let kind = match e.renamed {
+                Some(now) => {
+                    fixes.insert(0, Fix::UseId(e.id.clone(), now.to_string()));
+                    Kind::IdChanged {
+                        now: now.to_string(),
+                    }
+                }
+                None => Kind::ModNotFound,
+            };
             out.push(Finding {
                 severity: Severity::Blocks,
                 mods: vec![e.id.clone()],
-                kind: Kind::ModNotFound,
-                fixes: vec![Fix::Disable(e.id.clone())],
+                kind,
+                fixes,
             });
             continue;
         };
@@ -1519,6 +1524,14 @@ pub fn analyze_with(
             _ => {}
         }
         let Some(info) = &m.info else { continue };
+        if let Some(line) = &info.rejected {
+            out.push(Finding {
+                severity: Severity::Blocks,
+                mods: vec![e.id.clone()],
+                kind: Kind::InfoRejected { line: line.clone() },
+                fixes: vec![Fix::Disable(e.id.clone())],
+            });
+        }
         let (min, max) = (info.version_min(), info.version_max());
         if min.is_some_and(|v| v > ctx.game) || max.is_some_and(|v| v < ctx.game) {
             out.push(Finding {
@@ -1538,14 +1551,16 @@ pub fn analyze_with(
                 continue;
             }
             let installed = by_id.contains_key(&r);
-            let load = installed && loads_alone(&r, &active, &by_id, ctx.game);
+            let load = installed
+                && (position.contains_key(r.as_str())
+                    || loads_alone(&r, &active, &by_id, ctx.game));
             let mut fixes = Vec::new();
             if installed {
                 fixes.push(Fix::Enable(r.clone()));
             } else if let crate::mods::Source::Workshop { id } = &m.source {
                 fixes.push(Fix::OpenWorkshop(*id));
             }
-            if !installed {
+            if !load {
                 fixes.push(Fix::Disable(e.id.clone()));
             }
             out.push(Finding {
@@ -1564,6 +1579,11 @@ pub fn analyze_with(
         }
         let typos = info.require_typos();
         if typos.any() {
+            let fixes = if typos.blocks() {
+                vec![Fix::Disable(e.id.clone())]
+            } else {
+                vec![]
+            };
             out.push(Finding {
                 severity: if typos.blocks() {
                     Severity::Blocks
@@ -1574,9 +1594,10 @@ pub fn analyze_with(
                 kind: Kind::RequireTypo {
                     spaced: typos.spaced,
                     semicolon: typos.semicolon,
+                    empty: typos.empty,
                     ignored: typos.ignored,
                 },
-                fixes: vec![],
+                fixes,
             });
         }
     }
@@ -1690,16 +1711,21 @@ pub fn analyze_with(
         if ms.len() > 1 && enabled_ids.contains(id) {
             let used = used_copy(ms).map(|m| m.key.clone());
             let keys: Vec<String> = ms.iter().map(|m| m.key.clone()).collect();
+            let staged = used.as_ref().is_some_and(|u| u.starts_with(STAGED));
             let fixes = match &used {
-                Some(u) => keys
+                Some(u) if !staged => keys
                     .iter()
-                    .filter(|k| *k != u)
+                    .filter(|k| *k != u && (k.starts_with("ws:") || k.starts_with("local:")))
                     .map(|k| Fix::RemoveCopy(k.clone()))
                     .collect(),
-                None => vec![],
+                _ => vec![],
             };
             out.push(Finding {
-                severity: Severity::Warning,
+                severity: if staged {
+                    Severity::Info
+                } else {
+                    Severity::Warning
+                },
                 mods: vec![id.clone()],
                 kind: Kind::DuplicatedId { keys, used },
                 fixes,
@@ -1864,23 +1890,31 @@ pub fn analyze_with(
         }
     }
     let differing = |loses: usize, wins: usize, objects: &Differ| -> Vec<String> {
+        type Properties = HashMap<(String, String, String), Vec<(String, String)>>;
+        let mut files: HashMap<(usize, &str), Properties> = HashMap::new();
+        for &(_, file_l, file_w) in objects {
+            for (m, rel) in [(loses, file_l), (wins, file_w)] {
+                files.entry((m, rel)).or_insert_with(|| {
+                    let read = loaded[m].1.path_of(rel).map(|p| scripts::properties_of(&p));
+                    read.into_iter()
+                        .flatten()
+                        .map(|(o, p)| ((o.kind, o.module, o.name), p))
+                        .collect()
+                });
+            }
+        }
         let mut out: BTreeSet<String> = BTreeSet::new();
-        let props = |m: usize, rel: &str, key: (&str, &str, &str)| {
-            loaded[m]
-                .1
-                .path_of(rel)
-                .map(|p| scripts::properties_of(&p))
-                .unwrap_or_default()
-                .into_iter()
-                .find(|(o, _)| (o.kind.as_str(), o.module.as_str(), o.name.as_str()) == key)
-                .map(|(_, p)| p)
-                .unwrap_or_default()
-        };
-        for &(key, file_l, file_w) in objects.iter() {
-            let theirs = props(loses, file_l, key);
-            for (k, v) in props(wins, file_w, key) {
-                if theirs.iter().any(|(k2, v2)| *k2 == k && *v2 != v) {
-                    out.insert(k);
+        for &((kind, module, name), file_l, file_w) in objects {
+            let key = (kind.to_string(), module.to_string(), name.to_string());
+            let (Some(theirs), Some(ours)) = (
+                files[&(loses, file_l)].get(&key),
+                files[&(wins, file_w)].get(&key),
+            ) else {
+                continue;
+            };
+            for (k, v) in ours {
+                if theirs.iter().any(|(k2, v2)| k2 == k && v2 != v) {
+                    out.insert(k.clone());
                 }
             }
         }
@@ -2167,7 +2201,14 @@ pub fn analyze_with(
         });
     }
 
-    lua_globals(&loaded, &loaded_ids, ctx, &requires, &mut out);
+    lua_globals(
+        &loaded,
+        &loaded_ids,
+        ctx,
+        &requires,
+        &requires_of_far,
+        &mut out,
+    );
 
     let mut tiledefs: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (e, m) in &loaded {
@@ -2307,7 +2348,7 @@ pub fn analyze_with(
                 let mut packages: BTreeMap<String, Vec<String>> = BTreeMap::new();
                 let mut patched: Vec<(String, String, Vec<zb::JavaPatch>)> = Vec::new();
                 for (e, m) in &java {
-                    let info = m.info.as_ref().expect("es_java");
+                    let info = m.info.as_ref().expect("is_java");
                     match zb::pick_jar(info, v) {
                         Some(JarChoice::Chosen(c)) => {
                             match zb::jar_path(m, &c.jar) {
@@ -2318,7 +2359,7 @@ pub fn analyze_with(
                                     fixes: vec![],
                                 }),
                                 Some(jar) => {
-                                    if let Some(p) = &info.java.as_ref().expect("es_java").pkg
+                                    if let Some(p) = &info.java.as_ref().expect("is_java").pkg
                                         && let Ok(list) = zb::patches(&jar, p)
                                     {
                                         patched.push((e.id.clone(), p.clone(), list));
@@ -2369,7 +2410,7 @@ pub fn analyze_with(
                                     }
                                 }
                             }
-                            if let Some(p) = &info.java.as_ref().expect("es_java").pkg {
+                            if let Some(p) = &info.java.as_ref().expect("is_java").pkg {
                                 packages.entry(p.clone()).or_default().push(e.id.clone());
                             }
                         }
@@ -2415,16 +2456,10 @@ pub fn analyze_with(
     }
 
     for m in &ctx.modifications {
-        let detail = match m {
-            Modification::Pzopt { files, revision } => format!(
-                "pzopt ({files} archivos, revisión {})",
-                revision.as_deref().unwrap_or("?")
-            ),
-            Modification::LooseClasses { folder, files } => {
-                format!("{files} clases sueltas en {folder}\\ (tapan las del juego)")
-            }
-            _ => continue,
+        let (Modification::Pzopt { .. } | Modification::LooseClasses { .. }) = m else {
+            continue;
         };
+        let detail = m.text().unwrap_or_default();
         out.push(Finding {
             severity: Severity::Info,
             mods: vec![],
@@ -2512,15 +2547,34 @@ pub fn profile_entries<'a>(
     profile
         .mods
         .iter()
-        .map(|e| ProfileEntry {
-            id: e.id.clone(),
-            enabled: e.enabled,
-            pinned: e.pinned,
-            found: visible
+        .map(|e| {
+            let id = normalize_id(&e.id);
+            let by_key = visible.iter().find(|m| !e.key.is_empty() && m.key == e.key);
+            let was = |m: &ScannedMod| {
+                m.info
+                    .as_ref()
+                    .is_some_and(|i| i.renamed_from.contains(&id))
+            };
+            let other_id = by_key
+                .filter(|m| !was(m))
+                .and_then(|m| m.id())
+                .filter(|now| normalize_id(now) != id);
+            let same_id = |m: &&ScannedMod| {
+                m.id().is_some_and(|i| normalize_id(i) == id) || (!id.is_empty() && was(m))
+            };
+            let found = visible
                 .iter()
-                .find(|m| !e.key.is_empty() && m.key == e.key)
-                .or_else(|| visible.iter().find(|m| m.id() == Some(e.id.as_str()))),
-            section: profile.section_index(e),
+                .find(|m| m.key.starts_with(STAGED) && same_id(m))
+                .or(by_key.filter(|_| other_id.is_none()))
+                .or_else(|| visible.iter().find(same_id));
+            ProfileEntry {
+                id: e.id.clone(),
+                enabled: e.enabled,
+                pinned: e.pinned,
+                found,
+                renamed: other_id.filter(|_| found.is_none()),
+                section: profile.section_index(e),
+            }
         })
         .collect()
 }

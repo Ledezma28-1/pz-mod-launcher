@@ -15,7 +15,7 @@
   import Layers from '@lucide/svelte/icons/layers';
   import Users from '@lucide/svelte/icons/users';
   import StopButton from './StopButton.svelte';
-  import { api } from '../api';
+  import { api, message } from '../api';
   import { app, readText } from '../state.svelte';
   import { i18n, t } from '../i18n.svelte';
   import { detailsCache, image, steam } from '../steam.svelte';
@@ -253,10 +253,10 @@
           </div>
         {/each}
         {#each app.unreadable as [folder, path, reason] (folder)}
-          <div class="tab unreadable" role="listitem" title={reason}>
+          <div class="tab unreadable" role="listitem" title={message(reason)}>
             <span class="severity-blocks est"><CircleX size={13} strokeWidth={2} />{t('home.unreadable', { c: folder })}</span>
-            <span class="p-reason mono">{reason}</span>
-            <button class="btn subtle" onclick={() => api.openFolder(path).catch((e) => app.notify(String(e), 'error'))}><FolderOpen size={14} strokeWidth={1.75} />{t('home.open_folder')}</button>
+            <span class="p-reason mono">{message(reason)}</span>
+            <button class="btn subtle" onclick={() => api.openFolder(path).catch((e) => app.notify(message(e), 'error'))}><FolderOpen size={14} strokeWidth={1.75} />{t('home.open_folder')}</button>
           </div>
         {/each}
       </div>

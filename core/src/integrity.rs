@@ -25,28 +25,7 @@ impl Diff {
 }
 
 pub fn take(folders: &[PathBuf]) -> Snapshot {
-    let mut install = Snapshot::default();
-    for c in folders {
-        let long = paths::long(c);
-        let mut map = BTreeMap::new();
-        for e in walkdir::WalkDir::new(&long).into_iter().flatten() {
-            if !e.file_type().is_file() {
-                continue;
-            }
-            let (Some(rel), Ok(md)) = (paths::relative(&long, e.path()), e.metadata()) else {
-                continue;
-            };
-            let date = md
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_nanos())
-                .unwrap_or(0);
-            map.insert(rel, (md.len(), date));
-        }
-        install.folders.insert(c.clone(), map);
-    }
-    install
+    take_with_limits(folders, &[])
 }
 
 pub fn take_with_limits(folders: &[PathBuf], limits: &[(&str, usize)]) -> Snapshot {

@@ -132,7 +132,7 @@
     return t('maps.cell_maps', { x, y, m: [titles.join(' > '), ...extra].join('; ') });
   });
 
-  const cells = (m: MapInfo) => (m.cells.length === 0 ? t('maps.spawn_only') : m.cells.length === 1 ? t('maps.cells_one') : t('maps.cells', { n: m.cells.length }));
+  const cells = (m: MapInfo) => (m.cells.length === 0 ? t('maps.spawn_only') : t('maps.cells', { n: m.cells.length }));
 
   const folders = () => [...new Set(active.map((m) => m.folder))];
 
@@ -150,10 +150,7 @@
     busy = true;
     try {
       await api.saveMaps(id, order, out);
-      app.notify(text, 'ok', async () => {
-        await api.saveMaps(id, before.order, before.out);
-        await app.loadView();
-      });
+      app.notify(text, 'ok', () => api.saveMaps(id, before.order, before.out));
       await app.loadView();
     } catch (e) {
       app.notify(message(e), 'error');
@@ -195,20 +192,16 @@
     const wereDisabled = rows.filter((r) => ids.includes(r.id) && !r.enabled).map((r) => r.id);
     const added = ids.filter((i) => !rows.some((r) => r.id === i));
     busy = true;
-    try {
-      await api.add(id, keys, true);
-      previewKeys = new Set([...previewKeys].filter((k) => !maps.some((m) => m.key === k)));
-      app.notify(maps.length === 1 ? t('maps.enabled_one', { m: maps[0].title }) : t('maps.enabled_many', { n: maps.length }), 'ok', async () => {
+    const ok = await app.run(
+      () => api.add(id, keys, true),
+      maps.length === 1 ? t('maps.enabled_one', { m: maps[0].title }) : t('maps.enabled_many', { n: maps.length }),
+      async () => {
         if (added.length) await api.removeMany(id, added);
-        for (const r of wereDisabled) await api.setEnabled(id, r, false);
-        await app.loadView();
-      });
-      await app.loadView();
-    } catch (e) {
-      app.notify(message(e), 'error');
-    } finally {
-      busy = false;
-    }
+        if (wereDisabled.length) await api.setEnabledMany(id, wereDisabled, false);
+      },
+    );
+    if (ok) previewKeys = new Set([...previewKeys].filter((k) => !maps.some((m) => m.key === k)));
+    busy = false;
   }
 
   const batch = $derived(compatibleBatch(candidates));
@@ -221,19 +214,14 @@
     const mod = m.mod_id;
     if (!id || !mod) return;
     busy = true;
-    try {
-      await api.setEnabled(id, mod, false);
-      if (selected && active.some((a) => a.key === selected && a.mod_key === m.mod_key)) selected = null;
-      app.notify(t('maps.disabled_one', { m: siblings(m) > 1 ? m.mod_name : m.title }), 'ok', async () => {
-        await api.setEnabled(id, mod, true);
-        await app.loadView();
-      });
-      await app.loadView();
-    } catch (e) {
-      app.notify(message(e), 'error');
-    } finally {
-      busy = false;
-    }
+    const wasSelected = active.some((a) => a.key === selected && a.mod_key === m.mod_key);
+    const ok = await app.run(
+      () => api.setEnabled(id, mod, false),
+      t('maps.disabled_one', { m: siblings(m) > 1 ? m.mod_name : m.title }),
+      () => api.setEnabled(id, mod, true),
+    );
+    if (ok && wasSelected) selected = null;
+    busy = false;
   }
 
   function togglePreview(m: MapInfo) {

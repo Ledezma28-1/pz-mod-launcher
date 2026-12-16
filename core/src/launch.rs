@@ -82,7 +82,12 @@ fn inside(game: &Path, path: &Path) -> CoreResult<bool> {
 #[cfg(not(windows))]
 fn inside(game: &Path, path: &Path) -> CoreResult<bool> {
     let game = std::path::absolute(game).map_err(Error::io(game))?;
-    Ok(path.starts_with(game))
+    let real = |p: &Path| {
+        p.ancestors()
+            .find_map(|a| Some(fs::canonicalize(a).ok()?.join(p.strip_prefix(a).ok()?)))
+            .unwrap_or_else(|| p.to_path_buf())
+    };
+    Ok(real(path).starts_with(real(&game)))
 }
 
 pub fn build(
@@ -453,7 +458,7 @@ fn launch_within(
         {
             return Ok(Running::Process(p));
         }
-        std::thread::sleep(Duration::from_secs(1));
+        std::thread::sleep(Duration::from_millis(200));
     }
     Err(Error::Backup(
         "Steam no arrancó el juego: mira si Steam está abierto y si muestra algún aviso. Si pregunta cómo lanzarlo, elige «Play Project Zomboid»; si ya elegiste otra opción, cámbiala en Steam (Propiedades del juego › General)"
@@ -496,12 +501,30 @@ pub struct ConsoleReport {
     pub overrides: Vec<(String, String)>,
     pub exceptions: Vec<String>,
     pub zb: Vec<String>,
+    pub start: (usize, usize),
+}
+
+impl ConsoleReport {
+    pub fn at_start(&self) -> (&[String], &[(String, String)]) {
+        (
+            &self.loaded[..self.start.0],
+            &self.overrides[..self.start.1],
+        )
+    }
 }
 
 pub fn read_console(text: &str) -> ConsoleReport {
     let mut inf = ConsoleReport::default();
+    let mut starting = true;
     for l in text.lines() {
         let body = l.split_once("> ").map(|(_, c)| c).unwrap_or(l);
+        starting = starting
+            && (inf.loaded.is_empty()
+                || body.starts_with('[')
+                || (l.contains(": Mod ")
+                    && body
+                        .strip_prefix("loading ")
+                        .is_none_or(|m| !inf.loaded.iter().any(|x| x == m.trim()))));
         if let Some(v) = body.strip_prefix("version=") {
             inf.version
                 .get_or_insert_with(|| v.split(" demo=").next().unwrap_or(v).to_string());
@@ -519,6 +542,9 @@ pub fn read_console(text: &str) -> ConsoleReport {
             || (body.starts_with("java.") && (body.contains("Exception") || body.contains("Error")))
         {
             inf.exceptions.push(body.to_string());
+        }
+        if starting {
+            inf.start = (inf.loaded.len(), inf.overrides.len());
         }
     }
     inf

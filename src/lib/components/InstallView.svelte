@@ -51,7 +51,7 @@
         {#if e.modifications.length === 0}
           <span class="dim">{t('install.none')}</span>
         {:else}
-          <ul class="mods">{#each e.modifications as m (m)}<li class="mono">{m}</li>{/each}</ul>
+          <ul class="mods">{#each e.modifications as m (m)}<li class="mono">{message(m)}</li>{/each}</ul>
         {/if}
       </dd>
     </dl>
@@ -67,9 +67,9 @@
           <li>
             <ArchiveRestore size={15} strokeWidth={1.75} />
             <span class="when num">{date(c.created)}</span>
-            <span class="reason">{c.reason}</span>
+            <span class="reason">{message(c.reason)}</span>
             <span class="dim num">{t('install.files', { n: c.files })}</span>
-            <Confirm text={t('install.restore_confirm')} yes={t('install.restore')} onsi={() => restore(c)}>
+            <Confirm text={t('install.restore_confirm')} yes={t('install.restore')} onyes={() => restore(c)}>
               {#snippet button(request)}
                 <button class="btn" onclick={request}>{t('install.restore')}</button>
               {/snippet}

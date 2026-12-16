@@ -13,5 +13,5 @@ export default defineConfig({
     strictPort: true,
     watch: { ignored: ['**/target/**', '**/core/**', '**/src-tauri/**'] },
   },
-  build: { target: 'chrome120', outDir: 'dist', emptyOutDir: true },
+  build: { target: 'chrome120', outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 700 },
 });

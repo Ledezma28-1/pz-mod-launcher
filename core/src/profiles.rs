@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -250,15 +251,49 @@ impl Profile {
             .mods
             .iter()
             .position(|m| normalize_id(&m.id) == of)
-            .expect("comprobado arriba");
+            .expect("checked above");
         m.section = self.mods[j].section.clone();
         self.mods.insert(j + 1, m);
         self.accept(&of, &id);
         true
     }
 
-    pub fn win_over_many(&mut self, id: &str, rivals: &[String]) -> bool {
+    pub fn win_over_many(
+        &mut self,
+        id: &str,
+        rivals: &[String],
+        edges: &[crate::order::Edge],
+    ) -> bool {
         let rivals: Vec<String> = rivals.iter().map(|r| normalize_id(r)).collect();
+        let mut need = vec![normalize_id(id)];
+        let mut k = 0;
+        while k < need.len() {
+            for e in edges {
+                if e.rule == crate::order::Rule::Requires
+                    && e.before == need[k]
+                    && !need.contains(&e.after)
+                {
+                    need.push(e.after.clone());
+                }
+            }
+            k += 1;
+        }
+        if let Some(first) = self
+            .mods
+            .iter()
+            .position(|m| m.enabled && need[1..].contains(&normalize_id(&m.id)))
+        {
+            let section = self.mods[first].section.clone();
+            let mut at = first;
+            for i in first + 1..self.mods.len() {
+                if rivals.contains(&normalize_id(&self.mods[i].id)) {
+                    let mut m = self.mods.remove(i);
+                    m.section = section.clone();
+                    self.mods.insert(at, m);
+                    at += 1;
+                }
+            }
+        }
         let Some(last) = self
             .mods
             .iter()
@@ -274,6 +309,28 @@ impl Profile {
         for r in &rivals {
             if self.mods.iter().any(|m| normalize_id(&m.id) == *r) {
                 self.accept(r, id);
+            }
+        }
+        true
+    }
+
+    pub fn change_id(&mut self, old: &str, now: &str) -> bool {
+        let (old, now) = (normalize_id(old), normalize_id(now));
+        let at = |mods: &[ModEntry], id: &str| mods.iter().position(|m| normalize_id(&m.id) == id);
+        let Some(i) = at(&self.mods, &old) else {
+            return false;
+        };
+        if let Some(j) = at(&self.mods, &now) {
+            self.mods[j].enabled |= self.mods[i].enabled;
+            self.mods.remove(i);
+        } else {
+            self.mods[i].id = now.clone();
+        }
+        for a in &mut self.accepted_overrides {
+            for id in [&mut a.loses, &mut a.wins] {
+                if *id == old {
+                    id.clone_from(&now);
+                }
             }
         }
         true
@@ -344,6 +401,16 @@ impl Profile {
             accepted_overrides: Vec::new(),
             sections: Vec::new(),
             server_excluded_maps: Vec::new(),
+        }
+    }
+
+    pub fn copied_as(&self, new: Profile) -> Profile {
+        Profile {
+            id: new.id,
+            name: new.name,
+            created: new.created,
+            last_use: None,
+            ..self.clone()
         }
     }
 
@@ -432,7 +499,7 @@ impl Profile {
                     }
                 }
             } else {
-                let mut e = old[i].take().expect("está");
+                let mut e = old[i].take().expect("not taken yet");
                 e.enabled = false;
                 out.push(e);
             }
@@ -549,7 +616,8 @@ impl ProfileStore {
     }
 
     pub fn folder(&self, id: &str) -> PathBuf {
-        self.root.join(id)
+        let name = Path::new(id).file_name().unwrap_or("_".as_ref());
+        self.root.join(name)
     }
 
     pub fn cache(&self, id: &str) -> PathBuf {
@@ -613,7 +681,9 @@ pub fn write_atomic(path: &Path, text: &str) -> CoreResult<()> {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_extension(format!("pzmm-tmp-{}-{n}", std::process::id()));
-    fs::write(&tmp, text).map_err(Error::io(&tmp))?;
+    fs::File::create(&tmp)
+        .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()))
+        .map_err(Error::io(&tmp))?;
     fs::rename(&tmp, path).map_err(Error::io(path))
 }
 

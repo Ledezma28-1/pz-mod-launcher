@@ -121,8 +121,8 @@
         <Icon size={16} strokeWidth={1.75} />
         <span>{t(s.key)}</span>
         {#if s.id === 'zb' && app.environment?.zb.warning}
-          <span class="warning" title={app.environment.zb.warning}><TriangleAlert size={14} strokeWidth={2} /></span>
-          <span class="hidden">{t('nav.zb_warning', { a: app.environment.zb.warning })}</span>
+          <span class="warning" title={message(app.environment.zb.warning)}><TriangleAlert size={14} strokeWidth={2} /></span>
+          <span class="hidden">{t('nav.zb_warning', { a: message(app.environment.zb.warning) })}</span>
         {/if}
       </button>
     {/each}
@@ -151,8 +151,8 @@
       </button>
     {/if}
     {#if app.environment}
-      <div class="version mono" title={app.environment.game.folder}>
-        PZ {app.environment.game.version}{#if app.environment.zb.in_game}&nbsp;· ZB {app.environment.zb.in_game}{/if}
+      <div class="version mono" title={app.environment.game.version ? app.environment.game.folder : t('nav.version_unknown')}>
+        PZ {app.environment.game.version || '?'}{#if app.environment.zb.in_game}&nbsp;· ZB {app.environment.zb.in_game}{/if}
       </div>
     {/if}
   </div>

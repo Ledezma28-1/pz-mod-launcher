@@ -1,3 +1,4 @@
+use pzmm_core::version::NEWEST_KNOWN;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -6,10 +7,9 @@ use std::time::Duration;
 use pzmm_core::game::{self, Game, Modification};
 use pzmm_core::mods::{self, Layout, ScannedMod, Source};
 use pzmm_core::profiles::{self, ModEntry, ProfileStore};
-use pzmm_core::version::Version;
 use pzmm_core::{PZ_APP_ID, backups, conflicts, integrity, launch, order, steam, zb};
 
-const USAGE: &str = "uso: pzmm-cli env | scan | profile create|list|mods|import | cmdline <id> | launch <id> | zb status|install|uninstall | backup restore | order | conflicts | predict <id> <console.txt> | patches [<id>] [--zb <v>] | probe <id> [--on|--off] | maps <id> | lotpack <folder> <x> <y> [<folder2>] | export | sandbox | workshop | console | integrity";
+const USAGE: &str = "usage: pzmm-cli env | scan | profile create|list|mods|import | cmdline <id> | launch <id> | zb status|install|uninstall | backup restore | order | conflicts | predict <id> <console.txt> | patches [<id>] [--zb <v>] | probe <id> [--on|--off] | maps <id> | lotpack <folder> <x> <y> [<folder2>] | export | sandbox | workshop | console | integrity";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -51,31 +51,31 @@ fn main() -> ExitCode {
 
 fn environment() -> pzmm_core::CoreResult<()> {
     let j = game::detect()?;
-    println!("Juego        {}", j.folder.display());
+    println!("Game         {}", j.folder.display());
     let depot = match j.depot {
         game::Depot::Windows => "Windows",
-        game::Depot::LinuxNative => "Linux nativo",
-        game::Depot::Proton => "Windows con Proton",
+        game::Depot::LinuxNative => "native Linux",
+        game::Depot::Proton => "Windows with Proton",
     };
-    println!("Disposición  {depot}");
+    println!("Layout       {depot}");
     if let Some(z) = j.user_folder() {
-        println!("Usuario      {}", z.display());
+        println!("User folder  {}", z.display());
     }
     if let Some(m) = &j.manifest {
         println!(
-            "Steam        build {} · rama {}",
+            "Steam        build {} · branch {}",
             m.buildid,
             m.branch.as_deref().unwrap_or("?")
         );
     }
     match &j.version {
-        Some(v) => println!("Versión      {} ({})", v.version, v.text()),
-        None => println!("Versión      no se pudo leer de projectzomboid.jar"),
+        Some(v) => println!("Version      {} ({})", v.version, v.text()),
+        None => println!("Version      could not be read from projectzomboid.jar"),
     }
     println!("Java         {}", j.java.as_deref().unwrap_or("?"));
     if let Some(l) = &j.launcher {
         println!(
-            "Lanzador     {} · classpath {:?} · {} vmArgs",
+            "Launcher     {} · classpath {:?} · {} vmArgs",
             l.class_main,
             l.classpath,
             l.vm_args.len()
@@ -83,7 +83,7 @@ fn environment() -> pzmm_core::CoreResult<()> {
     }
     let in_game = zb::jar_version(&j.folder.join("ZombieBuddy.jar"));
     println!(
-        "ZombieBuddy  en el juego: {}",
+        "ZombieBuddy  in the game: {}",
         in_game.as_deref().unwrap_or("no")
     );
     if let Some(b) = &j.library {
@@ -93,18 +93,18 @@ fn environment() -> pzmm_core::CoreResult<()> {
                 c.channel,
                 c.workshop_id,
                 c.version.as_deref().unwrap_or("?"),
-                if c.dll { "sí" } else { "no" }
+                if c.dll { "yes" } else { "no" }
             );
         }
     }
     if let (Some(v), Some(zbv)) = (&j.version, &in_game)
         && let Some(warning) = zb::incompatible_with_game(v.version, zbv)
     {
-        println!("  ¡AVISO!    {warning}");
+        println!("  WARNING!   {warning}");
     }
-    println!("Modificaciones de otras herramientas:");
+    println!("Changes made by other tools:");
     if j.modifications.is_empty() {
-        println!("  ninguna");
+        println!("  none");
     }
     for m in &j.modifications {
         match m {
@@ -113,7 +113,7 @@ fn environment() -> pzmm_core::CoreResult<()> {
                 dll,
                 jar_new_pending,
             } => {
-                println!("  ZombieBuddy: jar {jar}, dll {dll}, .new pendiente {jar_new_pending}")
+                println!("  ZombieBuddy: jar {jar}, dll {dll}, .new pending {jar_new_pending}")
             }
             Modification::ArgJson { arg } => {
                 println!("  ProjectZomboid64.json: {arg}")
@@ -123,12 +123,12 @@ fn environment() -> pzmm_core::CoreResult<()> {
             }
             Modification::Pzopt { files, revision } => {
                 println!(
-                    "  pzopt: {files} archivos, para la revisión {}",
+                    "  pzopt: {files} files, for revision {}",
                     revision.as_deref().unwrap_or("?")
                 )
             }
             Modification::LooseClasses { folder, files } => {
-                println!("  clases sueltas en {folder}\\: {files}")
+                println!("  loose classes in {folder}\\: {files}")
             }
         }
     }
@@ -141,7 +141,7 @@ fn scan(args: &[String]) -> pzmm_core::CoreResult<()> {
         .version
         .as_ref()
         .map(|v| v.version)
-        .unwrap_or(Version::new(42, 0));
+        .unwrap_or(NEWEST_KNOWN);
     let cache = args
         .iter()
         .position(|a| a == "--cache")
@@ -179,7 +179,7 @@ fn scan(args: &[String]) -> pzmm_core::CoreResult<()> {
         })
         .collect();
     println!(
-        "Juego {version}: {} elementos del Workshop, {} mods en total",
+        "Game {version}: {} Workshop items, {} mods in total",
         items.len(),
         all_mods.len()
     );
@@ -191,18 +191,18 @@ fn scan(args: &[String]) -> pzmm_core::CoreResult<()> {
                 "B42",
                 folder_version
                     .clone()
-                    .unwrap_or_else(|| "(solo common)".into()),
+                    .unwrap_or_else(|| "(common only)".into()),
             ),
-            Layout::OnlyB41 => ("solo B41", "-".into()),
-            Layout::Empty => ("vacía", "-".into()),
+            Layout::OnlyB41 => ("B41 only", "-".into()),
+            Layout::Empty => ("empty", "-".into()),
         };
         *by_layout.entry(e.into()).or_default() += 1;
         *by_folder.entry(c).or_default() += 1;
     }
-    println!("Estructura   {by_layout:?}");
-    println!("Carpeta que usará el juego: {by_folder:?}");
+    println!("Layout       {by_layout:?}");
+    println!("Folder the game will use: {by_folder:?}");
     let errors: Vec<&ScannedMod> = all_mods.iter().filter(|m| m.error.is_some()).collect();
-    println!("Con problemas: {}", errors.len());
+    println!("With problems: {}", errors.len());
     for m in errors.iter().take(15) {
         println!("  {:45} {}", m.key, m.error.as_deref().unwrap_or(""));
     }
@@ -214,12 +214,12 @@ fn scan(args: &[String]) -> pzmm_core::CoreResult<()> {
         }
     }
     let repeated: Vec<_> = ids.iter().filter(|(_, v)| v.len() > 1).collect();
-    println!("IDs repetidos: {}", repeated.len());
+    println!("Repeated IDs: {}", repeated.len());
     for (id, keys) in repeated.iter().take(10) {
         println!("  {id}: {}", keys.join(", "));
     }
 
-    println!("Mods Java (JAR que elegiría ZB 2.3.2 / 2.3.4 / 3.0.0):");
+    println!("Java mods (the JAR that ZB 2.3.2 / 2.3.4 / 3.0.0 would pick):");
     let cfg = j.user_home().map(|h| zb::config_folder(&h));
     let approval = cfg.as_deref().map(zb::read_approvals).unwrap_or_default();
     let conflict = cfg.as_deref().map(zb::trusted_authors).unwrap_or_default();
@@ -227,7 +227,7 @@ fn scan(args: &[String]) -> pzmm_core::CoreResult<()> {
         .iter()
         .filter(|m| m.info.as_ref().is_some_and(|i| i.is_java()))
     {
-        let info = m.info.as_ref().expect("filtrado");
+        let info = m.info.as_ref().expect("filtered above");
         let mut cols = Vec::new();
         for v in ["2.3.2", "2.3.4", "3.0.0"] {
             cols.push(match zb::pick_jar(info, v) {
@@ -235,11 +235,11 @@ fn scan(args: &[String]) -> pzmm_core::CoreResult<()> {
                     let ok = if zb::jar_path(m, &c.jar).is_some() {
                         ""
                     } else {
-                        " (¡no existe!)"
+                        " (missing!)"
                     };
                     format!("{}{ok}", c.jar.rsplit('/').next().unwrap_or(&c.jar))
                 }
-                Some(zb::JarChoice::VersionIncompatible { .. }) => "no carga: versión".into(),
+                Some(zb::JarChoice::VersionIncompatible { .. }) => "not loaded: version".into(),
                 Some(other) => format!("{other:?}"),
                 None => "-".into(),
             });
@@ -250,7 +250,7 @@ fn scan(args: &[String]) -> pzmm_core::CoreResult<()> {
             let e = zb::approval_state(&jar, id, &approval, &conflict)
                 .map(|e| format!("{e:?}"))
                 .unwrap_or_else(|e| e.to_string());
-            cols.push(format!("aprobación: {e}"));
+            cols.push(format!("approval: {e}"));
         }
         println!(
             "  {:22} {:28} | {}",
@@ -269,8 +269,8 @@ fn option<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
         .map(String::as_str)
 }
 
-fn missing(que: &str) -> pzmm_core::Error {
-    pzmm_core::Error::NotFound(format!("falta {que}\n{USAGE}"))
+fn missing(what: &str) -> pzmm_core::Error {
+    pzmm_core::Error::Backup(format!("missing {what}\n{USAGE}"))
 }
 
 fn positional<'a>(args: &'a [String], i: usize, what: &str) -> pzmm_core::CoreResult<&'a str> {
@@ -287,7 +287,7 @@ fn guard_list(
 ) -> pzmm_core::CoreResult<()> {
     if !p.mods.is_empty() && !args.iter().any(|x| x == "--yes") {
         return Err(pzmm_core::Error::Backup(format!(
-            "el perfil {} ya tiene {} mods: añade --yes para sustituir la lista (se guarda una copia en perfil.toml.bak)",
+            "profile {} already has {} mods: add --yes to replace the list (a copy is kept in perfil.toml.bak)",
             p.id,
             p.mods.len()
         )));
@@ -310,7 +310,7 @@ fn scan_mods(j: &Game) -> Vec<ScannedMod> {
         .version
         .as_ref()
         .map(|v| v.version)
-        .unwrap_or(Version::new(42, 0));
+        .unwrap_or(NEWEST_KNOWN);
     let mut all_mods: Vec<ScannedMod> = j
         .library
         .as_ref()
@@ -329,7 +329,7 @@ fn scan_for(j: &Game, cache: &std::path::Path) -> Vec<ScannedMod> {
         .version
         .as_ref()
         .map(|v| v.version)
-        .unwrap_or(Version::new(42, 0));
+        .unwrap_or(NEWEST_KNOWN);
     all.extend(mods::scan_profile_folder(cache, v));
     all
 }
@@ -338,19 +338,19 @@ fn profile(args: &[String]) -> pzmm_core::CoreResult<()> {
     let a = store(args)?;
     match args.first().map(String::as_str) {
         Some("create") => {
-            let name = args.get(1).ok_or_else(|| missing("el nombre"))?;
+            let name = args.get(1).ok_or_else(|| missing("the name"))?;
             let p = a.create(name)?;
-            println!("creado {} en {}", p.id, a.folder(&p.id).display());
+            println!("created {} in {}", p.id, a.folder(&p.id).display());
         }
         Some("list") => {
             for p in a.list() {
                 let active = p.mods.iter().filter(|m| m.enabled).count();
-                println!("{:40} {:30} {active} mods activos", p.id, p.name);
+                println!("{:40} {:30} {active} enabled mods", p.id, p.name);
             }
         }
         Some("mods") => {
-            let id = positional(args, 1, "el id del perfil")?;
-            let list = positional(args, 2, "la lista de IDs de mod")?;
+            let id = positional(args, 1, "the profile id")?;
+            let list = positional(args, 2, "the list of mod IDs")?;
             let mut p = a.load(id)?;
             guard_list(&a, &p, args)?;
             let scanned = scan_mods(&game::detect()?);
@@ -365,7 +365,7 @@ fn profile(args: &[String]) -> pzmm_core::CoreResult<()> {
                         .map(|m| m.key.clone())
                         .unwrap_or_default();
                     if key.is_empty() {
-                        println!("  aviso: {mid} no está en el Workshop ni en local");
+                        println!("  warning: {mid} is not in the Workshop folder nor among the local mods");
                     }
                     ModEntry {
                         key,
@@ -380,8 +380,8 @@ fn profile(args: &[String]) -> pzmm_core::CoreResult<()> {
             println!("{}: {} mods", p.id, p.mods.len());
         }
         Some("import") => {
-            let id = positional(args, 1, "el id del perfil")?;
-            let list = positional(args, 2, "la ruta de default.txt")?;
+            let id = positional(args, 1, "the profile id")?;
+            let list = positional(args, 2, "the path of default.txt")?;
             guard_list(&a, &a.load(id)?, args)?;
             do_import(&a, id, std::path::Path::new(list))?;
         }
@@ -393,7 +393,7 @@ fn profile(args: &[String]) -> pzmm_core::CoreResult<()> {
 type Prepared = (Game, ProfileStore, profiles::Profile, launch::LaunchLine);
 
 fn prepare(args: &[String]) -> pzmm_core::CoreResult<Prepared> {
-    let id = args.first().ok_or_else(|| missing("el id del perfil"))?;
+    let id = args.first().ok_or_else(|| missing("the profile id"))?;
     let a = store(args)?;
     let p = a.load(id)?;
     let j = game::detect()?;
@@ -409,7 +409,7 @@ fn prepare(args: &[String]) -> pzmm_core::CoreResult<Prepared> {
             &context_of(&j, &p, &media),
         );
         pzmm_core::probe::install(&cache, &names, &p.mod_list().text())?;
-        println!("Sonda: {} funciones a comprobar", names.len());
+        println!("Probe: {} functions to check", names.len());
     } else {
         pzmm_core::probe::remove(&cache)?;
     }
@@ -419,7 +419,7 @@ fn prepare(args: &[String]) -> pzmm_core::CoreResult<Prepared> {
     )?;
     if !link.created.is_empty() || !link.removed.is_empty() || !link.taken.is_empty() {
         println!(
-            "Enlaces: creados {:?} · quitados {:?} · ocupados {:?}",
+            "Links: created {:?} · removed {:?} · taken {:?}",
             link.created, link.removed, link.taken
         );
     }
@@ -441,8 +441,8 @@ fn prepare(args: &[String]) -> pzmm_core::CoreResult<Prepared> {
     };
     let loader = zb::loader_of(j.depot);
     if use_zb && !j.folder.join(loader).is_file() {
-        return Err(pzmm_core::Error::NotFound(format!(
-            "{loader} en la carpeta del juego (instala ZombieBuddy)"
+        return Err(pzmm_core::Error::Backup(format!(
+            "{loader} not found in the game folder (install ZombieBuddy)"
         )));
     }
     let zb_opts = use_zb.then(|| launch::ZbOptions {
@@ -462,7 +462,7 @@ fn line(args: &[String]) -> pzmm_core::CoreResult<()> {
 fn launch(args: &[String]) -> pzmm_core::CoreResult<()> {
     let (j, a, p, l) = prepare(args)?;
     let cache = a.cache(&p.id);
-    println!("Línea: {}", l.text());
+    println!("Command line: {}", l.text());
     let watched = integrity::session_folders(&j);
     let zb_used = l
         .args
@@ -479,7 +479,7 @@ fn launch(args: &[String]) -> pzmm_core::CoreResult<()> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(3600);
     let mut game = launch::launch(&l, &std::sync::atomic::AtomicBool::new(false))?;
-    println!("Juego en marcha (PID {})", game.id());
+    println!("Game running (PID {})", game.id());
     let wait_idle = if idle > 0 { idle } else { u64::MAX / 4 };
     let end = launch::wait(
         &mut game,
@@ -490,15 +490,15 @@ fn launch(args: &[String]) -> pzmm_core::CoreResult<()> {
     if !matches!(end, launch::End::Exited(_)) {
         let _ = game.kill();
     }
-    println!("Fin: {end:?}");
+    println!("End: {end:?}");
     let text = std::fs::read_to_string(cache.join("console.txt")).unwrap_or_default();
     let inf = launch::read_console(&text);
-    let steam_ok = if inf.steam { "sí" } else { "no" };
+    let steam_ok = if inf.steam { "yes" } else { "no" };
     println!(
-        "Versión {} · Steam {steam_ok}",
+        "Version {} · Steam {steam_ok}",
         inf.version.as_deref().unwrap_or("?")
     );
-    println!("Cargados ({}): {}", inf.loaded.len(), inf.loaded.join(", "));
+    println!("Loaded ({}): {}", inf.loaded.len(), inf.loaded.join(", "));
     let requested: Vec<&str> = p
         .mods
         .iter()
@@ -509,10 +509,10 @@ fn launch(args: &[String]) -> pzmm_core::CoreResult<()> {
         .iter()
         .filter(|m| !inf.loaded.iter().any(|c| c == **m))
         .collect();
-    println!("Pedidos que el juego NO cargó: {not_loaded:?}");
-    println!("Archivos que se pisan: {}", inf.overrides.len());
+    println!("Requested but NOT loaded by the game: {not_loaded:?}");
+    println!("Overridden files: {}", inf.overrides.len());
     for e in inf.exceptions.iter().take(5) {
-        println!("  excepción: {e}");
+        println!("  exception: {e}");
     }
     for z in inf
         .zb
@@ -528,10 +528,10 @@ fn launch(args: &[String]) -> pzmm_core::CoreResult<()> {
     let equal = if list.mods == p.mod_list().mods {
         "equal"
     } else {
-        "¡CAMBIÓ!"
+        "CHANGED!"
     };
     println!(
-        "default.txt tras cerrar: {} mods ({equal})",
+        "default.txt after closing: {} mods ({equal})",
         list.mods.len()
     );
     if let Some(before) = before {
@@ -539,21 +539,21 @@ fn launch(args: &[String]) -> pzmm_core::CoreResult<()> {
         let (diff, zb_own) =
             integrity::without_zb_update(integrity::compare(&before, &after), &before, &after);
         for (c, r) in &zb_own {
-            println!("ZombieBuddy se actualizó a sí mismo: {}/{r}", c.display());
+            println!("ZombieBuddy updated itself: {}/{r}", c.display());
         }
         let mut diff = diff;
         for list in [&mut diff.added, &mut diff.deleted, &mut diff.changed] {
             list.retain(|(c, r)| !integrity::declared(c, r, zb_used));
         }
         println!(
-            "Integridad (juego, Zomboid, .zombie_buddy): {} diferencias",
+            "Integrity (game, Zomboid, .zombie_buddy): {} differences",
             diff.total()
         );
         let every = diff
             .added
             .iter()
             .map(|x| ("new", x))
-            .chain(diff.deleted.iter().map(|x| ("borrado", x)))
+            .chain(diff.deleted.iter().map(|x| ("deleted", x)))
             .chain(diff.changed.iter().map(|x| ("changed", x)));
         for (c, (folder, rel)) in every.take(20) {
             println!("  {c:9} {}  {rel}", folder.display());
@@ -575,7 +575,7 @@ fn zb_order(args: &[String]) -> pzmm_core::CoreResult<()> {
                 steam::steam_folder()
             };
             let (depot, game) = game::depot_of(&game).ok_or_else(|| {
-                pzmm_core::Error::NotFound(format!("el juego en {}", game.display()))
+                pzmm_core::Error::Backup(format!("game not found in {}", game.display()))
             })?;
             let copy = zb::uninstall(
                 &game,
@@ -585,7 +585,7 @@ fn zb_order(args: &[String]) -> pzmm_core::CoreResult<()> {
                 args.iter().any(|a| a == "--remove-references"),
                 !args.iter().any(|a| a == "--no-check"),
             )?;
-            println!("ZombieBuddy desinstalado · copia en {}", copy.display());
+            println!("ZombieBuddy uninstalled · backup in {}", copy.display());
             return Ok(());
         }
         _ => return Err(missing("install | status | uninstall")),
@@ -594,7 +594,7 @@ fn zb_order(args: &[String]) -> pzmm_core::CoreResult<()> {
     let libs = PathBuf::from(option(args, "--from").ok_or_else(|| missing("--from"))?);
     let cps = PathBuf::from(option(args, "--backups").ok_or_else(|| missing("--backups"))?);
     let (depot, game) = game::depot_of(&game)
-        .ok_or_else(|| pzmm_core::Error::NotFound(format!("el juego en {}", game.display())))?;
+        .ok_or_else(|| pzmm_core::Error::Backup(format!("game not found in {}", game.display())))?;
     let install = zb::install(
         &game,
         depot,
@@ -603,8 +603,8 @@ fn zb_order(args: &[String]) -> pzmm_core::CoreResult<()> {
         !args.iter().any(|a| a == "--no-check"),
     )?;
     println!(
-        "ZombieBuddy {} -> {} · copia en {}",
-        install.before.as_deref().unwrap_or("(no había)"),
+        "ZombieBuddy {} -> {} · backup in {}",
+        install.before.as_deref().unwrap_or("(none)"),
         install.after.as_deref().unwrap_or("?"),
         install.copy.display()
     );
@@ -615,13 +615,10 @@ fn copy(args: &[String]) -> pzmm_core::CoreResult<()> {
     if args.first().map(String::as_str) != Some("restore") {
         return Err(missing("restore"));
     }
-    let c = PathBuf::from(
-        args.get(1)
-            .ok_or_else(|| missing("la carpeta de la copia"))?,
-    );
+    let c = PathBuf::from(args.get(1).ok_or_else(|| missing("the backup folder"))?);
     let game = PathBuf::from(option(args, "--game").ok_or_else(|| missing("--game"))?);
     let n = backups::restore(&c, &game, None)?;
-    println!("restaurados {n} archivos desde {}", c.display());
+    println!("restored {n} files from {}", c.display());
     Ok(())
 }
 
@@ -630,30 +627,27 @@ fn zb_state() -> pzmm_core::CoreResult<()> {
     let steam_dir = steam::steam_folder();
     let in_game = zb::jar_version(&j.folder.join("ZombieBuddy.jar"));
     println!(
-        "En la carpeta del juego: {}",
-        in_game.as_deref().unwrap_or("no instalado")
+        "In the game folder: {}",
+        in_game.as_deref().unwrap_or("not installed")
     );
     println!(
         "zbNative.dll: {}",
         if j.folder.join("zbNative.dll").is_file() {
-            "sí"
+            "yes"
         } else {
             "no"
         }
     );
     if let Some(b) = &j.library {
         let backups = zb::workshop_copies(&steam::workshop_content_folder(b, PZ_APP_ID));
-        for (channel, id) in [
-            ("estable", zb::WORKSHOP_STABLE),
-            ("beta", zb::WORKSHOP_BETA),
-        ] {
+        for (channel, id) in [("stable", zb::WORKSHOP_STABLE), ("beta", zb::WORKSHOP_BETA)] {
             match backups.iter().find(|c| c.workshop_id == id) {
                 Some(c) => println!(
                     "Workshop {channel} ({id}): {}",
                     c.version.as_deref().unwrap_or("?")
                 ),
                 None => println!(
-                    "Workshop {channel} ({id}): no suscrito · {}",
+                    "Workshop {channel} ({id}): not subscribed · {}",
                     zb::steam_workshop_url(id)
                 ),
             }
@@ -661,49 +655,30 @@ fn zb_state() -> pzmm_core::CoreResult<()> {
     }
     let r = zb::references(&j.folder, j.depot, steam_dir.as_deref());
     println!(
-        "Lo cargan: JSON {} · BAT {} · opciones de Steam {}",
-        if r.json { "sí" } else { "no" },
-        if r.bat { "sí" } else { "no" },
+        "Loaded from: JSON {} · BAT {} · Steam launch options {}",
+        if r.json { "yes" } else { "no" },
+        if r.bat { "yes" } else { "no" },
         if r.steam.is_empty() {
             "no".to_string()
         } else {
-            format!("sí ({})", r.steam.join(", "))
+            format!("yes ({})", r.steam.join(", "))
         }
     );
     if let (Some(v), Some(z)) = (&j.version, &in_game)
         && let Some(a) = zb::incompatible_with_game(v.version, z)
     {
-        println!("AVISO: {a}");
+        println!("WARNING: {a}");
     }
     Ok(())
 }
 
-fn resolve_entries<'a>(
-    p: &profiles::Profile,
-    visible: &'a [ScannedMod],
-) -> Vec<conflicts::ProfileEntry<'a>> {
-    p.mods
-        .iter()
-        .map(|e| conflicts::ProfileEntry {
-            id: e.id.clone(),
-            enabled: e.enabled,
-            pinned: e.pinned,
-            found: visible
-                .iter()
-                .find(|m| !e.key.is_empty() && m.key == e.key)
-                .or_else(|| visible.iter().find(|m| m.id() == Some(e.id.as_str()))),
-            section: p.section_index(e),
-        })
-        .collect()
-}
-
 fn order_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
-    let id = args.first().ok_or_else(|| missing("el id del perfil"))?;
+    let id = args.first().ok_or_else(|| missing("the profile id"))?;
     let a = store(args)?;
     let mut p = a.load(id)?;
     let j = game::detect()?;
     let vis = scan_for(&j, &a.cache(&p.id));
-    let resolved = resolve_entries(&p, &vis);
+    let resolved = conflicts::profile_entries(&p, &vis);
     let entries: Vec<order::Entry> = resolved.iter().map(|e| e.order_entry()).collect();
     let before: Vec<String> = p
         .mods
@@ -719,7 +694,7 @@ fn order_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
         .map(|x| (x.id.as_str(), x.enabled, x.found))
         .collect();
     let (options, info) = pzmm_core::categories::plan_order(&list, &rules, &p.accepted_overrides);
-    println!("{} mods con reglas en sorting_rules.txt", rules.len());
+    println!("{} mods with rules in sorting_rules.txt", rules.len());
     {
         let mut count: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
         for i in info.values() {
@@ -730,7 +705,7 @@ fn order_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
             }
         }
         for (c, (n, guessed)) in &count {
-            println!("  {c:<16} {n:>4} ({guessed} adivinadas)");
+            println!("  {c:<16} {n:>4} ({guessed} guessed)");
         }
     }
     let section_of: Vec<usize> = p.mods.iter().map(|m| p.section_index(m)).collect();
@@ -739,7 +714,7 @@ fn order_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
         .version
         .as_ref()
         .map(|v| v.version)
-        .unwrap_or(Version::new(42, 0));
+        .unwrap_or(NEWEST_KNOWN);
     conflicts::mark_winner_moves(&mut r, &resolved, &vis, version);
     if args.iter().any(|a| a == "--list") {
         for id in r.order.iter() {
@@ -759,13 +734,13 @@ fn order_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
     let broken_after = order::unmet_edges(&after, &edges);
     let hard_ones = |v: &[order::Edge]| v.iter().filter(|x| x.rule.is_hard()).count();
     println!(
-        "{} mods activos, {} reglas entre ellos ({} duras)",
+        "{} enabled mods, {} rules between them ({} hard)",
         before.len(),
         edges.len(),
         hard_ones(&edges)
     );
     println!(
-        "Orden actual: incumple {} reglas ({} duras) · orden automático: incumple {} ({} duras)",
+        "Current order: breaks {} rules ({} hard) · automatic order: breaks {} ({} hard)",
         broken_before.len(),
         hard_ones(&broken_before),
         broken_after.len(),
@@ -773,16 +748,16 @@ fn order_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
     );
     for c in &r.cycles {
         println!(
-            "  ciclo{}: {}",
-            if c.hard { " DURO" } else { "" },
+            "  cycle{}: {}",
+            if c.hard { " (hard)" } else { "" },
             c.mods.join(" → ")
         );
     }
-    println!("Movimientos: {}", r.moves.len());
+    println!("Moves: {}", r.moves.len());
     for (effect, title) in [
-        (order::Effect::Rule, "Por una regla"),
-        (order::Effect::Winner, "Cambian qué mod gana un archivo"),
-        (order::Effect::Category, "Solo por tipo de mod"),
+        (order::Effect::Rule, "By a rule"),
+        (order::Effect::Winner, "Change which mod wins a file"),
+        (order::Effect::Category, "Only by kind of mod"),
     ] {
         let group: Vec<&order::Move> = r.moves.iter().filter(|m| m.effect == effect).collect();
         if group.is_empty() {
@@ -807,19 +782,19 @@ fn order_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
     if args.iter().any(|x| x == "--apply") {
         pzmm_core::sections::apply_order(&mut p, &r.order);
         a.save(&p)?;
-        println!("Orden guardado en el perfil.");
+        println!("Order saved in the profile.");
     }
     Ok(())
 }
 
 fn maps_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
     use pzmm_core::maps;
-    let id = args.first().ok_or_else(|| missing("el id del perfil"))?;
+    let id = args.first().ok_or_else(|| missing("the profile id"))?;
     let a = store(args)?;
     let p = a.load(id)?;
     let j = game::detect()?;
     let vis = scan_for(&j, &a.cache(&p.id));
-    let resolved = resolve_entries(&p, &vis);
+    let resolved = conflicts::profile_entries(&p, &vis);
     let t0 = std::time::Instant::now();
     let all: Vec<maps::MapEntry> = maps::dedupe_folders(
         resolved
@@ -847,14 +822,14 @@ fn maps_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
             .map(|c| maps::town_squares(m, **c, &urban))
             .collect();
         println!(
-            "{:>3}. {folder} ({} celdas, {} junto a un pueblo, casillas de pueblo {town:?})",
+            "{:>3}. {folder} ({} cells, {} next to a town, town squares {town:?})",
             i + 1,
             m.cells.len(),
             near.len()
         );
     }
     println!(
-        "{} celdas · vanilla {} · urbanas {} · {} ms",
+        "{} cells · vanilla {} · urban {} · {} ms",
         cells.len(),
         vanilla.len(),
         urban.cells().count(),
@@ -873,8 +848,7 @@ fn maps_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
 }
 
 fn lotpack_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
-    let missing =
-        || pzmm_core::Error::NotFound("uso: lotpack <carpeta> <x> <y> [<carpeta2>]".into());
+    let missing = || pzmm_core::Error::Backup("usage: lotpack <folder> <x> <y> [<folder2>]".into());
     let (Some(dir), Some(x), Some(y)) = (args.first(), args.get(1), args.get(2)) else {
         return Err(missing());
     };
@@ -886,11 +860,11 @@ fn lotpack_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
         )
     };
     let a = cover(dir)?;
-    println!("ocupadas {} de 65536", a.count());
+    println!("filled {} of 65536", a.count());
     if let Some(other) = args.get(3) {
         let b = cover(other)?;
-        println!("segunda: ocupadas {} de 65536", b.count());
-        println!("en común {}", a.overlap(&b));
+        println!("second: filled {} of 65536", b.count());
+        println!("in common {}", a.overlap(&b));
     }
     Ok(())
 }
@@ -907,7 +881,7 @@ fn patches_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
     let mods: Vec<&ScannedMod> = match args.first().filter(|a| !a.starts_with("--")) {
         Some(id) => {
             let p = store(args)?.load(id)?;
-            resolve_entries(&p, &vis)
+            conflicts::profile_entries(&p, &vis)
                 .into_iter()
                 .filter(|e| e.enabled)
                 .filter_map(|e| e.found)
@@ -921,7 +895,7 @@ fn patches_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
             continue;
         };
         let id = m.id().unwrap_or(&m.key).to_string();
-        println!("{id} ({} parches)", list.len());
+        println!("{id} ({} patches)", list.len());
         for x in &list {
             println!(
                 "  {}{}{}",
@@ -931,13 +905,13 @@ fn patches_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
                 } else {
                     format!(".{}", x.method_name)
                 },
-                if x.replaces { "  [sustituye]" } else { "" }
+                if x.replaces { "  [replaces]" } else { "" }
             );
         }
         patched.push((id, list));
     }
     let h = conflicts::java_patch_overlaps(&patched);
-    println!("{} coincidencias de métodos", h.len());
+    println!("{} shared methods", h.len());
     for x in &h {
         println!("  {:?}: {}", x.severity, x.text());
     }
@@ -955,7 +929,7 @@ fn context_of<'a>(
             .version
             .as_ref()
             .map(|v| v.version)
-            .unwrap_or(Version::new(42, 0)),
+            .unwrap_or(NEWEST_KNOWN),
         game_files: Some(media),
         game_folder: Some(&j.folder),
         zb: zb::jar_version(&j.folder.join("ZombieBuddy.jar")),
@@ -983,7 +957,7 @@ fn probe_names(
 }
 
 fn probe_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
-    let id = args.first().ok_or_else(|| missing("el id del perfil"))?;
+    let id = args.first().ok_or_else(|| missing("the profile id"))?;
     let a = store(args)?;
     let mut p = a.load(id)?;
     if let Some(on) = args.iter().find_map(|x| match x.as_str() {
@@ -993,26 +967,26 @@ fn probe_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
     }) {
         p.launch.probe = on;
         a.save(&p)?;
-        println!("sonda {}", if on { "activada" } else { "desactivada" });
+        println!("probe {}", if on { "on" } else { "off" });
         return Ok(());
     }
     let j = game::detect()?;
     let vis = scan_for(&j, &a.cache(&p.id));
     let media = game::media_index(&j.folder);
-    let resolved = resolve_entries(&p, &vis);
+    let resolved = conflicts::profile_entries(&p, &vis);
     let ctx = context_of(&j, &p, &media);
     let predicted = |phase| conflicts::lua_predictions(&resolved, &vis, &ctx, phase);
     let seen = pzmm_core::probe::read(&a.cache(&p.id));
     if seen.is_empty() {
         println!(
-            "{} funciones previstas; la sonda aún no ha respondido (actívala con --on y arranca el perfil)",
+            "{} functions predicted; the probe has not answered yet (turn it on with --on and launch the profile)",
             predicted(conflicts::LuaPhase::Start).len()
         );
         return Ok(());
     }
     if !pzmm_core::probe::same_list(&a.cache(&p.id), &p.mod_list().text()) {
         println!(
-            "La lista del perfil cambió desde la última partida con sonda: arráncalo otra vez para cotejar."
+            "The profile's list changed since the last session with the probe: launch it again to compare."
         );
         return Ok(());
     }
@@ -1030,16 +1004,16 @@ fn probe_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
             .collect();
         let m = pzmm_core::probe::check(&predicted, &seen, phase);
         println!(
-            "{phase}: {} de {} como se previó",
+            "{phase}: {} of {} as predicted",
             predicted.len() - m.len(),
             predicted.len()
         );
         for x in m.iter().take(40) {
             println!(
-                "  {}: previsto {} · el juego {}",
+                "  {}: predicted {} · the game {}",
                 x.name,
                 x.predicted,
-                x.seen.as_deref().unwrap_or("(no la vio)")
+                x.seen.as_deref().unwrap_or("(did not see it)")
             );
         }
     }
@@ -1047,12 +1021,12 @@ fn probe_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
 }
 
 fn conflicts_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
-    let id = args.first().ok_or_else(|| missing("el id del perfil"))?;
+    let id = args.first().ok_or_else(|| missing("the profile id"))?;
     let a = store(args)?;
     let p = a.load(id)?;
     let j = game::detect()?;
     let vis = scan_for(&j, &a.cache(&p.id));
-    let resolved = resolve_entries(&p, &vis);
+    let resolved = conflicts::profile_entries(&p, &vis);
     let media = game::media_index(&j.folder);
     let ctx = context_of(&j, &p, &media);
     if args.iter().any(|x| x == "--measure") {
@@ -1060,7 +1034,7 @@ fn conflicts_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
             let t0 = std::time::Instant::now();
             let h = conflicts::analyze(&resolved, &vis, &ctx);
             println!(
-                "vuelta {back}: {} hallazgos en {} ms",
+                "round {back}: {} findings in {} ms",
                 h.len(),
                 t0.elapsed().as_millis()
             );
@@ -1072,7 +1046,7 @@ fn conflicts_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
         *count.entry(format!("{:?}", x.severity)).or_default() += 1;
     }
     println!(
-        "{} activos · hallazgos: {count:?}",
+        "{} enabled · findings: {count:?}",
         resolved.iter().filter(|e| e.enabled).count()
     );
     let limit: usize = option(args, "--max")
@@ -1102,9 +1076,9 @@ fn do_import(a: &ProfileStore, id: &str, list: &std::path::Path) -> pzmm_core::C
     });
     p.maps = l.maps;
     a.save(&p)?;
-    let sin = p.mods.iter().filter(|m| m.key.is_empty()).count();
+    let not_found = p.mods.iter().filter(|m| m.key.is_empty()).count();
     println!(
-        "{}: importados {} mods ({sin} sin encontrar)",
+        "{}: {} mods imported ({not_found} not found)",
         p.id,
         p.mods.len()
     );
@@ -1112,17 +1086,17 @@ fn do_import(a: &ProfileStore, id: &str, list: &std::path::Path) -> pzmm_core::C
 }
 
 fn overrides_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
-    let id = args.first().ok_or_else(|| missing("el id del perfil"))?;
+    let id = args.first().ok_or_else(|| missing("the profile id"))?;
     let a = store(args)?;
     let p = a.load(id)?;
     let j = game::detect()?;
     let vis = scan_mods(&j);
-    let resolved = resolve_entries(&p, &vis);
+    let resolved = conflicts::profile_entries(&p, &vis);
     let v = j
         .version
         .as_ref()
         .map(|v| v.version)
-        .unwrap_or(Version::new(42, 0));
+        .unwrap_or(NEWEST_KNOWN);
     let media = game::media_index(&j.folder);
     let in_game = |rel: &str| media.contains(rel);
     for (m, rel) in conflicts::predicted_overrides(&resolved, &vis, v, &in_game) {
@@ -1132,28 +1106,29 @@ fn overrides_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
 }
 
 fn predict_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
-    let id = args.first().ok_or_else(|| missing("el id del perfil"))?;
-    let f = args.get(1).ok_or_else(|| missing("el console.txt"))?;
+    let id = args.first().ok_or_else(|| missing("the profile id"))?;
+    let f = args.get(1).ok_or_else(|| missing("the console.txt"))?;
     let bytes = std::fs::read(f).map_err(pzmm_core::Error::io(std::path::Path::new(f)))?;
     let report = launch::read_console(&String::from_utf8_lossy(&bytes));
     let p = store(args)?.load(id)?;
     let j = game::detect()?;
     let vis = scan_for(&j, &store(args)?.cache(&p.id));
-    let resolved = resolve_entries(&p, &vis);
+    let resolved = conflicts::profile_entries(&p, &vis);
     let v = j
         .version
         .as_ref()
         .map(|v| v.version)
-        .unwrap_or(Version::new(42, 0));
+        .unwrap_or(NEWEST_KNOWN);
     let media = game::media_index(&j.folder);
     let order = conflicts::predicted_load(&resolved, &vis, v);
     let predicted = conflicts::predicted_overrides(&resolved, &vis, v, &|r| media.contains(r));
-    let c = conflicts::check_prediction(&order, &predicted, &report.loaded, &report.overrides);
+    let (loaded, overrides) = report.at_start();
+    let c = conflicts::check_prediction(&order, &predicted, loaded, overrides);
     println!(
-        "orden {} ({} previstos, {} en la consola) · sin cargar {:?} · de más {:?} · pisados no previstos {} · previstos que no pasaron {}",
-        if c.order_ok { "igual" } else { "distinto" },
+        "order {} ({} predicted, {} in the console) · not loaded {:?} · unexpected {:?} · overrides not predicted {} · predicted overrides that did not happen {}",
+        if c.order_ok { "same" } else { "different" },
         order.len(),
-        report.loaded.len(),
+        loaded.len(),
         c.not_loaded,
         c.unexpected,
         c.overrides_missed,
@@ -1172,10 +1147,10 @@ fn workshop_steamworks(args: &[String]) -> pzmm_core::CoreResult<()> {
     let ids: Vec<u64> = args[1..].iter().filter_map(|a| a.parse().ok()).collect();
     let print = |e: &pzmm_core::steamworks::Item| {
         println!(
-            "{:>11}  {}{}  · {} · {} subs · {}/{} votos · {} · hijos {}",
+            "{:>11}  {}{}  · {} · {} subs · {}/{} votes · {} · children {}",
             e.id,
             e.title,
-            if e.collection { " [colección]" } else { "" },
+            if e.collection { " [collection]" } else { "" },
             e.author.as_deref().unwrap_or("?"),
             e.subscribers,
             e.votes_up,
@@ -1211,7 +1186,7 @@ fn workshop_steamworks(args: &[String]) -> pzmm_core::CoreResult<()> {
             let t0 = std::time::Instant::now();
             let p = s.search(&c)?;
             println!(
-                "página {} · {} de {} ({} con imagen) · caché {} · {:?}",
+                "page {} · {} of {} ({} with image) · cache {} · {:?}",
                 p.page,
                 p.items.len(),
                 p.items
@@ -1233,7 +1208,7 @@ fn workshop_steamworks(args: &[String]) -> pzmm_core::CoreResult<()> {
             };
             for e in s.details(&ids, complete)? {
                 print(&e);
-                println!("    vista previa: {}", e.preview_view);
+                println!("    preview: {}", e.preview_view);
                 let d = pzmm_core::steamworks::bbcode_to_text(&e.description);
                 println!(
                     "    {}",
@@ -1255,7 +1230,7 @@ fn workshop_steamworks(args: &[String]) -> pzmm_core::CoreResult<()> {
                 let c = s.details(&[id], complete)?;
                 let c = c
                     .first()
-                    .ok_or_else(|| missing("una colección que exista"))?;
+                    .ok_or_else(|| missing("a collection that exists"))?;
                 let t1 = t0.elapsed();
                 let light = Options {
                     long: false,
@@ -1267,7 +1242,7 @@ fn workshop_steamworks(args: &[String]) -> pzmm_core::CoreResult<()> {
                     .filter(|h| !h.preview_view.is_empty())
                     .count();
                 println!(
-                    "vuelta {back}: «{}» {} hijos ({} con imagen) · ficha {:?} · hijos {:?} · total {:?}",
+                    "round {back}: “{}” {} children ({} with image) · details {:?} · children {:?} · total {:?}",
                     c.title,
                     children.len(),
                     with_image,
@@ -1284,13 +1259,13 @@ fn workshop_steamworks(args: &[String]) -> pzmm_core::CoreResult<()> {
         }
         "subscribe" | "unsubscribe" => {
             let id = *ids.first().ok_or_else(|| missing("<id>"))?;
-            println!("antes: {:?}", s.state(id));
+            println!("before: {:?}", s.state(id));
             if args[0] == "subscribe" {
                 s.subscribe(id)?;
             } else {
                 s.unsubscribe(id)?;
             }
-            println!("hecho: {:?}", s.state(id));
+            println!("done: {:?}", s.state(id));
             for _ in 0..20 {
                 std::thread::sleep(std::time::Duration::from_millis(500));
                 let e = s.state(id);
@@ -1302,7 +1277,7 @@ fn workshop_steamworks(args: &[String]) -> pzmm_core::CoreResult<()> {
                     break;
                 }
             }
-            println!("suscripciones ahora: {}", s.subscribed_items().len());
+            println!("subscriptions now: {}", s.subscribed_items().len());
         }
         _ => unreachable!(),
     }
@@ -1325,11 +1300,11 @@ fn workshop_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
     let b = j
         .library
         .as_ref()
-        .ok_or_else(|| missing("la biblioteca de Steam del juego"))?;
+        .ok_or_else(|| missing("the game's Steam library"))?;
     let w = steam::read_workshop_state(b, PZ_APP_ID)?;
     let p = w.pending_ids();
     println!(
-        "NeedsUpdate (app) = {} · suscripciones {} · instaladas {} · pendientes {}",
+        "NeedsUpdate (app) = {} · subscriptions {} · installed {} · pending {}",
         w.needs_update,
         w.details.len(),
         w.items.len(),
@@ -1339,8 +1314,8 @@ fn workshop_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
         let d = &w.details[&id];
         let install = w.items.get(&id).map(|e| e.manifest.as_str());
         println!(
-            "  {id}: instalado {} · publicado {}",
-            install.unwrap_or("(sin descargar)"),
+            "  {id}: installed {} · published {}",
+            install.unwrap_or("(not downloaded)"),
             d.last_manifest.as_deref().unwrap_or("?")
         );
     }
@@ -1348,7 +1323,7 @@ fn workshop_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
 }
 
 fn export_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
-    let id = args.first().ok_or_else(|| missing("el id del perfil"))?;
+    let id = args.first().ok_or_else(|| missing("the profile id"))?;
     let p = store(args)?.load(id)?;
     let j = game::detect()?;
     let vis = scan_mods(&j);
@@ -1388,7 +1363,7 @@ fn export_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
     );
     println!("Map={}", order.join(";"));
     println!(
-        "({} mods activos, {} sin instalar, {} elementos del Workshop, {} mapas)",
+        "({} enabled mods, {} not installed, {} Workshop items, {} maps)",
         active.len(),
         active.iter().filter(|e| e.found.is_none()).count(),
         ws.len(),
@@ -1401,7 +1376,7 @@ fn sandbox_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
     use pzmm_core::sandbox::{self, Kind};
     let j = game::detect()?;
     if args.first().map(String::as_str) == Some("schema") {
-        let id = args.get(1).ok_or_else(|| missing("el id del perfil"))?;
+        let id = args.get(1).ok_or_else(|| missing("the profile id"))?;
         let p = store(args)?.load(id)?;
         let vis = scan_mods(&j);
         let resolved = conflicts::profile_entries(&p, &vis);
@@ -1422,7 +1397,7 @@ fn sandbox_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
         )?;
         let e = def.schema();
         println!(
-            "definición en {:?}: {} opciones de sandbox ({} de mods), {} de servidor",
+            "definition in {:?}: {} sandbox options ({} from mods), {} server options",
             t0.elapsed(),
             def.sandbox.len(),
             def.sandbox.iter().filter(|o| o.from_mod.is_some()).count(),
@@ -1434,7 +1409,7 @@ fn sandbox_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
                 .flat_map(|p| &p.groups)
                 .map(|g| g.options.len())
                 .sum();
-            println!("{name}: {} páginas, {total} opciones", pages.len());
+            println!("{name}: {} pages, {total} options", pages.len());
             for pg in pages {
                 let n: usize = pg.groups.iter().map(|g| g.options.len()).sum();
                 println!(
@@ -1461,7 +1436,7 @@ fn sandbox_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
                 }
             }
             println!(
-                "{cfg}: {} claves · {same} iguales · {} distintas · {} que no define ningún mod activo",
+                "{cfg}: {} keys · {same} equal · {} different · {} not defined by any enabled mod",
                 parsed_map.len(),
                 distinct.len(),
                 undefined.len()
@@ -1471,7 +1446,7 @@ fn sandbox_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
             }
             if !undefined.is_empty() {
                 println!(
-                    "    sin definir (p. ej.): {:?}",
+                    "    not defined (e.g.): {:?}",
                     &undefined[..undefined.len().min(5)]
                 );
             }
@@ -1503,7 +1478,7 @@ fn sandbox_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
                 .map(|(k, v)| format!("{k}: {v:?} -> {:?}", reread.get(k)))
                 .collect();
             println!(
-                "{preset}.lua: {} claves · {} distintas tras escribir y leer · .lua de {} líneas",
+                "{preset}.lua: {} keys · {} different after writing and reading · .lua of {} lines",
                 parsed_map.len(),
                 distinct.len(),
                 lua.lines().count()
@@ -1540,7 +1515,7 @@ fn sandbox_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
                     .map(|(i, (x, y))| format!("{}: {x:?} | {y:?}", i + 1))
                     .collect();
                 println!(
-                    "{name}: {} líneas del juego, {} nuestras, {} distintas",
+                    "{name}: {} lines from the game, {} ours, {} different",
                     la.len(),
                     lb.len(),
                     diff.len()
@@ -1553,9 +1528,9 @@ fn sandbox_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
                 let d = std::path::Path::new(dir);
                 std::fs::create_dir_all(d).map_err(pzmm_core::Error::io(d))?;
                 for (f, txt) in [
-                    ("prueba.ini", ini2),
-                    ("prueba_SandboxVars.lua", lua2),
-                    ("prueba.cfg", def.cfg_text(&sb)),
+                    ("test.ini", ini2),
+                    ("test_SandboxVars.lua", lua2),
+                    ("test.cfg", def.cfg_text(&sb)),
                 ] {
                     std::fs::write(d.join(f), txt).map_err(pzmm_core::Error::io(&d.join(f)))?;
                 }
@@ -1594,7 +1569,7 @@ fn sandbox_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
             .find(|o| o.name == "Zombies")
         {
             println!(
-                "ejemplo: {} = «{}» · {:?} · {:?}",
+                "example: {} = “{}” · {:?} · {:?}",
                 o.name, o.title, o.help, o.values
             );
         }
@@ -1611,7 +1586,7 @@ fn sandbox_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
     for o in &ops {
         *count
             .entry(match o.kind {
-                Kind::Boolean { .. } => "sí/no",
+                Kind::Boolean { .. } => "boolean",
                 Kind::Integer { .. } => "integer",
                 Kind::Decimal { .. } => "decimal",
                 Kind::List { .. } => "list",
@@ -1619,7 +1594,7 @@ fn sandbox_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
             })
             .or_default() += 1;
     }
-    println!("{} opciones en {:?}: {:?}", ops.len(), t0.elapsed(), count);
+    println!("{} options in {:?}: {:?}", ops.len(), t0.elapsed(), count);
     if args.iter().any(|a| a == "--names") {
         for o in &ops {
             println!("{}", o.name);
@@ -1645,18 +1620,18 @@ fn integrity_cli() -> pzmm_core::CoreResult<()> {
     for (c, m) in &i.folders {
         println!("{:>8}  {}", m.len(), c.display());
     }
-    println!("en {:?}", t0.elapsed());
+    println!("in {:?}", t0.elapsed());
     Ok(())
 }
 
 fn console_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
-    let f = args.first().ok_or_else(|| missing("el archivo"))?;
+    let f = args.first().ok_or_else(|| missing("the file"))?;
     let bytes = std::fs::read(f).map_err(pzmm_core::Error::io(std::path::Path::new(f)))?;
     let text = String::from_utf8_lossy(&bytes);
     let t0 = std::time::Instant::now();
     let mut v = pzmm_core::console::analyze(&text, &[]);
     println!(
-        "{} líneas, {} incidencias en {:?}",
+        "{} lines, {} issues in {:?}",
         text.lines().count(),
         v.len(),
         t0.elapsed()
@@ -1664,7 +1639,7 @@ fn console_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
     if let Some(id) = option(args, "--profile") {
         let p = store(args)?.load(id)?;
         let vis = scan_mods(&game::detect()?);
-        let resolved = resolve_entries(&p, &vis);
+        let resolved = conflicts::profile_entries(&p, &vis);
         let sources: Vec<pzmm_core::console::ModSource> = resolved
             .iter()
             .filter(|e| e.enabled)
@@ -1684,7 +1659,7 @@ fn console_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
             .unwrap_or(300);
         pzmm_core::console::attribute(&mut v, &sources, Duration::from_millis(budget));
         println!(
-            "atribuidas {} → {} de {} en {:?} · del juego {}",
+            "attributed {} → {} of {} in {:?} · from the game {}",
             before,
             v.iter().filter(|i| i.mod_id.is_some()).count(),
             v.len(),
@@ -1710,7 +1685,7 @@ fn console_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
             i.mod_id
                 .as_deref()
                 .or(i.mod_name.as_deref())
-                .unwrap_or(if i.from_game { "(juego)" } else { "-" }),
+                .unwrap_or(if i.from_game { "(game)" } else { "-" }),
             i.message.chars().take(90).collect::<String>(),
             i.file
                 .as_deref()

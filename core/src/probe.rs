@@ -76,11 +76,19 @@ pub fn install(cache: &Path, names: &[String], mods: &str) -> CoreResult<()> {
     fs::write(&list, names.join("\n") + "\n").map_err(Error::io(&list))?;
     let launched = lua.join(LIST);
     fs::write(&launched, mods).map_err(Error::io(&launched))?;
-    let out = lua.join(OUT);
-    if out.is_file() {
-        fs::remove_file(&out).map_err(Error::io(&out))?;
+    for out in answers(cache) {
+        if out.is_file() {
+            fs::remove_file(&out).map_err(Error::io(&out))?;
+        }
     }
     Ok(())
+}
+
+fn answers(cache: &Path) -> [std::path::PathBuf; 2] {
+    [
+        cache.join("mod_storage").join(ID).join(OUT),
+        cache.join("Lua").join(OUT),
+    ]
 }
 
 pub fn remove(cache: &Path) -> CoreResult<()> {
@@ -100,7 +108,10 @@ pub struct Seen {
 }
 
 pub fn read(cache: &Path) -> Vec<Seen> {
-    let Ok(text) = fs::read_to_string(cache.join("Lua").join(OUT)) else {
+    let Some(text) = answers(cache)
+        .iter()
+        .find_map(|p| fs::read_to_string(p).ok())
+    else {
         return Vec::new();
     };
     text.lines()

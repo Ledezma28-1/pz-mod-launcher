@@ -5,9 +5,9 @@
   let {
     text,
     yes,
-    onsi,
+    onyes,
     button,
-  }: { text: string; yes: string; onsi: () => unknown; button: Snippet<[(e?: Event) => void]> } = $props();
+  }: { text: string; yes: string; onyes: () => unknown; button: Snippet<[(e?: Event) => void]> } = $props();
 
   let open = $state(false);
   let anchor: HTMLSpanElement | undefined = $state();
@@ -48,7 +48,7 @@
   function accept() {
     open = false;
     giveBack();
-    onsi();
+    onyes();
   }
 
   function toBody(node: HTMLElement) {

@@ -61,6 +61,23 @@ pub enum Modification {
     },
 }
 
+impl Modification {
+    pub fn text(&self) -> Option<String> {
+        Some(match self {
+            Modification::Pzopt { files, revision } => format!(
+                "pzopt, {files} archivos (revisión {})",
+                revision.as_deref().unwrap_or("?")
+            ),
+            Modification::LooseClasses { folder, files } => {
+                format!("{files} clases sueltas en {folder}\\ (tapan las del juego)")
+            }
+            Modification::ArgJson { arg } => format!("ProjectZomboid64.json: {arg}"),
+            Modification::BatOptions { value } => format!("ProjectZomboid64.bat: {value}"),
+            Modification::ZombieBuddy { .. } => return None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Depot {
@@ -271,7 +288,7 @@ pub fn read_version(jar: &Path) -> CoreResult<Option<GameVersion>> {
     let Some(core) = classes.pop().flatten() else {
         return Ok(None);
     };
-    let Some((major, minor, suffix)) = Class::read(core)?.game_version() else {
+    let Some((version, suffix)) = Class::read(core)?.game_version() else {
         return Ok(None);
     };
     let revision = git.and_then(|b| Class::read(b).ok()).and_then(|c| {
@@ -280,7 +297,7 @@ pub fn read_version(jar: &Path) -> CoreResult<Option<GameVersion>> {
             .map(str::to_string)
     });
     Ok(Some(GameVersion {
-        version: Version::new(major, minor),
+        version,
         suffix,
         revision,
     }))
@@ -410,11 +427,8 @@ pub fn modifications(folder: &Path) -> Vec<Modification> {
 pub fn media_index(folder: &Path) -> std::collections::BTreeSet<String> {
     crate::conflicts::forget_game_files();
     crate::maps::forget_game();
-    let media = folder.join("media");
-    walkdir::WalkDir::new(&media)
-        .into_iter()
-        .flatten()
-        .filter(|e| e.file_type().is_file())
-        .filter_map(|e| crate::paths::relative(folder, e.path()).map(|r| r.to_lowercase()))
+    crate::mods::files_under(&folder.join("media"))
+        .into_keys()
+        .map(|r| format!("media/{}", r.to_lowercase()))
         .collect()
 }

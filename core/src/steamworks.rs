@@ -728,13 +728,13 @@ fn string_c(s: &str) -> Vec<c_char> {
         .collect()
 }
 
-fn check_eresult(r: &[u8], que: &str, id: u64) -> CoreResult<()> {
+fn check_eresult(r: &[u8], action: &str, id: u64) -> CoreResult<()> {
     let eres = i32::from_le_bytes(r[0..4].try_into().expect("4 bytes"));
     if eres == 1 {
         Ok(())
     } else {
         Err(Error::Backup(format!(
-            "Steam no dejó {que} {id} (EResult {eres})"
+            "Steam no dejó {action} {id} (EResult {eres})"
         )))
     }
 }

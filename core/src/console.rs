@@ -204,7 +204,7 @@ fn needle(i: &Issue) -> Option<String> {
     .map(str::to_string)
 }
 
-type FoundCache = std::sync::Mutex<std::collections::HashMap<(String, bool, u64), Vec<String>>>;
+type FoundCache = std::sync::Mutex<std::collections::HashMap<(String, u64), Vec<String>>>;
 static FOUND: std::sync::OnceLock<FoundCache> = std::sync::OnceLock::new();
 
 pub fn attribute(issues: &mut [Issue], mods: &[ModSource], budget: std::time::Duration) {
@@ -254,7 +254,7 @@ pub fn attribute(issues: &mut [Issue], mods: &[ModSource], budget: std::time::Du
         h.finish()
     };
     let cache = FOUND.get_or_init(Default::default);
-    let mut wanted: Vec<(String, bool, Vec<String>, bool)> = Vec::new();
+    let mut wanted: Vec<(String, Vec<String>, bool)> = Vec::new();
     let searched = |i: &Issue| {
         i.mod_id.is_none() && i.kind == Kind::Require && !i.from_game && i.mod_name.is_none()
     };
@@ -262,71 +262,53 @@ pub fn attribute(issues: &mut [Issue], mods: &[ModSource], budget: std::time::Du
         if let Some(n) = needle(i)
             && !wanted.iter().any(|w| w.0 == n)
         {
-            let script = i.kind == Kind::Script;
             let known = cache
                 .lock()
                 .ok()
-                .and_then(|c| c.get(&(n.clone(), script, set)).cloned());
+                .and_then(|c| c.get(&(n.clone(), set)).cloned());
             let done = known.is_some();
-            wanted.push((n, script, known.unwrap_or_default(), done));
+            wanted.push((n, known.unwrap_or_default(), done));
         }
     }
-    let full = |script: bool, found: &Vec<String>| found.len() >= if script { 3 } else { 2 };
+    let missing = |w: &(String, Vec<String>, bool)| !w.2 && w.1.len() < 2;
     let mut complete = true;
-    if wanted.iter().any(|w| !w.3) {
-        'mods: for m in mods {
-            for rel in m.scanned.relative_paths() {
-                let script = rel.starts_with("media/scripts/") && rel.ends_with(".txt");
-                let lua = rel.ends_with(".lua");
-                if !(script || lua)
-                    || !wanted
-                        .iter()
-                        .any(|w| !w.3 && w.1 == script && !full(w.1, &w.2))
-                {
-                    continue;
-                }
-                if t0.elapsed() > budget {
-                    complete = false;
-                    break 'mods;
-                }
-                let Some(text) = m
-                    .scanned
-                    .path_of(rel)
-                    .and_then(|p| std::fs::read(p).ok())
-                    .map(|b| String::from_utf8_lossy(&b).into_owned())
-                else {
-                    continue;
-                };
-                for (n, s, found, known) in wanted.iter_mut() {
-                    if !*known
-                        && *s == script
-                        && !full(*s, found)
-                        && !found.contains(&m.id)
-                        && text.contains(n.as_str())
-                    {
-                        found.push(m.id.clone());
-                    }
+    'mods: for m in mods {
+        let rels = m.scanned.relative_paths();
+        for rel in rels.iter().filter(|r| r.ends_with(".lua")) {
+            if !wanted.iter().any(missing) {
+                break 'mods;
+            }
+            if t0.elapsed() > budget {
+                complete = false;
+                break 'mods;
+            }
+            let Some(bytes) = m.scanned.path_of(rel).and_then(|p| std::fs::read(p).ok()) else {
+                continue;
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            for w in wanted.iter_mut() {
+                if missing(w) && !w.1.contains(&m.id) && text.contains(w.0.as_str()) {
+                    w.1.push(m.id.clone());
                 }
             }
         }
     }
     if complete && let Ok(mut c) = cache.lock() {
-        for (n, s, found, known) in &wanted {
+        for (n, found, known) in &wanted {
             if !known {
-                c.insert((n.clone(), *s, set), found.clone());
+                c.insert((n.clone(), set), found.clone());
             }
         }
     }
     for i in issues.iter_mut().filter(|i| searched(i)) {
         let Some(n) = needle(i) else { continue };
-        let Some((_, script, found, _)) = wanted.iter().find(|w| w.0 == n) else {
+        let Some((_, found, _)) = wanted.iter().find(|w| w.0 == n) else {
             continue;
         };
-        if found.len() == 1 || (*script && !found.is_empty()) {
-            i.mod_id = found.first().cloned();
-        }
-        if found.len() > 1 {
-            i.mods_involved = found.clone();
+        match found.as_slice() {
+            [one] => i.mod_id = Some(one.clone()),
+            [] => {}
+            _ => i.mods_involved = found.clone(),
         }
     }
 }
@@ -335,7 +317,14 @@ pub fn analyze(text: &str, mods: &[KnownMod]) -> Vec<Issue> {
     let es = entries(text);
     let mut out: Vec<Issue> = Vec::new();
     let mut used = vec![false; es.len()];
-    type GroupKey = (Kind, String, Option<String>, Option<u32>, Option<String>);
+    type GroupKey = (
+        Kind,
+        String,
+        Option<String>,
+        Option<u32>,
+        Option<String>,
+        bool,
+    );
     let mut groups: std::collections::HashMap<GroupKey, usize> = std::collections::HashMap::new();
     let mut push_issue = |mut issue: Issue, e: &Entry| {
         issue.key = normalize(&issue.message);
@@ -349,6 +338,7 @@ pub fn analyze(text: &str, mods: &[KnownMod]) -> Vec<Issue> {
             issue.file.clone(),
             issue.line_file,
             issue.mod_name.clone(),
+            issue.from_game,
         );
         if let Some(&i) = groups.get(&id) {
             let o = &mut out[i];
@@ -487,7 +477,9 @@ pub fn analyze(text: &str, mods: &[KnownMod]) -> Vec<Issue> {
                     .unwrap_or("")
                     .to_string();
             }
-            push_issue(base(Kind::General, "error", m), e);
+            let mut issue = base(Kind::General, "error", m);
+            issue.from_game = of_the_game(&issue.message);
+            push_issue(issue, e);
         } else if e.level == Level::Warn
             && e.text.contains("require(\"")
             && e.text.trim_end_matches('.').ends_with("failed")
@@ -510,6 +502,13 @@ pub fn analyze(text: &str, mods: &[KnownMod]) -> Vec<Issue> {
         }
     }
     out
+}
+
+fn of_the_game(message: &str) -> bool {
+    (message.starts_with("AngelCodeFont failed to load page") && !message.contains("/mods/"))
+        || ["Large Bucket", "Fuel Pump"]
+            .iter()
+            .any(|n| message.starts_with(&format!("Sanitizing container name '{n}'")))
 }
 
 fn bare(kind: Kind, severity: &'static str, message: String) -> Issue {

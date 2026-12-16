@@ -48,10 +48,10 @@
   }
   const folderOf = (r: string) => r.slice(0, Math.max(r.lastIndexOf('\\'), r.lastIndexOf('/')));
 
-  async function copy(text: string, que: string) {
+  async function copy(text: string, what: string) {
     try {
       await navigator.clipboard.writeText(text);
-      app.notify(t('export.copied', { q: que }));
+      app.notify(t('export.copied', { q: what }));
     } catch {
       app.notify(t('export.not_copied'), 'error');
     }
@@ -100,7 +100,7 @@
       {/if}
       {@render line('Mods', modsLine, active.length)}
       {@render line('WorkshopItems', workshopLine, workshop.length)}
-      {@render line('Map', mapsLine, data.maps.length)}
+      {@render line('Map', mapsLine, data.maps.filter((m) => m.server).length)}
     </section>
 
     <section>

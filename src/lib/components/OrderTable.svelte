@@ -22,7 +22,7 @@
   import { app } from '../state.svelte';
   import { t, kindText, findingCause, findingText } from '../i18n.svelte';
   import { buildItems, checkState, foldedKey, type ViewItem } from '../sections';
-  import type { Edge, Finding, Row, Removed } from '../types';
+  import type { Edge, Finding, Row } from '../types';
 
   const ROW = 30;
   const MARGIN = 40;
@@ -189,25 +189,14 @@
   }
 
   async function remove(ids: string[]) {
-    if (ids.length === 0) return;
-    const id = v.id;
-    const name = v.rows.find((f) => f.id === ids[0])?.name ?? ids[0];
-    let removed: Removed[] = [];
-    app.state = null;
-    await app.run(async () => {
-      removed = await api.removeMany(id, ids);
-    });
-    if ((app.state as { kind: string } | null)?.kind === 'error') return;
-    marked = new Set();
-    if (app.selection && ids.includes(app.selection)) app.selection = null;
-    app.notify(ids.length === 1 ? t('table.removed', { n: name }) : t('table.removed_many', { n: ids.length }), 'ok', () => api.putBack(id, removed));
+    if (await app.removeMods(ids)) marked = new Set();
   }
 
   let selector = $state(false);
   let boxSelector: HTMLDivElement | undefined = $state();
 
   async function toggle(f: Row) {
-    await app.runView(() => api.setEnabled(v.id, f.id, !f.enabled));
+    await app.run(() => api.setEnabled(v.id, f.id, !f.enabled));
   }
 
   async function moveTo(from: number, to: number, success?: string) {
@@ -366,13 +355,7 @@
       app.notify(t('select.nothing'));
       return;
     }
-    app.state = null;
-    const id = v.id;
-    await app.run(() => api.setEnabledMany(id, ids, enabled));
-    const failure = (app.state as { kind: string } | null)?.kind === 'error';
-    if (!failure) {
-      app.notify(t(enabled ? 'select.done_on' : 'select.done_off', { n: ids.length }), 'ok', () => api.setEnabledMany(id, ids, !enabled));
-    }
+    await app.setEnabledMany(ids, enabled);
   }
 
   function outsideOfMenu(e: MouseEvent) {

@@ -12,17 +12,18 @@
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    try {
-      if (name.trim() && name.trim() !== v.name) {
-        await api.renameProfile(v.id, name.trim());
-        await app.loadProfiles();
+    const newName = name.trim();
+    const ok = await app.run(async () => {
+      await api.settings(v.id, data);
+      if (newName && newName !== v.name) {
+        await api.renameProfile(v.id, newName);
+        const p = app.profiles.find((x) => x.id === v.id);
+        if (p) p.name = newName;
       }
-      await app.run(() => api.settings(v.id, data));
-      saved = true;
-      setTimeout(() => (saved = false), 2000);
-    } catch (err) {
-      app.notify(message(err), 'error');
-    }
+    });
+    if (!ok) return;
+    saved = true;
+    setTimeout(() => (saved = false), 2000);
   }
 
   async function deleteProfile() {
@@ -77,7 +78,7 @@
     <button class="btn primary" type="submit" disabled={app.taken}>{t('settings.save')}</button>
     {#if saved}<span class="ok" role="status">{t('settings.saved')}</span>{/if}
     <button class="btn subtle right" type="button" onclick={() => app.duplicateProfile(v.id, v.name)}>{t('profile.duplicate')}</button>
-    <Confirm text={t('profile.delete_confirm', { n: v.name })} yes={t('profile.delete')} onsi={deleteProfile}>
+    <Confirm text={t('profile.delete_confirm', { n: v.name })} yes={t('profile.delete')} onyes={deleteProfile}>
       {#snippet button(request)}
         <button class="btn danger subtle" type="button" onclick={request}>{t('profile.delete')}</button>
       {/snippet}

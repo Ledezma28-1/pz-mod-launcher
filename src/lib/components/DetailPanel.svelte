@@ -36,7 +36,7 @@
     loading = true;
     let alive = true;
     api
-      .detail(key)
+      .detail(key, v.id)
       .then((d) => alive && (detail = d))
       .catch((e) => alive && (error = message(e)))
       .finally(() => alive && (loading = false));
@@ -66,7 +66,7 @@
         await api.removeMany(profile, v.rows.filter((f) => f.workshop_id === ws).map((f) => f.id));
       } else {
         await api.modTrash(key);
-        await api.remove(profile, modId);
+        await api.removeMany(profile, [modId]);
       }
     }, ws ? t('ws.unsubscribed_ok') : t('detail.trash_ok'));
   }
@@ -83,7 +83,7 @@
       <h2>{row.name}</h2>
       <div class="sub mono">{row.id}</div>
       <div class="actions">
-        <button class="btn" class:primary={!row.enabled} onclick={() => app.runView(() => api.setEnabled(v.id, row.id, !row.enabled))}>
+        <button class="btn" class:primary={!row.enabled} onclick={() => app.run(() => api.setEnabled(v.id, row.id, !row.enabled))}>
           {row.enabled ? t('detail.disable') : t('detail.set_enabled')}
         </button>
         <button class="btn subtle" onclick={() => app.run(() => api.pin(v.id, row.id, !row.pinned))} title={t('table.pinned')}>
@@ -205,13 +205,13 @@
             <ExternalLink size={14} strokeWidth={1.75} />{t('detail.steam')}
           </button>
         {/if}
-        <button class="btn subtle danger" onclick={() => app.run(() => api.remove(v.id, row.id))}>
+        <button class="btn subtle danger" onclick={() => app.removeMods([row.id])}>
           <Trash size={14} strokeWidth={1.75} />{t('detail.remove')}
         </button>
         <Confirm
           text={detail.workshop_id ? t('detail.unsubscribe_confirm', { n: row.name }) : t('detail.trash_confirm', { n: row.name })}
           yes={detail.workshop_id ? t('detail.unsubscribe') : t('detail.trash')}
-          onsi={uninstall}
+          onyes={uninstall}
         >
           {#snippet button(request)}
             <button class="btn subtle danger" onclick={request}>

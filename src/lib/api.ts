@@ -107,11 +107,11 @@ export const api = {
   restoreLayout: (id: string, layout: Layout) => call<void>('profile_restore_layout', { id, layout }),
   add: (id: string, keys: string[], enabled = true, section: string | null = null) =>
     call<void>('profile_add', { id, keys, enabled, section }),
-  remove: (id: string, modId: string) => call<void>('profile_remove', { id, modId }),
   removeMany: (id: string, modIds: string[]) => call<Removed[]>('profile_remove_many', { id, modIds }),
   putBack: (id: string, removed: Removed[]) => call<void>('profile_put_back', { id, removed }),
-  win: (id: string, modId: string, rivals: string[]) => call<void>('profile_win', { id, modId, rivals }),
-  accept: (id: string, pairs: [string, string][]) => call<void>('profile_accept', { id, pairs }),
+  win: (id: string, modId: string, rivals: string[]) => call<Layout>('profile_win', { id, modId, rivals }),
+  accept: (id: string, pairs: [string, string][]) => call<Layout>('profile_accept', { id, pairs }),
+  changeId: (id: string, old: string, now: string) => call<void>('profile_change_id', { id, old, now }),
   settings: (id: string, settings: ProfileSettings) => call<void>('profile_settings', { id, settings }),
   sort: (id: string, apply: boolean, section: string | null = null) =>
     call<OrderProposal>('profile_sort', { id, apply, section }),
@@ -132,7 +132,7 @@ export const api = {
   mapsView: (id: string, language: string) => call<MapsView>('profile_maps_view', { id, language }),
   saveMaps: (id: string, maps: string[], serverExcluded: string[]) => call<void>('profile_maps', { id, maps, serverExcluded }),
   library: () => call<LibraryMod[]>('library'),
-  detail: (key: string) => call<ModDetails>('mod_details', { key }),
+  detail: (key: string, profile?: string) => call<ModDetails>('mod_details', { key, profile }),
   launch: (id: string) => call<number>('launch', { id }),
   profileTouch: (id: string) => call<void>('profile_touch', { id }),
   featuredRead: () => call<Featured | null>('featured_read'),
@@ -143,7 +143,7 @@ export const api = {
   bisectStart: (id: string, name: string, flaky: boolean) => call<BisectView>('bisect_start', { id, name, flaky }),
   bisectAnswer: (id: string, answer: BisectAnswer, round: number) =>
     call<BisectView>('bisect_answer', { id, answer, round }),
-  bisectUndo: (id: string) => call<BisectView>('bisect_undo', { id }),
+  bisectUndo: (id: string, round: number) => call<BisectView>('bisect_undo', { id, round }),
   bisectCancel: (id: string) => call<void>('bisect_cancel', { id }),
   bisectOpen: () => call<BisectView | null>('bisect_open'),
   installZb: (channel: 'estable' | 'beta') => call<string>('zb_install', { channel }),

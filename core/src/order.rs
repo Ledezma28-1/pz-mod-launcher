@@ -1,5 +1,4 @@
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
@@ -136,30 +135,6 @@ pub fn unmet_edges(order: &[String], edges: &[Edge]) -> Vec<Edge> {
         .filter(|a| matches!((pos.get(&a.before), pos.get(&a.after)), (Some(x), Some(y)) if x > y))
         .cloned()
         .collect()
-}
-
-fn kahn(n: usize, suc: &[Vec<usize>], range: &[usize]) -> Vec<usize> {
-    let mut degree = vec![0usize; n];
-    for s in suc {
-        for &y in s {
-            degree[y] += 1;
-        }
-    }
-    let mut free: BinaryHeap<Reverse<(usize, usize)>> = (0..n)
-        .filter(|&i| degree[i] == 0)
-        .map(|i| Reverse((range[i], i)))
-        .collect();
-    let mut new_order = Vec::with_capacity(n);
-    while let Some(Reverse((_, v))) = free.pop() {
-        new_order.push(v);
-        for &w in &suc[v] {
-            degree[w] -= 1;
-            if degree[w] == 0 {
-                free.push(Reverse((range[w], w)));
-            }
-        }
-    }
-    new_order
 }
 
 fn longest_increasing(seq: &[usize]) -> BTreeSet<usize> {
@@ -300,18 +275,18 @@ pub fn sort_with(entries: &[Entry], options: &Options) -> OrderResult {
             })
             .cloned()
             .collect();
-        let hard_ones: Vec<&Edge> = internal_edges.iter().filter(|a| a.rule.is_hard()).collect();
-        let sub: Vec<Vec<usize>> = {
-            let mut s = vec![Vec::new(); n];
-            for a in &hard_ones {
-                let (x, y) = par(a);
-                s[x].push(y);
-            }
-            s
+        let loops_with = |keep: &dyn Fn(Rule) -> bool| {
+            let kept: Vec<Edge> = internal_edges
+                .iter()
+                .filter(|a| keep(a.rule))
+                .cloned()
+                .collect();
+            components(n, &successors_of(&kept))
+                .iter()
+                .any(|c| c.len() > 1)
         };
-        let hard = components(n, &sub)
-            .iter()
-            .any(|c| c.len() > 1 && c.iter().all(|v| inside.contains(v)));
+        let hard = loops_with(&Rule::is_hard);
+        let choices = !loops_with(&|r| r.is_hard() || r == Rule::UserOverride);
         let mut mods: Vec<usize> = comp.clone();
         mods.sort();
         cycles.push(Cycle {
@@ -322,7 +297,9 @@ pub fn sort_with(entries: &[Entry], options: &Options) -> OrderResult {
         used.retain(|a| {
             let (x, y) = par(a);
             let internal = inside.contains(&x) && inside.contains(&y);
-            !internal || (a.rule.is_hard() && (!hard || x < y))
+            !internal
+                || (a.rule.is_hard() && (!hard || x < y))
+                || (choices && a.rule == Rule::UserOverride)
         });
     }
 
@@ -365,28 +342,15 @@ pub fn sort_with(entries: &[Entry], options: &Options) -> OrderResult {
     debug_assert_eq!(
         new_order.len(),
         n,
-        "tras romper los ciclos el grafo es acíclico"
+        "the graph has no cycles once they are broken"
     );
-    let mut slot_of = vec![0usize; n];
-    for (i, &v) in new_order.iter().enumerate() {
-        slot_of[v] = i;
-    }
-    let satisfies = suc
-        .iter()
-        .enumerate()
-        .all(|(x, s)| s.iter().all(|&y| slot_of[x] < slot_of[y]));
-    let new_order = if satisfies {
-        new_order
-    } else {
-        kahn(n, &suc, &range)
-    };
 
     let mut queue = new_order.into_iter();
     let order: Vec<String> = entries
         .iter()
         .map(|e| {
             if e.enabled {
-                active[queue.next().expect("mismos activos")].clone()
+                active[queue.next().expect("same enabled mods")].clone()
             } else {
                 normalize_id(&e.id)
             }

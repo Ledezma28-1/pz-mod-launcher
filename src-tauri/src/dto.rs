@@ -93,20 +93,7 @@ impl Environment {
             modifications: j
                 .modifications
                 .iter()
-                .filter_map(|m| match m {
-                    Modification::Pzopt { files, revision } => Some(format!(
-                        "pzopt: {files} archivos (revisión {})",
-                        revision.as_deref().unwrap_or("?")
-                    )),
-                    Modification::LooseClasses { folder, files } => {
-                        Some(format!("{files} clases sueltas en {folder}\\"))
-                    }
-                    Modification::ArgJson { arg } => Some(format!("ProjectZomboid64.json: {arg}")),
-                    Modification::BatOptions { value } => {
-                        Some(format!("ProjectZomboid64.bat: {value}"))
-                    }
-                    Modification::ZombieBuddy { .. } => None,
-                })
+                .filter_map(Modification::text)
                 .collect(),
         }
     }
@@ -567,7 +554,7 @@ impl ModDetails {
                         max: c.zb_max.clone(),
                     })
                     .collect(),
-                chosen: zb_version.and_then(|v| match zb::pick_jar(info.expect("tiene java"), v) {
+                chosen: zb_version.and_then(|v| match zb::pick_jar(info.expect("has java"), v) {
                     Some(zb::JarChoice::Chosen(c)) => Some(c.jar),
                     _ => None,
                 }),
@@ -609,6 +596,7 @@ pub struct SessionState {
     pub seconds: u64,
     pub requested: usize,
     pub loaded: usize,
+    pub loading: bool,
     pub finished: bool,
     pub code: Option<i32>,
     pub recent_lines: Vec<String>,

@@ -6,7 +6,7 @@ import { channelOf, shouldInstall, updateToNotify, type Channel } from './zb-flo
 import { PALETTES, type Palette } from './palettes';
 import { DISCLAIMER_VERSION, shouldShow } from './disclaimer';
 import { justUpdated, latestRelease, releaseUrl, type Release } from './update';
-import type { Layout, SaveGap, SteamProfile, AppSettingsData, BisectAnswer, BisectView, Fix, Environment, GameListChange, Issue, SessionState, OrderProposal, ProfileSummary, ProfileView, ViewProgress, WorkshopState } from './types';
+import type { Layout, Removed, SaveGap, SteamProfile, AppSettingsData, BisectAnswer, BisectView, Fix, Environment, GameListChange, Issue, SessionState, OrderProposal, ProfileSummary, ProfileView, ViewProgress, WorkshopState } from './types';
 
 export const ZB_IDS: Record<Channel, number> = { estable: 3619862853, beta: 3812624292 };
 
@@ -26,12 +26,11 @@ class State {
   bisectPlayed = $state<number | null>(null);
   unreadable = $state<[string, string, string][]>([]);
   profileId = $state<string | null>(null);
-  view = $state<ProfileView | null>(null);
+  view = $state.raw<ProfileView | null>(null);
   loadingView = $state(false);
   viewProgress = $state<ViewProgress | null>(null);
   errorView = $state<string | null>(null);
   proposal = $state<OrderProposal | null>(null);
-
   selection = $state<string | null>(null);
   screen = $state<Screen>('home');
   goWorkshop = $state<{ id: number | null; collection: boolean } | null>(null);
@@ -68,6 +67,7 @@ class State {
   updateCheck = $state(readText('update-check') !== 'off');
   private zbTimer: ReturnType<typeof setInterval> | null = null;
   private reread: ReturnType<typeof setTimeout> | null = null;
+  private rereadTook = 0;
 
   row = $derived(this.view?.rows.find((f) => f.id === this.selection) ?? null);
 
@@ -178,16 +178,10 @@ class State {
     this.loadingView = !this.view || this.view.id !== id;
     this.viewProgress = null;
     this.errorView = null;
+    const turn = ++this.asked;
     void this.loadGameList();
     try {
-      const v = await api.view(id);
-      if (id !== this.profileId) return;
-      this.view = v;
-      const r = this.profiles.find((p) => p.id === id);
-      if (r) {
-        r.active = v.counts.active;
-        r.total = v.rows.length;
-      }
+      this.show(await api.view(id), turn);
     } catch (e) {
       if (id === this.profileId) this.errorView = message(e);
     } finally {
@@ -195,6 +189,20 @@ class State {
         this.loadingView = false;
         this.viewProgress = null;
       }
+    }
+  }
+
+  private asked = 0;
+  private shown = 0;
+
+  private show(v: ProfileView, turn: number) {
+    if (v.id !== this.profileId || turn < this.shown) return;
+    this.shown = turn;
+    this.view = v;
+    const r = this.profiles.find((p) => p.id === v.id);
+    if (r) {
+      r.active = v.counts.active;
+      r.total = v.rows.length;
     }
   }
 
@@ -214,39 +222,39 @@ class State {
     if (id === this.profileId) this.saveGaps = g;
   }
 
-  async run(f: () => Promise<unknown>, success?: string) {
+  async run(f: () => Promise<unknown>, success?: string, undo?: () => Promise<unknown>): Promise<boolean> {
     this.taken = true;
+    const turn = ++this.asked;
     try {
-      await f();
-      if (success) this.notify(success);
-      await this.loadView();
+      const v = await f();
+      if (success) this.notify(success, 'ok', undo);
+      if (isView(v) && v.id === this.profileId) {
+        this.show(v, turn);
+        void this.loadSaveGaps();
+      } else await this.loadView();
+      return true;
     } catch (e) {
       this.notify(message(e), 'error');
+      return false;
     } finally {
       this.taken = false;
     }
   }
 
-  async runView(f: () => Promise<ProfileView>, success?: string) {
-    this.taken = true;
-    const id = this.profileId;
-    try {
-      const v = await f();
-      if (success) this.notify(success);
-      void this.loadSaveGaps();
-      if (id === this.profileId && v.id === id) {
-        this.view = v;
-        const r = this.profiles.find((p) => p.id === id);
-        if (r) {
-          r.active = v.counts.active;
-          r.total = v.rows.length;
-        }
-      } else await this.loadView();
-    } catch (e) {
-      this.notify(message(e), 'error');
-    } finally {
-      this.taken = false;
-    }
+  async removeMods(ids: string[]): Promise<boolean> {
+    const v = this.view;
+    if (!v || ids.length === 0) return false;
+    const name = v.rows.find((f) => f.id === ids[0])?.name ?? ids[0];
+    let removed: Removed[] = [];
+    const ok = await this.run(
+      async () => {
+        removed = await api.removeMany(v.id, ids);
+      },
+      ids.length === 1 ? t('table.removed', { n: name }) : t('table.removed_many', { n: ids.length }),
+      () => api.putBack(v.id, removed),
+    );
+    if (ok && this.selection && ids.includes(this.selection)) this.selection = null;
+    return ok;
   }
 
   closeDisclaimer(hide: boolean) {
@@ -288,7 +296,8 @@ class State {
   async zbSubscribeInstall(channel: Channel) {
     this.zbError = null;
     try {
-      await api.workshopSubscribe([ZB_IDS[channel]]);
+      const [refused] = await api.workshopSubscribe([ZB_IDS[channel]]);
+      if (refused) throw refused[1];
     } catch (e) {
       this.zbError = { channel, text: message(e) };
       return;
@@ -429,25 +438,28 @@ class State {
     if (this.reread) clearTimeout(this.reread);
     this.reread = setTimeout(async () => {
       this.reread = null;
+      const start = performance.now();
       try {
         const list = await api.consoleIssues(profile);
         const before = this.errors.profile === profile ? this.errors.list : [];
         const k = (e: Issue) => `${e.kind}|${e.mod_name}|${e.message}|${e.file}|${e.line_file}`;
         const seen = new Set(before.map(k));
-        const fresh = list.filter((e) => e.severity === 'error' && !seen.has(k(e)));
+        const fresh = list.filter((e) => isProblem(e) && !seen.has(k(e)));
         this.errors = { profile, list };
         if (fresh.length && this.session && !this.session.finished) {
           const e = fresh[fresh.length - 1];
           this.notify(
             fresh.length === 1
-              ? t('console.new_error', { m: e.mod_name ?? t('console.no_mod'), e: e.message })
+              ? t('console.new_error', { m: e.mod_name ?? t('console.no_mod'), e: message(e.message) })
               : t('console.new_errors', { n: fresh.length, m: e.mod_name ?? t('console.no_mod') }),
             'error',
           );
         }
       } catch {
+      } finally {
+        this.rereadTook = performance.now() - start;
       }
-    }, wait);
+    }, wait && Math.max(wait, this.rereadTook * 10));
   }
 
   toggleConsolePanel() {
@@ -458,16 +470,51 @@ class State {
     }
   }
 
+  async subscribe(ids: number[], profile: string | null, each?: (id: number) => void): Promise<number[]> {
+    const n = ids.length;
+    const done: number[] = [];
+    const failures: string[] = [];
+    let stop = false;
+    for (const id of ids) {
+      if (stop) break;
+      if (n > 1) {
+        this.notify(t('ws.subscribing', { c: done.length + failures.length + 1, n }), 'ok', undefined, {
+          text: t('ws.subscribe_stop'),
+          f: async () => {
+            stop = true;
+          },
+        });
+      }
+      try {
+        const [refused] = await api.workshopSubscribe([id]);
+        if (refused) {
+          failures.push(message(refused[1]));
+          continue;
+        }
+      } catch (e) {
+        failures.push(message(e));
+        break;
+      }
+      done.push(id);
+      each?.(id);
+      if (profile) {
+        this.toAdd.set(id, profile);
+        this.saveToAdd();
+      }
+    }
+    void this.addDownloaded();
+    if (done.length === n) this.notify(n === 1 ? t('ws.subscribed_ok') : t(profile ? 'share.subscribed' : 'ws.subscribed_many_ok', { n }));
+    else {
+      const part = n > 1 ? [t('ws.subscribed_part', { c: done.length, n })] : [];
+      this.notify([...part, ...failures.slice(0, 1)].join(' '), failures.length ? 'error' : 'ok');
+    }
+    return done;
+  }
+
   private toAdd = new Map<number, string>(readPendingAdds());
 
   private saveToAdd() {
     writeText('ws-pending-add', JSON.stringify([...this.toAdd]));
-  }
-
-  addWhenDownloads(ids: number[], profile: string) {
-    for (const id of ids) this.toAdd.set(id, profile);
-    this.saveToAdd();
-    void this.addDownloaded();
   }
 
   private async addDownloaded() {
@@ -485,7 +532,11 @@ class State {
           this.notify(t('ws.added_auto', { m: mods[0].name, p: name }));
           if (profile === this.profileId) await this.loadView();
         } catch (e) {
-          this.notify(message(e), 'error');
+          if ((await api.profiles()).some((p) => p.id === profile)) this.notify(message(e), 'error');
+          else {
+            this.toAdd.delete(ws);
+            this.saveToAdd();
+          }
         }
       }
     } catch (e) {
@@ -504,11 +555,7 @@ class State {
       if (r.missing.length) {
         this.notify(ignored + t('share.missing_many', { n: r.missing.length }), r.ignored.length ? 'error' : 'ok', undefined, {
           text: t('ws.subscribe'),
-          f: async () => {
-            const failures = await api.workshopSubscribe(r.missing);
-            this.addWhenDownloads(r.missing.filter((id) => !failures.some(([f]) => f === id)), r.profile.id);
-            this.notify(failures.length ? failures.map(([id, m]) => `${id}: ${m}`).join(' · ') : t('share.subscribed', { n: r.missing.length }), failures.length ? 'error' : 'ok');
-          },
+          f: () => this.subscribe(r.missing, r.profile.id),
         });
       } else {
         this.notify(ignored + t('share.imported', { p: r.profile.name }), r.ignored.length ? 'error' : 'ok');
@@ -622,7 +669,7 @@ class State {
   async undoBisect() {
     if (!this.bisect) return;
     try {
-      this.bisect = await api.bisectUndo(this.bisect.profile);
+      this.bisect = await api.bisectUndo(this.bisect.profile, this.bisect.round);
       await this.loadView();
     } catch (e) {
       this.notify(message(e), 'error');
@@ -654,12 +701,16 @@ class State {
   async fix(a: Fix) {
     const id = this.profileId;
     if (!id) return;
-    const done = (k: 'Enable' | 'Win' | 'Accept') => t(`conflict.done.${k}`, { d: fixMod(a) });
+    const done = (k: 'Enable' | 'Disable' | 'Win' | 'Accept') => t(`conflict.done.${k}`, { d: fixMod(a) });
     switch (a.action) {
-      case 'Enable':
-        return this.runView(() => api.setEnabled(id, a.data, true), done('Enable'));
+      case 'Enable': {
+        const listed = this.view?.rows.some((r) => bareId(r.id) === a.data);
+        return this.run(() => api.setEnabled(id, a.data, true), done('Enable'), () => (listed ? api.setEnabled(id, a.data, false) : api.removeMany(id, [a.data])));
+      }
       case 'Disable':
-        return this.runView(() => api.setEnabled(id, a.data, false));
+        return this.run(() => api.setEnabled(id, a.data, false), done('Disable'), () => api.setEnabled(id, a.data, true));
+      case 'UseId':
+        return this.run(() => api.changeId(id, a.data[0], a.data[1]), t('conflict.done.UseId', { d: a.data[1] }));
       case 'OpenWorkshop':
         this.openInWorkshop(a.data, false);
         return;
@@ -667,16 +718,19 @@ class State {
         this.screen = 'zb';
         return;
       case 'Win':
-        return this.run(() => api.win(id, a.data[0], a.data[1]), done('Win'));
+        return this.layoutEdit((id) => api.win(id, a.data[0], a.data[1]), done('Win'));
       case 'Accept':
-        return this.run(() => api.accept(id, a.data), done('Accept'));
+        return this.layoutEdit((id) => api.accept(id, a.data), done('Accept'));
       case 'MoveToSection':
-        return this.sectionAssign([a.data[0]], a.data[1] || null, true).then(() => undefined);
-      case 'Keep':
+        return this.sectionAssign([a.data[0]], a.data[1] || null, true);
+      case 'Keep': {
+        const rivals = (this.view?.rows ?? []).filter((r) => r.enabled && a.data[1].includes(bareId(r.id))).map((r) => r.id);
         return this.run(
-          () => api.setEnabledMany(id, a.data[1], false),
+          () => api.setEnabledMany(id, rivals, false),
           t('conflict.done.Keep', { d: a.data[0], r: a.data[1].map((x) => `«${x}»`).join(', ') }),
+          () => api.setEnabledMany(id, rivals, true),
         );
+      }
       case 'RemoveCopy': {
         const ws = /^ws:(\d+)\//.exec(a.data);
         return this.run(() => (ws ? api.workshopUnsubscribe(Number(ws[1])) : api.modTrash(a.data)));
@@ -684,33 +738,26 @@ class State {
     }
   }
 
-  async disableMany(ids: string[]) {
+  async setEnabledMany(ids: string[], on: boolean, success = t(on ? 'select.done_on' : 'select.done_off', { n: ids.length })) {
     const id = this.profileId;
     if (!id || ids.length === 0) return;
-    this.state = null;
-    await this.run(() => api.setEnabledMany(id, ids, false));
-    if ((this.state as { kind: string } | null)?.kind !== 'error') {
-      this.notify(t('select.done_off', { n: ids.length }), 'ok', () => api.setEnabledMany(id, ids, true));
-    }
+    await this.run(() => api.setEnabledMany(id, ids, on), success, () => api.setEnabledMany(id, ids, !on));
   }
 
   private async layoutEdit(f: (id: string) => Promise<Layout>, success: string): Promise<boolean> {
     const id = this.profileId;
     if (!id) return false;
-    this.taken = true;
-    try {
-      const prev = await f(id);
-      this.notify(success, 'ok', () => api.restoreLayout(id, prev));
-      await this.loadView();
-      const r = this.profiles.find((p) => p.id === id);
-      if (r && this.view?.id === id) r.sections = this.view.sections;
-      return true;
-    } catch (e) {
-      this.notify(message(e), 'error');
-      return false;
-    } finally {
-      this.taken = false;
-    }
+    let prev: Layout;
+    const ok = await this.run(
+      async () => {
+        prev = await f(id);
+      },
+      success,
+      () => api.restoreLayout(id, prev),
+    );
+    const r = this.profiles.find((p) => p.id === id);
+    if (ok && r && this.view?.id === id) r.sections = this.view.sections;
+    return ok;
   }
 
   sectionCreate(name: string, atMod: string | null) {
@@ -749,18 +796,12 @@ class State {
   }
 
   async sectionToggle(name: string | null) {
-    const id = this.profileId;
     const rows = this.view?.rows.filter((r) => (r.section ?? null) === name) ?? [];
-    if (!id || rows.length === 0) return;
+    if (rows.length === 0) return;
     const on = !rows.every((r) => r.enabled);
     const changed = rows.filter((r) => r.enabled !== on).map((r) => r.id);
     const s = name ?? t('sections.none');
-    await this.run(() => api.setEnabledMany(id, changed, on));
-    if ((this.state as { kind: string } | null)?.kind !== 'error') {
-      this.notify(t(on ? 'sections.done.toggle_on' : 'sections.done.toggle_off', { n: changed.length, s }), 'ok', () =>
-        api.setEnabledMany(id, changed, !on),
-      );
-    }
+    await this.setEnabledMany(changed, on, t(on ? 'sections.done.toggle_on' : 'sections.done.toggle_off', { n: changed.length, s }));
   }
 
   proposalSection = $state<string | null>(null);
@@ -802,6 +843,12 @@ class State {
 }
 
 const MAX_LINES = 20_000;
+
+const isView = (x: unknown): x is ProfileView => typeof x === 'object' && x !== null && 'rows' in x && 'findings' in x;
+
+export const isProblem = (e: Issue) => e.severity === 'error' && !e.from_game && !e.noise;
+
+export const bareId = (id: string) => id.trim().replace(/^\\+/, '').trim();
 
 function readPendingAdds(): [number, string][] {
   try {

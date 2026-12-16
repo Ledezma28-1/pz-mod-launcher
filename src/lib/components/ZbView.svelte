@@ -10,9 +10,10 @@
   import { api, message } from '../api';
   import { app, readText, ZB_IDS } from '../state.svelte';
   import { channelOf, zbAction, type Action, type Channel } from '../zb-flow';
-  import { i18n, t } from '../i18n.svelte';
+  import { t } from '../i18n.svelte';
 
   const zb = $derived(app.environment!.zb);
+  const native = $derived(zb.agent.startsWith('-javaagent'));
   let working = $state(false);
 
   const inGameChannel = $derived(channelOf(zb.in_game, zb.workshop, readText('zb-channel')));
@@ -88,7 +89,7 @@
 
   <div class="content">
     {#if zb.warning}
-      <p class="warning severity-blocks"><CircleX size={15} strokeWidth={2} />{zb.warning}</p>
+      <p class="warning severity-blocks"><CircleX size={15} strokeWidth={2} />{message(zb.warning)}</p>
     {/if}
 
     <dl class="data">
@@ -135,7 +136,7 @@
       <dt>{t('zb.load')}</dt>
       <dd>
         <ul class="refs">
-          {#each [[zb.ref_json, t('zb.json')], ...(i18n.os === 'linux' ? [] : [[zb.ref_bat, t('zb.bat')]]), [zb.ref_steam.length > 0, t('zb.steam')]] as [yes, text] (text)}
+          {#each [[zb.ref_json, t('zb.json')], ...(native ? [] : [[zb.ref_bat, t('zb.bat')]]), [zb.ref_steam.length > 0, t('zb.steam')]] as [yes, text] (text)}
             <li class:yes>
               {#if yes}<Check size={13} strokeWidth={2} />{:else}<Minus size={13} strokeWidth={2} />{/if}
               <span>{text}</span>

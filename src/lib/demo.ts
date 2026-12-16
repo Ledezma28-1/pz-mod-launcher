@@ -81,7 +81,7 @@ function regroup() {
     .map(([id]) => id);
 }
 function layout(): Layout {
-  return { sections: [...sections], mods: order.map((id) => [id, sectionOf[id] ?? null]) };
+  return { sections: [...sections], mods: order.map((id) => [id, sectionOf[id] ?? null]), accepted: [] };
 }
 function restoreLayout(l: Layout) {
   sections = [...l.sections];
@@ -322,6 +322,8 @@ if (new URLSearchParams(location.search).get('noisy')) {
     ...['MZInteriorsPetyarbuilt', 'MZInteriorsKI5'].map((m) =>
       block(m, { kind: 'MissingDependency', requires: 'MZInteriorsCore', inactive_installed: false }, [{ action: 'OpenWorkshop', data: 3600000003 }]),
     ),
+    block('NeatRadio', { kind: 'IdChanged', now: 'NeatRadioB42' }, [{ action: 'UseId', data: ['NeatRadio', 'NeatRadioB42'] }]),
+    block('LooseTiles', { kind: 'InfoRejected', line: 'tiledef=loose_tiles 99' }),
     {
       severity: 'Info',
       mods: ['HALFLINGS', 'RollingHillsPhysics'],
@@ -634,18 +636,22 @@ export async function demo<T>(cmd: string, args: Record<string, unknown>): Promi
       );
     case 'choose_game':
       return r(undefined);
+    case 'profile_rename': {
+      const p = profiles.find((x) => x.id === args.id);
+      if (p) p.name = args.name as string;
+      return r(undefined);
+    }
     case 'profile_view': {
       if (new URLSearchParams(location.search).get('viewprogress') && viewsOpened++ > 0) return new Promise(() => {});
-      const v = view();
+      const v = { ...view(), id: args.id as string, name: profiles.find((x) => x.id === args.id)?.name ?? 'Vainilla' };
       if (state === 'empty' || args.id === 'vainilla') {
-        const p = profiles.find((x) => x.id === args.id);
-        return r({ ...v, id: args.id, name: p?.name ?? 'Vainilla', rows: [], findings: [], edges: [], counts: { active: 0, blocks: 0, warning: 0, info: 0, detail: 0 } });
+        return r({ ...v, rows: [], findings: [], edges: [], counts: { active: 0, blocks: 0, warning: 0, info: 0, detail: 0 } });
       }
       return r(v);
     }
     case 'profile_set_enabled':
       active = { ...active, [args.modId as string]: args.enabled as boolean };
-      return r(view());
+      return r({ ...view(), id: args.id as string, name: profiles.find((x) => x.id === args.id)?.name ?? '' });
     case 'saves_gaps':
       return r(
         new URLSearchParams(location.search).get('saves') && args.id !== 'vainilla' && !savesFixed
@@ -762,6 +768,26 @@ export async function demo<T>(cmd: string, args: Record<string, unknown>): Promi
         }),
       );
     }
+    case 'profile_remove_many': {
+      const ids = args.modIds as string[];
+      const removed = order.map((id, i) => [i, id] as const).filter(([, id]) => ids.includes(id));
+      order = order.filter((id) => !ids.includes(id));
+      return r(removed);
+    }
+    case 'profile_put_back':
+      for (const [i, id] of args.removed as [number, string][]) order.splice(i, 0, id);
+      return r(undefined);
+    case 'profile_win':
+      return r(
+        sectionEdit(() => {
+          const id = args.modId as string;
+          const rivals = args.rivals as string[];
+          order = order.filter((x) => x !== id);
+          order.splice(Math.max(...rivals.map((x) => order.indexOf(x))) + 1, 0, id);
+        }),
+      );
+    case 'profile_accept':
+      return r(layout());
     case 'profile_restore_layout':
       restoreLayout(args.layout as Layout);
       return r(undefined);

@@ -194,6 +194,9 @@ pub fn terminate(pid: u32) -> std::io::Result<()> {
     os::terminate(pid)
 }
 
+#[cfg(all(test, not(windows)))]
+pub(crate) static FAKE_GAME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn is_game_process(exe: &str, args: &[String]) -> bool {
     let base = |s: &str| {
@@ -235,6 +238,16 @@ impl Library {
 
     pub fn symbol(&self, name: &std::ffi::CStr) -> Option<*const std::ffi::c_void> {
         os::symbol(self.0, name)
+    }
+}
+
+pub fn show_window(title: &str) -> bool {
+    #[cfg(windows)]
+    return windows::show_window(title);
+    #[cfg(not(windows))]
+    {
+        let _ = title;
+        false
     }
 }
 
@@ -364,6 +377,7 @@ mod tests {
 
     #[test]
     fn finds_a_running_fake_game() {
+        let _one = super::FAKE_GAME.lock();
         let dir = std::env::temp_dir().join(format!("pzmm-proc-{}", std::process::id()));
         let bin = dir.join("jre64").join("bin");
         std::fs::create_dir_all(&bin).unwrap();

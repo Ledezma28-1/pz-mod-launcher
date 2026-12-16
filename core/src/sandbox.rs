@@ -849,12 +849,26 @@ pub fn pages(lua: &str) -> (Vec<Page>, Vec<Page>) {
     (ini, sandbox)
 }
 
+fn without_comment(line: &str) -> &str {
+    let (mut quoted, mut escaped) = (false, false);
+    for (i, c) in line.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = quoted,
+            '"' => quoted = !quoted,
+            '-' if !quoted && line[i..].starts_with("--") => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
 pub fn read_lua(text: &str) -> BTreeMap<String, Value> {
     let mut out = BTreeMap::new();
     let mut table: Vec<String> = Vec::new();
     let mut inside = false;
     for line in text.lines() {
-        let l = line.split("--").next().unwrap_or("").trim();
+        let l = without_comment(line).trim();
         if l.is_empty() {
             continue;
         }
@@ -1049,6 +1063,7 @@ pub struct Schema {
     pub sandbox: Vec<UiPage>,
 }
 
+#[derive(Default)]
 pub struct Definition {
     pub server: Vec<SandboxOption>,
     pub sandbox: Vec<SandboxOption>,
@@ -1215,7 +1230,7 @@ impl Definition {
                 });
             }
             if let Some(o) = search(name) {
-                groups.last_mut().expect("hay grupo").options.push(o);
+                groups.last_mut().expect("there is a group").options.push(o);
             }
         }
         groups.retain(|g| !g.options.is_empty());
@@ -1325,7 +1340,7 @@ impl Definition {
                     let p = sandbox
                         .iter_mut()
                         .find(|p| p.id == format!("sb:{pg}"))
-                        .expect("comprobado");
+                        .expect("checked");
                     let title = o.from_mod.clone();
                     match p.groups.last_mut() {
                         Some(g) if g.title == title => g.options.push(ui),

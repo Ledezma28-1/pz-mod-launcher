@@ -34,7 +34,7 @@
             </button>
             <div class="fixes">
               {#if c.disable.length > 1}
-                <button class="btn" onclick={() => app.disableMany(c.disable)} disabled={app.taken}>{t('conflict.disable_n', { n: c.disable.length })}</button>
+                <button class="btn" onclick={() => app.setEnabledMany(c.disable, false)} disabled={app.taken}>{t('conflict.disable_n', { n: c.disable.length })}</button>
               {/if}
             </div>
           {:else}

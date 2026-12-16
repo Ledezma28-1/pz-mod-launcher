@@ -33,12 +33,11 @@ pub fn remove_link(link: &Path) -> CoreResult<()> {
 }
 
 pub fn wanted(entries: &[crate::conflicts::ProfileEntry]) -> Vec<(String, PathBuf)> {
-    use crate::mods::Source;
     entries
         .iter()
         .filter(|x| x.enabled)
         .filter_map(|x| x.found)
-        .filter(|m| m.source == Source::Local)
+        .filter(|m| m.key.starts_with("local:"))
         .filter_map(|m| {
             let n = m.folder.file_name()?.to_string_lossy().to_string();
             Some((n, m.folder.clone()))

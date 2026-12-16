@@ -30,6 +30,10 @@ export function reasonKey(h: Finding): string | null {
       return 'nofolder';
     case 'ModNotFound':
       return 'notfound';
+    case 'IdChanged':
+      return 'renamed';
+    case 'InfoRejected':
+      return 'rejected';
     case 'RequireTypo':
       return 'typo';
     case 'MissingDependency':

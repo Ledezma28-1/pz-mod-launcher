@@ -92,10 +92,12 @@ export type ApprovalState = 'Approved' | 'Denied' | 'Pending' | { TrustedAuthor:
 export type FindingKind =
   | { kind: 'MissingDependency'; requires: string; inactive_installed: boolean }
   | { kind: 'ModNotFound' }
+  | { kind: 'IdChanged'; now: string }
+  | { kind: 'InfoRejected'; line: string }
   | { kind: 'WontLoad'; because: string[] }
   | { kind: 'Cycle'; hard: boolean }
   | { kind: 'DuplicatedId'; keys: string[]; used: string | null }
-  | { kind: 'RequireTypo'; spaced: string[]; semicolon: string[]; ignored: string[] }
+  | { kind: 'RequireTypo'; spaced: string[]; semicolon: string[]; empty: boolean; ignored: string[] }
   | { kind: 'Incompatible'; declared: [string, string][] }
   | { kind: 'GameVersion'; min: string | null; max: string | null; game: string }
   | { kind: 'OnlyB41' }
@@ -130,7 +132,8 @@ export type Fix =
   | { action: 'Accept'; data: [string, string][] }
   | { action: 'RemoveCopy'; data: string }
   | { action: 'Keep'; data: [string, string[]] }
-  | { action: 'MoveToSection'; data: [string, string] };
+  | { action: 'MoveToSection'; data: [string, string] }
+  | { action: 'UseId'; data: [string, string] };
 
 export interface ViewProgress {
   profile: string;
@@ -210,6 +213,7 @@ export interface SaveGap {
 export interface Layout {
   sections: string[];
   mods: [string, string | null][];
+  accepted: unknown[];
 }
 
 export interface OrderProposal {
@@ -275,6 +279,7 @@ export interface SessionState {
   seconds: number;
   requested: number;
   loaded: number;
+  loading: boolean;
   finished: boolean;
   code: number | null;
   recent_lines: string[];

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use base64::Engine;
 use pzmm_core::app_settings::{self, AppSettings};
 use pzmm_core::conflicts::{self, Context};
 use pzmm_core::game::{self, Game};
@@ -102,7 +103,7 @@ fn settings_file() -> R<PathBuf> {
 fn load_settings() -> AppSettings {
     let read = settings_file().and_then(|f| app_settings::read(&f));
     read.unwrap_or_else(|e| {
-        logging::error(&format!("ajustes: {e}"));
+        logging::error(&format!("settings: {e}"));
         AppSettings::default()
     })
 }
@@ -156,7 +157,7 @@ fn game(e: &AppState) -> R<Game> {
         };
         *g = Some(j.map_err(err)?);
     }
-    Ok(g.clone().expect("recién detectado"))
+    Ok(g.clone().expect("just detected"))
 }
 
 fn game_folder_change_allowed(session_running: bool) -> R<()> {
@@ -224,13 +225,13 @@ fn clear_webview_if_pending(s: &mut AppSettings) {
     if let Some(w) = webview_dir() {
         let freed = maintenance::clear_webview_cache(&w);
         logging::info(&format!(
-            "caché del WebView vaciada: {:.1} MB",
+            "WebView cache cleared: {:.1} MB",
             freed as f64 / 1_048_576.0
         ));
     }
     s.clear_webview_cache = false;
     if let Err(e) = settings_file().and_then(|f| app_settings::write(&f, s).map_err(err)) {
-        logging::error(&format!("ajustes: {e}"));
+        logging::error(&format!("settings: {e}"));
     }
 }
 
@@ -247,7 +248,7 @@ fn steam_profile() -> Option<SteamProfileView> {
         avatar: p.avatar_png.map(|b| {
             format!(
                 "data:image/png;base64,{}",
-                pzmm_core::steam_profile::base64(&b)
+                base64::engine::general_purpose::STANDARD.encode(b)
             )
         }),
     })
@@ -327,7 +328,7 @@ fn window_on_play(app: &AppHandle, starting: bool) {
         (WindowOnPlay::MinimizeRestore, false) => w.unminimize().and_then(|_| w.set_focus()),
     };
     if let Err(e) = r {
-        logging::error(&format!("ventana al jugar: {e}"));
+        logging::error(&format!("window on play: {e}"));
     }
 }
 
@@ -357,19 +358,26 @@ async fn choose_game(app: AppHandle, path: String) -> R<()> {
         std::fs::write(&f, folder.display().to_string()).map_err(err)?;
         let e = app.state::<AppState>();
         *lock(&e.game) = None;
-        *lock(&e.mods) = None;
         *lock(&e.last_scan) = None;
         *lock(&e.media) = None;
+        forget_mods(&e);
         Ok(())
     })
     .await
+}
+
+fn forget_mods(e: &AppState) {
+    *lock(&e.mods) = None;
+    *lock(&e.sandbox) = None;
+    pzmm_core::maps::forget();
+    lock(&e.counts).clear();
 }
 
 fn version_of(j: &Game) -> Version {
     j.version
         .as_ref()
         .map(|v| v.version)
-        .unwrap_or(Version::new(42, 0))
+        .unwrap_or(pzmm_core::version::NEWEST_KNOWN)
 }
 
 fn user_mods_folder(j: Option<&Game>) -> Option<PathBuf> {
@@ -439,7 +447,7 @@ fn visible_mods(e: &AppState, force: bool) -> R<Arc<Vec<ScannedMod>>> {
             ));
         }
         logging::info(&format!(
-            "escaneo: {} mods ({reused} sin cambios reutilizados) en {:?}",
+            "scan: {} mods ({reused} unchanged, reused) in {:?}",
             all.len(),
             t0.elapsed()
         ));
@@ -452,7 +460,7 @@ fn visible_mods(e: &AppState, force: bool) -> R<Arc<Vec<ScannedMod>>> {
         });
         *g = Some(all);
     }
-    Ok(g.clone().expect("recién escaneado"))
+    Ok(g.clone().expect("just scanned"))
 }
 
 fn game_media(e: &AppState) -> R<Arc<std::collections::BTreeSet<String>>> {
@@ -461,7 +469,7 @@ fn game_media(e: &AppState) -> R<Arc<std::collections::BTreeSet<String>>> {
     if g.is_none() {
         *g = Some(Arc::new(game::media_index(&j.folder)));
     }
-    Ok(g.clone().expect("recién calculado"))
+    Ok(g.clone().expect("just computed"))
 }
 
 async fn in_thread<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {
@@ -492,9 +500,9 @@ async fn environment(app: AppHandle) -> R<Environment> {
 async fn rescan(app: AppHandle) -> R<usize> {
     in_thread(move || {
         let e = app.state::<AppState>();
-        lock(&e.counts).clear();
         *lock(&e.game) = None;
         *lock(&e.media) = None;
+        forget_mods(&e);
         Ok(visible_mods(&e, true)?.len())
     })
     .await
@@ -525,6 +533,20 @@ async fn profile_create(app: AppHandle, name: String, do_import: bool) -> R<Prof
         if name.is_empty() {
             return Err("el perfil necesita un nombre".into());
         }
+        let list = if do_import {
+            let path = user_mods_folder(game(&app.state::<AppState>()).ok().as_ref())
+                .map(|m| m.join("default.txt"))
+                .ok_or("no se encuentra la carpeta del usuario")?;
+            if !path.is_file() {
+                return Err(format!(
+                    "el juego no tiene todavía una lista de mods que copiar: falta {}",
+                    path.display()
+                ));
+            }
+            Some(pzmm_core::mod_list::ModList::read_file(&path).map_err(err)?)
+        } else {
+            None
+        };
         let mut p = a.create(name).map_err(err)?;
         let defaults = app
             .state::<AppState>()
@@ -535,20 +557,15 @@ async fn profile_create(app: AppHandle, name: String, do_import: bool) -> R<Prof
             .clone();
         app_settings::apply_new_profile(&mut p, &defaults);
         a.save(&p).map_err(err)?;
-        if do_import {
+        if let Some(l) = list {
             let e = app.state::<AppState>();
             let vis = visible_mods(&e, false)?;
-            let path = user_mods_folder(game(&e).ok().as_ref())
-                .map(|m| m.join("default.txt"))
-                .ok_or("no se encuentra la carpeta del usuario")?;
-            if let Ok(l) = pzmm_core::mod_list::ModList::read_file(&path) {
-                p.mods = profiles::entries_from(&l, |id| {
-                    let found = vis.iter().find(|m| m.id() == Some(id));
-                    found.map(|m| m.key.clone())
-                });
-                p.maps = l.maps;
-                a.save(&p).map_err(err)?;
-            }
+            p.mods = profiles::entries_from(&l, |id| {
+                let found = vis.iter().find(|m| m.id() == Some(id));
+                found.map(|m| m.key.clone())
+            });
+            p.maps = l.maps;
+            a.save(&p).map_err(err)?;
         }
         Ok(ProfileSummary::of(&p))
     })
@@ -569,7 +586,8 @@ fn profile_rename(id: String, name: String) -> R<()> {
 
 #[tauri::command(async)]
 fn profile_delete(app: AppHandle, id: String) -> R<()> {
-    check_not_playing(&app, &id)?;
+    check_not_playing(&app, &id)
+        .map_err(|_| "este perfil se está jugando: cierra el juego antes")?;
     let a = store()?;
     let folder = a.folder(&id);
     if !folder.join(profiles::FILE).is_file() {
@@ -597,7 +615,7 @@ async fn profile_set_enabled(
 ) -> R<ProfileView> {
     in_thread(move || {
         let e = app.state::<AppState>();
-        let vis = visible_mods(&e, false)?;
+        let vis = profile_mods(&e, &id)?;
         let searched = pzmm_core::modinfo::normalize_id(&mod_id);
         let key = vis
             .iter()
@@ -629,12 +647,14 @@ fn game_list_of(id: &str) -> R<Option<pzmm_core::mod_list::ModList>> {
         .map_err(err)
 }
 
-fn no_game_open(app: &AppHandle) -> R<()> {
-    let e = app.state::<AppState>();
-    if lock(&e.session).is_some()
+fn game_open(e: &AppState) -> bool {
+    lock(&e.session).is_some()
         || starting_profile().is_some()
         || !pzmm_core::platform::game_processes().is_empty()
-    {
+}
+
+fn no_game_open(app: &AppHandle) -> R<()> {
+    if game_open(&app.state::<AppState>()) {
         return Err("cierra el juego antes de cambiar la lista".into());
     }
     Ok(())
@@ -658,7 +678,7 @@ async fn profile_take_game_list(app: AppHandle, id: String) -> R<()> {
         no_game_open(&app)?;
         let game = game_list_of(&id)?.ok_or("el juego no dejó ninguna lista")?;
         let e = app.state::<AppState>();
-        let vis = visible_mods(&e, false)?;
+        let vis = profile_mods(&e, &id)?;
         modify(&id, |p| {
             p.take_game_list(&game, |mid| {
                 vis.iter()
@@ -689,7 +709,7 @@ async fn saves_gaps(app: AppHandle, id: String) -> R<Vec<pzmm_core::saves::SaveG
             return Ok(gaps);
         }
         let e = app.state::<AppState>();
-        let vis = visible_mods(&e, false)?;
+        let vis = profile_mods(&e, &id)?;
         for g in &mut gaps {
             g.with_map = g
                 .missing
@@ -719,7 +739,7 @@ async fn saves_add(app: AppHandle, id: String, dirs: Vec<String>) -> R<usize> {
             n += pzmm_core::saves::add(&cache, d, &enabled_ids(&p)).map_err(err)?;
         }
         logging::info(&format!(
-            "partidas: {n} mods añadidos en {} partidas de «{}»",
+            "saves: {n} mods added to {} saves of “{}”",
             dirs.len(),
             p.name
         ));
@@ -764,10 +784,30 @@ async fn profile_discard_game_list(app: AppHandle, id: String) -> R<()> {
     .await
 }
 
+#[tauri::command]
+async fn profile_win(app: AppHandle, id: String, mod_id: String, rivals: Vec<String>) -> R<Layout> {
+    in_thread(move || {
+        let vis = profile_mods(&app.state::<AppState>(), &id)?;
+        edit_layout(&id, |p| {
+            let prev = p.layout();
+            let entries: Vec<_> = conflicts::profile_entries(p, &vis)
+                .iter()
+                .map(|x| x.order_entry())
+                .collect();
+            if p.win_over_many(&mod_id, &rivals, &order::edges(&entries)) {
+                Ok(prev)
+            } else {
+                Err("el mod no está en el perfil".into())
+            }
+        })
+    })
+    .await
+}
+
 #[tauri::command(async)]
-fn profile_win(id: String, mod_id: String, rivals: Vec<String>) -> R<()> {
+fn profile_change_id(id: String, old: String, now: String) -> R<()> {
     modify(&id, |p| {
-        if p.win_over_many(&mod_id, &rivals) {
+        if p.change_id(&old, &now) {
             Ok(())
         } else {
             Err("el mod no está en el perfil".into())
@@ -776,12 +816,13 @@ fn profile_win(id: String, mod_id: String, rivals: Vec<String>) -> R<()> {
 }
 
 #[tauri::command(async)]
-fn profile_accept(id: String, pairs: Vec<(String, String)>) -> R<()> {
-    modify(&id, |p| {
+fn profile_accept(id: String, pairs: Vec<(String, String)>) -> R<Layout> {
+    edit_layout(&id, |p| {
+        let prev = p.layout();
         for (loses, wins) in &pairs {
             p.accept(loses, wins);
         }
-        Ok(())
+        Ok(prev)
     })
 }
 
@@ -938,7 +979,7 @@ async fn profile_add(
     let enabled = enabled.unwrap_or(true);
     in_thread(move || {
         let e = app.state::<AppState>();
-        let vis = visible_mods(&e, false)?;
+        let vis = profile_mods(&e, &id)?;
         modify(&id, |p| {
             let section = match section.as_deref() {
                 None => p.sections.last().cloned(),
@@ -968,14 +1009,6 @@ async fn profile_add(
         })
     })
     .await
-}
-
-#[tauri::command(async)]
-fn profile_remove(id: String, mod_id: String) -> R<()> {
-    modify(&id, |p| {
-        p.mods.retain(|m| m.id != mod_id);
-        Ok(())
-    })
 }
 
 #[tauri::command(async)]
@@ -1119,7 +1152,7 @@ fn view_of(app: &AppHandle, id: &str) -> R<ProfileView> {
             .filter_map(|x| x.found)
             .collect();
         let start = Instant::now();
-        logging::info(&format!("análisis de {id}: {} activos", enabled.len()));
+        logging::info(&format!("analysis of {id}: {} enabled", enabled.len()));
         ScannedMod::index_all_with(&enabled, &counted("files"));
         let with_scripts: Vec<&ScannedMod> = enabled
             .iter()
@@ -1145,7 +1178,7 @@ fn view_of(app: &AppHandle, id: &str) -> R<ProfileView> {
         let ctx = context(&j, &p, &media);
         let findings = conflicts::analyze_with(&resolved, &vis, &ctx, &counted("conflicts"));
         let v = ProfileView::of(&p, &resolved, findings);
-        logging::info(&format!("análisis de {id}: hecho en {:?}", start.elapsed()));
+        logging::info(&format!("analysis of {id}: done in {:?}", start.elapsed()));
         let signature = signature_count(&p, &vis);
         e.counts
             .lock()
@@ -1297,101 +1330,109 @@ async fn workshop_waiting(app: AppHandle) -> R<Vec<u64>> {
 
 fn changed_mods(app: &AppHandle) {
     if let Some(e) = app.try_state::<AppState>() {
-        *lock(&e.mods) = None;
-        *lock(&e.sandbox) = None;
-        lock(&e.counts).clear();
+        forget_mods(&e);
     }
-    pzmm_core::maps::forget();
     let _ = app.emit("mods-changed", ());
 }
 
-fn watch_mods(app: AppHandle) {
+fn spawn_watcher(app: &AppHandle, watcher: fn(&AppHandle)) {
+    let app = app.clone();
     std::thread::spawn(move || {
-        let mut lib: Option<PathBuf> = None;
-        let signature = |lib: &Option<PathBuf>| -> Vec<Option<std::time::SystemTime>> {
-            let mut paths: Vec<PathBuf> = Vec::new();
-            if let Some(b) = lib {
-                paths.push(
-                    b.join("steamapps")
-                        .join(format!("appmanifest_{PZ_APP_ID}.acf")),
-                );
-                paths.push(steam::workshop_content_folder(b, PZ_APP_ID));
-                paths.push(
-                    b.join("steamapps")
-                        .join("workshop")
-                        .join(format!("appworkshop_{PZ_APP_ID}.acf")),
-                );
-            }
-            let j = app
-                .try_state::<AppState>()
-                .and_then(|e| e.game.lock().ok().and_then(|g| g.clone()));
-            if let Some(local) = user_mods_folder(j.as_ref()) {
-                paths.push(local.clone());
-                for m in std::fs::read_dir(&local).into_iter().flatten().flatten() {
-                    let dir = m.path();
-                    paths.push(dir.join("mod.info"));
-                    for sub in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-                        if sub.file_type().is_ok_and(|t| t.is_dir()) {
-                            paths.push(sub.path().join("mod.info"));
-                        }
-                    }
-                    paths.push(dir);
-                }
-            }
-            paths
-                .iter()
-                .map(|r| std::fs::metadata(r).and_then(|m| m.modified()).ok())
-                .collect()
-        };
-        let mut previous = signature(&lib);
         loop {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| watcher(&app)));
             std::thread::sleep(Duration::from_secs(3));
-            if lib.is_none() {
-                let e = app.state::<AppState>();
-                lib = e
-                    .game
-                    .lock()
-                    .ok()
-                    .and_then(|g| g.as_ref().and_then(|j| j.library.clone()));
-                if lib.is_some() {
-                    previous = signature(&lib);
-                }
-                continue;
-            }
-            let current = {
-                let e = app.state::<AppState>();
-                e.game
-                    .lock()
-                    .ok()
-                    .and_then(|g| g.as_ref().and_then(|j| j.library.clone()))
-            };
-            if current.is_some() && current != lib {
-                lib = current;
-                previous = signature(&lib);
-                changed_mods(&app);
-                continue;
-            }
-            let now = signature(&lib);
-            if now != previous {
-                if now.first() != previous.first() {
-                    let e = app.state::<AppState>();
-                    let _ = e.game.lock().map(|mut g| *g = None);
-                    let _ = e.media.lock().map(|mut g| *g = None);
-                    let _ = e.counts.lock().map(|mut g| g.clear());
-                }
-                previous = now;
-                changed_mods(&app);
-            }
         }
     });
 }
 
+fn watch_mods(app: &AppHandle) {
+    let mut lib: Option<PathBuf> = None;
+    let signature = |lib: &Option<PathBuf>| -> Vec<Option<std::time::SystemTime>> {
+        let mut paths: Vec<PathBuf> = Vec::new();
+        if let Some(b) = lib {
+            paths.push(
+                b.join("steamapps")
+                    .join(format!("appmanifest_{PZ_APP_ID}.acf")),
+            );
+            paths.push(steam::workshop_content_folder(b, PZ_APP_ID));
+            paths.push(
+                b.join("steamapps")
+                    .join("workshop")
+                    .join(format!("appworkshop_{PZ_APP_ID}.acf")),
+            );
+        }
+        let j = app
+            .try_state::<AppState>()
+            .and_then(|e| e.game.lock().ok().and_then(|g| g.clone()));
+        if let Some(local) = user_mods_folder(j.as_ref()) {
+            paths.push(local.clone());
+            for m in std::fs::read_dir(&local).into_iter().flatten().flatten() {
+                let dir = m.path();
+                paths.push(dir.join("mod.info"));
+                for sub in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                    if sub.file_type().is_ok_and(|t| t.is_dir()) {
+                        paths.push(sub.path().join("mod.info"));
+                    }
+                }
+                paths.push(dir);
+            }
+        }
+        paths
+            .iter()
+            .map(|r| std::fs::metadata(r).and_then(|m| m.modified()).ok())
+            .collect()
+    };
+    let mut previous = signature(&lib);
+    loop {
+        std::thread::sleep(Duration::from_secs(3));
+        if lib.is_none() {
+            let e = app.state::<AppState>();
+            lib = e
+                .game
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().and_then(|j| j.library.clone()));
+            if lib.is_some() {
+                previous = signature(&lib);
+            }
+            continue;
+        }
+        let current = {
+            let e = app.state::<AppState>();
+            e.game
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().and_then(|j| j.library.clone()))
+        };
+        if current.is_some() && current != lib {
+            lib = current;
+            previous = signature(&lib);
+            changed_mods(app);
+            continue;
+        }
+        let now = signature(&lib);
+        if now != previous {
+            if now.first() != previous.first() {
+                let e = app.state::<AppState>();
+                let _ = e.game.lock().map(|mut g| *g = None);
+                let _ = e.media.lock().map(|mut g| *g = None);
+                let _ = e.counts.lock().map(|mut g| g.clear());
+            }
+            previous = now;
+            changed_mods(app);
+        }
+    }
+}
+
 #[tauri::command]
-async fn mod_details(app: AppHandle, key: String) -> R<ModDetails> {
+async fn mod_details(app: AppHandle, key: String, profile: Option<String>) -> R<ModDetails> {
     in_thread(move || {
         let e = app.state::<AppState>();
         let j = game(&e)?;
-        let vis = visible_mods(&e, false)?;
+        let vis = match &profile {
+            Some(p) => profile_mods(&e, p)?,
+            None => visible_mods(&e, false)?,
+        };
         let m = vis
             .iter()
             .find(|m| m.key == key)
@@ -1440,16 +1481,16 @@ async fn launch(app: AppHandle, id: String) -> R<u32> {
         let cache = a.cache(&p.id);
         let options = j.user_folder().map(|z| z.join("options.ini"));
         profiles::prepare_cache(&cache, &p, options.as_deref()).map_err(err)?;
+        let entries = conflicts::profile_entries(&p, &vis);
         if p.launch.probe {
             let media = game_media(&e)?;
-            let entries = conflicts::profile_entries(&p, &vis);
             let ctx = context(&j, &p, &media);
             let names = conflicts::lua_contested(&entries, &vis, &ctx);
             pzmm_core::probe::install(&cache, &names, &p.mod_list().text()).map_err(err)?;
         } else {
             pzmm_core::probe::remove(&cache).map_err(err)?;
         }
-        let wanted = links::wanted(&conflicts::profile_entries(&p, &vis));
+        let wanted = links::wanted(&entries);
         let changes = links::sync(&cache.join("mods"), &wanted).map_err(err)?;
         if !changes.taken.is_empty() {
             return Err(format!(
@@ -1457,16 +1498,12 @@ async fn launch(app: AppHandle, id: String) -> R<u32> {
                 changes.taken.join(", ")
             ));
         }
-        let active: Vec<&str> = p
-            .mods
+        let active = entries.iter().filter(|x| x.enabled).count();
+        let has_java = entries
             .iter()
-            .filter(|m| m.enabled)
-            .map(|m| m.id.as_str())
-            .collect();
-        let has_java = vis.iter().any(|m| {
-            m.id().is_some_and(|i| active.contains(&i))
-                && m.info.as_ref().is_some_and(|i| i.is_java())
-        });
+            .filter(|x| x.enabled)
+            .filter_map(|x| x.found?.info.as_ref())
+            .any(|i| i.is_java());
         let use_zb = match p.zombiebuddy.usage.as_str() {
             "si" => true,
             "no" => false,
@@ -1487,10 +1524,10 @@ async fn launch(app: AppHandle, id: String) -> R<u32> {
         let before =
             checking.then(|| pzmm_core::integrity::take_with_limits(&folders, &INTEGRITY_LIMITS));
         logging::info(&format!(
-            "arrancar «{}» ({} mods activos, ZB {}): instantánea de {} archivos en {:?}",
+            "launch “{}” ({} enabled mods, ZB {}): snapshot of {} files in {:?}",
             p.name,
-            active.len(),
-            if use_zb { "sí" } else { "no" },
+            active,
+            if use_zb { "yes" } else { "no" },
             before
                 .as_ref()
                 .map_or(0, |b| b.folders.values().map(|m| m.len()).sum::<usize>()),
@@ -1509,7 +1546,7 @@ async fn launch(app: AppHandle, id: String) -> R<u32> {
             launched_at: SystemTime::now() - Duration::from_secs(2),
             zb: use_zb,
         });
-        watch(app.clone(), cache.join("console.txt"), active.len());
+        watch(app.clone(), cache.join("console.txt"), active);
         window_on_play(&app, true);
         Ok(pid)
     })
@@ -1550,11 +1587,20 @@ fn read_new(path: &std::path::Path, from: &mut u64, rest: &mut Vec<u8>) -> (Vec<
     (lines, reset)
 }
 
+fn still_loading(requested: usize, loaded: usize, running: Duration, quiet: Duration) -> bool {
+    if loaded == 0 {
+        return running < Duration::from_secs(45);
+    }
+    loaded < requested && quiet < Duration::from_secs(10)
+}
+
 fn watch(app: AppHandle, console: PathBuf, requested: usize) {
     let launch = std::time::SystemTime::now() - Duration::from_secs(2);
     std::thread::spawn(move || {
         let (mut from, mut rest) = (0u64, Vec::new());
         let mut loaded = 0usize;
+        let mut loading = true;
+        let mut last_loaded = Instant::now();
         let mut recent_lines: std::collections::VecDeque<String> =
             std::collections::VecDeque::new();
         let mut back = 0u64;
@@ -1579,7 +1625,11 @@ fn watch(app: AppHandle, console: PathBuf, requested: usize) {
                     recent_lines.clear();
                 }
                 if !lines.is_empty() || reset {
-                    loaded += launch::read_console(&lines.join("\n")).loaded.len();
+                    let more = launch::read_console(&lines.join("\n")).loaded.len();
+                    if more > 0 {
+                        loaded += more;
+                        last_loaded = Instant::now();
+                    }
                     for l in &lines {
                         recent_lines.push_back(l.clone());
                         if recent_lines.len() > 20 {
@@ -1603,11 +1653,14 @@ fn watch(app: AppHandle, console: PathBuf, requested: usize) {
                 continue;
             }
             let code_known = session.game.code_known();
+            let running = session.start.elapsed();
+            loading = loading && still_loading(requested, loaded, running, last_loaded.elapsed());
             let mut state = SessionState {
                 profile: session.profile.clone(),
-                seconds: session.start.elapsed().as_secs(),
+                seconds: running.as_secs(),
                 requested,
                 loaded,
+                loading,
                 finished: exit.is_some(),
                 code: exit.flatten(),
                 recent_lines: end_lines(
@@ -1654,29 +1707,29 @@ fn watch(app: AppHandle, console: PathBuf, requested: usize) {
                 );
                 for (c, r) in &zb_own {
                     logging::info(&format!(
-                        "integridad: ZombieBuddy se actualizó a sí mismo: {}/{r}",
+                        "integrity: ZombieBuddy updated itself: {}/{r}",
                         c.display()
                     ));
                 }
-                let all: Vec<String> = diff
+                let all: Vec<(&str, String)> = diff
                     .added
                     .iter()
-                    .map(|x| ("nuevo", x))
-                    .chain(diff.deleted.iter().map(|x| ("borrado", x)))
-                    .chain(diff.changed.iter().map(|x| ("cambiado", x)))
+                    .map(|x| ("new", x))
+                    .chain(diff.deleted.iter().map(|x| ("deleted", x)))
+                    .chain(diff.changed.iter().map(|x| ("changed", x)))
                     .filter(|(_, (c, r))| !pzmm_core::integrity::declared(c, r, zb_used))
-                    .map(|(q, (c, r))| format!("{q}: {}/{r}", c.display()))
+                    .map(|(word, (c, r))| (word, format!("{}/{r}", c.display())))
                     .collect();
-                for x in &all {
-                    logging::info(&format!("integridad: {x}"));
+                for (word, path) in &all {
+                    logging::info(&format!("integrity: {word}: {path}"));
                 }
                 state.integrity = Some(Integrity {
                     total: all.len(),
-                    examples: all.into_iter().take(8).collect(),
+                    examples: all.into_iter().take(8).map(|(_, path)| path).collect(),
                 });
             }
             logging::info(&format!(
-                "partida terminada: código {:?}, {} s, {} cambios fuera del perfil",
+                "session ended: code {:?}, {} s, {} changes outside the profile",
                 state.code,
                 state.seconds,
                 state.integrity.as_ref().map(|i| i.total).unwrap_or(0)
@@ -1690,7 +1743,7 @@ fn watch(app: AppHandle, console: PathBuf, requested: usize) {
                     code_known,
                 };
                 state.diagnosis = diagnose(&app, &id, &cache, &ended)
-                    .map_err(|e| logging::error(&format!("diagnóstico: {e}")))
+                    .map_err(|e| logging::error(&format!("diagnosis: {e}")))
                     .ok();
             }
             window_on_play(&app, false);
@@ -1819,7 +1872,10 @@ fn issues_of(
     for i in &mut v {
         i.noise = noise.contains(&i.key);
     }
-    let vis = visible_mods(&e, false)?;
+    let vis = match id {
+        Some(id) => profile_mods(&e, id)?,
+        None => visible_mods(&e, false)?,
+    };
     let p = id.map(|id| store()?.load(id).map_err(err)).transpose()?;
     pzmm_core::console::attribute(&mut v, &console_sources(&vis, p.as_ref()), budget);
     Ok(v)
@@ -1845,7 +1901,10 @@ fn finish_attribution(
     let app = app.clone();
     std::thread::spawn(move || {
         let e = app.state::<AppState>();
-        if let Ok(vis) = visible_mods(&e, false) {
+        if let Ok(vis) = match id.as_deref() {
+            Some(i) => profile_mods(&e, i),
+            None => visible_mods(&e, false),
+        } {
             let p = id.and_then(|id| store().ok()?.load(&id).ok());
             pzmm_core::console::attribute(
                 &mut issues,
@@ -1947,7 +2006,7 @@ fn diagnose(app: &AppHandle, id: &str, cache: &std::path::Path, ended: &Ended) -
         .map(|m| m.id.clone())
         .collect();
     let missing = diagnosis::not_loaded(&requested, &report);
-    let vis = visible_mods(&e, false)?;
+    let vis = profile_mods(&e, id)?;
     let j = game(&e)?;
     let media = game_media(&e)?;
     let resolved = conflicts::profile_entries(&p, &vis);
@@ -2010,18 +2069,19 @@ fn diagnose(app: &AppHandle, id: &str, cache: &std::path::Path, ended: &Ended) -
         let v = version_of(&j);
         let order = conflicts::predicted_load(&resolved, &vis, v);
         let predicted = conflicts::predicted_overrides(&resolved, &vis, v, &|r| media.contains(r));
-        let c = conflicts::check_prediction(&order, &predicted, &report.loaded, &report.overrides);
+        let (loaded, overrides) = report.at_start();
+        let c = conflicts::check_prediction(&order, &predicted, loaded, overrides);
         if !c.order_ok || c.overrides_missed + c.overrides_extra > 0 {
             logging::info(&format!(
-                "predicción: orden {}, {} sin cargar, {} inesperados, {} pisados no previstos, {} previstos que no pasaron",
-                if c.order_ok { "igual" } else { "distinto" },
+                "prediction: order {}, {} not loaded, {} unexpected, {} overrides not predicted, {} predicted overrides that did not happen",
+                if c.order_ok { "same" } else { "different" },
                 c.not_loaded.len(),
                 c.unexpected.len(),
                 c.overrides_missed,
                 c.overrides_extra
             ));
             for x in c.examples.iter().take(20) {
-                logging::info(&format!("predicción: {x}"));
+                logging::info(&format!("prediction: {x}"));
             }
         }
         c
@@ -2046,7 +2106,7 @@ fn diagnose(app: &AppHandle, id: &str, cache: &std::path::Path, ended: &Ended) -
         && !text.is_empty()
         && let Err(e) = learn_noise(&issues, &version)
     {
-        logging::error(&format!("ruido de la consola: {e}"));
+        logging::error(&format!("console noise: {e}"));
     }
     let signature = diagnosis::signature(end, crash.as_ref(), &issues, &missing);
     let enabled: Vec<(String, Option<u64>)> = resolved
@@ -2105,7 +2165,7 @@ fn diagnose(app: &AppHandle, id: &str, cache: &std::path::Path, ended: &Ended) -
     let json = serde_json::to_string_pretty(&d).map_err(err)?;
     profiles::write_atomic(&cache.join(DIAGNOSIS_FILE), &json).map_err(err)?;
     logging::info(&format!(
-        "diagnóstico: {:?}, {} sin cargar, {} sospechosos",
+        "diagnosis: {:?}, {} not loaded, {} suspects",
         d.end,
         d.not_loaded.len(),
         d.suspects.len()
@@ -2224,7 +2284,7 @@ fn read_bisect(id: &str) -> R<BisectFile> {
 
 fn bisect_apply(app: &AppHandle, id: &str, f: &mut BisectFile) -> R<BisectView> {
     let e = app.state::<AppState>();
-    let req = requires_map(&visible_mods(&e, false)?);
+    let req = requires_map(&profile_mods(&e, id)?);
     let set = bisect::enabled_set(&f.state, &req);
     f.round_started = pzmm_core::system::now();
     let json = serde_json::to_string_pretty(f).map_err(err)?;
@@ -2275,7 +2335,7 @@ async fn bisect_start(app: AppHandle, id: String, name: String, flaky: bool) -> 
             .map(|m| m.id.clone())
             .collect();
         let e = app.state::<AppState>();
-        let req = requires_map(&visible_mods(&e, false)?);
+        let req = requires_map(&profile_mods(&e, &id)?);
         let last = read_diagnosis(&id).ok().flatten();
         let state = bisect::start_with(
             &enabled,
@@ -2286,11 +2346,11 @@ async fn bisect_start(app: AppHandle, id: String, name: String, flaky: bool) -> 
         );
         let temp = duplicate_profile(&id, &name)?;
         logging::info(&format!(
-            "búsqueda del culpable: «{}» → «{}», {} sospechosos{}",
+            "culprit search: “{}” → “{}”, {} suspects{}",
             origin.name,
             temp.name,
             state.suspects.len(),
-            if flaky { ", fallo intermitente" } else { "" }
+            if flaky { ", intermittent failure" } else { "" }
         ));
         let mut f = BisectFile {
             origin: id,
@@ -2327,10 +2387,14 @@ async fn bisect_answer(
 }
 
 #[tauri::command]
-async fn bisect_undo(app: AppHandle, id: String) -> R<BisectView> {
+async fn bisect_undo(app: AppHandle, id: String, round: u32) -> R<BisectView> {
     in_thread(move || {
         check_not_playing(&app, &id)?;
+        let _g = BISECT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut f = read_bisect(&id)?;
+        if f.state.rounds.len() as u32 + 1 != round {
+            return Ok(bisect_view(&id, &f));
+        }
         bisect::undo(&mut f.state);
         bisect_apply(&app, &id, &mut f)
     })
@@ -2405,7 +2469,10 @@ fn read_console_profile(id: &str) -> R<String> {
 
 fn known_mods(app: &AppHandle, id: Option<&str>) -> R<Vec<pzmm_core::console::KnownMod>> {
     let e = app.state::<AppState>();
-    let vis = visible_mods(&e, false)?;
+    let vis = match id {
+        Some(id) => profile_mods(&e, id)?,
+        None => visible_mods(&e, false)?,
+    };
     let to_known = |m: &ScannedMod| {
         Some(pzmm_core::console::KnownMod {
             id: m.id()?.to_string(),
@@ -2588,7 +2655,7 @@ fn workshop_idle(state: State<AppState>, seconds: u64) {
 
 fn with_steam<T>(app: &AppHandle, f: impl FnOnce(&mut Steamworks) -> R<T>) -> R<T> {
     let e = app.state::<AppState>();
-    if lock(&e.session).is_some() || !pzmm_core::platform::game_processes().is_empty() {
+    if game_open(&e) {
         return Err("cierra el juego para usar el Workshop desde aquí".into());
     }
     let j = game(&e)?;
@@ -2596,24 +2663,22 @@ fn with_steam<T>(app: &AppHandle, f: impl FnOnce(&mut Steamworks) -> R<T>) -> R<
     if g.is_none() {
         *g = Some((Steamworks::start(&j).map_err(err)?, Instant::now()));
     }
-    let (s, last_used) = g.as_mut().expect("recién abierta");
+    let (s, last_used) = g.as_mut().expect("just opened");
     *last_used = Instant::now();
     f(s)
 }
 
-fn watch_steam(app: AppHandle) {
-    std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(Duration::from_secs(3));
-            let e = app.state::<AppState>();
-            let Ok(mut g) = e.steam.lock() else { continue };
-            match g.as_ref() {
-                Some((_, last_used)) if last_used.elapsed() > steam_idle(&e) => *g = None,
-                Some((s, _)) => s.pump(),
-                None => {}
-            }
+fn watch_steam(app: &AppHandle) {
+    loop {
+        std::thread::sleep(Duration::from_secs(3));
+        let e = app.state::<AppState>();
+        let mut g = lock(&e.steam);
+        match g.as_ref() {
+            Some((_, last_used)) if last_used.elapsed() > steam_idle(&e) => *g = None,
+            Some((s, _)) => s.pump(),
+            None => {}
         }
-    });
+    }
 }
 
 #[tauri::command]
@@ -2853,13 +2918,7 @@ fn duplicate_profile(id: &str, name: &str) -> R<Profile> {
     if name.is_empty() {
         return Err("el perfil necesita un nombre".into());
     }
-    let mut p = a.create(name).map_err(err)?;
-    p.mods = origin.mods.clone();
-    p.sections = origin.sections.clone();
-    p.maps = origin.maps.clone();
-    p.server_excluded_maps = origin.server_excluded_maps.clone();
-    p.launch = origin.launch.clone();
-    p.zombiebuddy = origin.zombiebuddy.clone();
+    let p = origin.copied_as(a.create(name).map_err(err)?);
     let copy = || -> R<()> {
         a.save(&p).map_err(err)?;
         let (of, a_) = (a.cache(&origin.id), a.cache(&p.id));
@@ -2867,17 +2926,32 @@ fn duplicate_profile(id: &str, name: &str) -> R<Profile> {
         for sub in ["Server", "Sandbox Presets"] {
             copy_folder(&of.join(sub), &a_.join(sub)).map_err(err)?;
         }
-        Ok(())
+        copy_own_mods(&of, &a_).map_err(err)
     };
     if let Err(e) = copy() {
         let _ = trash::delete(a.folder(&p.id));
         return Err(e);
     }
     logging::info(&format!(
-        "perfil duplicado: «{}» → «{}»",
+        "profile duplicated: “{}” → “{}”",
         origin.name, p.name
     ));
     Ok(p)
+}
+
+fn copy_own_mods(of: &std::path::Path, a: &std::path::Path) -> std::io::Result<()> {
+    copy_folder(&of.join("Workshop"), &a.join("Workshop"))?;
+    for e in std::fs::read_dir(of.join("mods"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let path = e.path();
+        if path.is_dir() && !pzmm_core::links::is_link(&path) {
+            copy_folder(&path, &a.join("mods").join(e.file_name()))?;
+        }
+    }
+    Ok(())
 }
 
 fn copy_folder(of: &std::path::Path, a: &std::path::Path) -> std::io::Result<()> {
@@ -2902,7 +2976,7 @@ fn workshop_of_key(key: &str) -> Option<u64> {
 
 #[tauri::command(async)]
 fn log_ui_error(text: String) {
-    logging::error(&format!("interfaz: {text}"));
+    logging::error(&format!("interface: {text}"));
 }
 
 #[tauri::command(async)]
@@ -2949,7 +3023,7 @@ fn profile_share(id: String) -> R<String> {
     let text = serde_json::to_string_pretty(&c).map_err(err)?;
     std::fs::write(&path, text).map_err(err)?;
     logging::info(&format!(
-        "perfil compartido: «{}» → {}",
+        "profile shared: “{}” → {}",
         p.name,
         path.display()
     ));
@@ -3021,14 +3095,14 @@ async fn profile_import(app: AppHandle, text: String) -> R<Imported> {
             return Err(err(e));
         }
         logging::info(&format!(
-            "perfil importado: «{}» ({} mods, {} sin descargar)",
+            "profile imported: “{}” ({} mods, {} not downloaded)",
             p.name,
             p.mods.len(),
             missing.len()
         ));
         if !ignored.is_empty() {
             logging::info(&format!(
-                "perfil importado: argumentos de arranque descartados: {}",
+                "profile imported: launch arguments dropped: {}",
                 ignored.join(" ")
             ));
         }
@@ -3063,8 +3137,11 @@ async fn mod_trash(app: AppHandle, key: String) -> R<()> {
             return Err("no es una carpeta normal (¿un enlace?): ábrela y quítala a mano".into());
         }
         trash::delete(&m.folder).map_err(err)?;
-        logging::info(&format!("mod local a la papelera: {}", m.folder.display()));
-        *lock(&e.mods) = None;
+        logging::info(&format!(
+            "local mod to the Recycle Bin: {}",
+            m.folder.display()
+        ));
+        forget_mods(&e);
         Ok(())
     })
     .await
@@ -3088,9 +3165,9 @@ async fn profile_count(app: AppHandle, id: String) -> R<Count> {
         let ctx = context(&j, &p, &media);
         let start = Instant::now();
         let active = resolved.iter().filter(|x| x.enabled).count();
-        logging::info(&format!("recuento de {id}: {active} activos"));
+        logging::info(&format!("count of {id}: {active} enabled"));
         let r = Count::of(&p, &conflicts::analyze(&resolved, &vis, &ctx));
-        logging::info(&format!("recuento de {id}: hecho en {:?}", start.elapsed()));
+        logging::info(&format!("count of {id}: done in {:?}", start.elapsed()));
         e.counts
             .lock()
             .map_err(err)?
@@ -3114,7 +3191,7 @@ fn definition_sandbox(
 ) -> R<(Arc<pzmm_core::sandbox::Definition>, Profile)> {
     let e = app.state::<AppState>();
     let j = game(&e)?;
-    let vis = visible_mods(&e, false)?;
+    let vis = profile_mods(&e, id)?;
     let p = store()?.load(id).map_err(err)?;
     let resolved = conflicts::profile_entries(&p, &vis);
     let mods: Vec<&ScannedMod> = resolved
@@ -3253,7 +3330,7 @@ fn server_with_profile(
 )> {
     use pzmm_core::sandbox::Value;
     let e = app.state::<AppState>();
-    let vis = visible_mods(&e, false)?;
+    let vis = profile_mods(&e, &p.id)?;
     let resolved = conflicts::profile_entries(p, &vis);
     let x = Export::of(p, &resolved);
     let active: Vec<&ExportRow> = x.mods.iter().filter(|m| m.enabled).collect();
@@ -3518,7 +3595,7 @@ fn watch_webview(app: &AppHandle) {
                 // SAFETY: the event's own arguments, read inside its callback.
                 unsafe { a.ProcessFailedKind(&mut kind)? };
             }
-            logging::error(&format!("WebView2: falló un proceso (tipo {})", kind.0));
+            logging::error(&format!("WebView2: a process failed (kind {})", kind.0));
             if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
                 && RELOADS.fetch_add(1, Ordering::Relaxed) < 3
                 && let Some(c) = core
@@ -3541,12 +3618,39 @@ fn watch_webview(app: &AppHandle) {
 #[cfg(not(windows))]
 fn watch_webview(_app: &AppHandle) {}
 
+fn another_has(lock: &std::fs::File) -> bool {
+    matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+}
+
+fn only_copy(lock: &std::fs::File) -> bool {
+    for _ in 0..20 {
+        if !another_has(lock) {
+            return true;
+        }
+        if pzmm_core::platform::show_window(TITLE) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    cfg!(windows)
+}
+
+const TITLE: &str = "PZ Mod Manager";
+
 pub fn run() {
     logging::watch_panics();
+    let lock_file = app_data("app.lock").ok().and_then(|f| {
+        std::fs::create_dir_all(f.parent()?).ok()?;
+        std::fs::File::create(f).ok()
+    });
+    if lock_file.as_ref().is_some_and(|f| !only_copy(f)) {
+        logging::info("already open: showing that window");
+        return;
+    }
     logging::info(concat!(
         "PZ Mod Manager ",
         env!("CARGO_PKG_VERSION"),
-        " arranca"
+        " starting"
     ));
     let mut settings = load_settings();
     clear_webview_if_pending(&mut settings);
@@ -3583,8 +3687,8 @@ pub fn run() {
             });
         })
         .setup(|app| {
-            watch_mods(app.handle().clone());
-            watch_steam(app.handle().clone());
+            spawn_watcher(app.handle(), watch_mods);
+            spawn_watcher(app.handle(), watch_steam);
             watch_webview(app.handle());
             Ok(())
         })
@@ -3625,10 +3729,10 @@ pub fn run() {
             saves_restore,
             saves_ignore,
             profile_add,
-            profile_remove,
             profile_remove_many,
             profile_put_back,
             profile_win,
+            profile_change_id,
             workshop_check,
             workshop_cache_read,
             workshop_cache_write,
@@ -3688,5 +3792,5 @@ pub fn run() {
             open_folder,
         ])
         .run(tauri::generate_context!())
-        .expect("no se pudo abrir la ventana");
+        .expect("could not open the window");
 }

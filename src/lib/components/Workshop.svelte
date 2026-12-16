@@ -277,9 +277,9 @@
           const request = noAuthor ? [f.id, ...f.children] : f.children;
           const back = request.length ? await api.workshopDetails(request, false) : [];
           if (noAuthor) {
-            const yo = back.find((r) => r.id === f.id);
-            if (yo?.author != null) {
-              f.author = yo.author;
+            const own = back.find((r) => r.id === f.id);
+            if (own?.author != null) {
+              f.author = own.author;
               if (card?.id === f.id) card = { ...f };
             }
           }
@@ -312,18 +312,13 @@
 
   async function subscribe(ids: number[], profile: string | null = null) {
     working = new Set([...working, ...ids]);
-    try {
-      const failures = await api.workshopSubscribe(ids);
-      if (profile) app.addWhenDownloads(ids.filter((id) => !failures.some(([f]) => f === id)), profile);
-      if (failures.length) app.notify(failures.map(([id, m]) => `${id}: ${m}`).join(' · '), 'error');
-      else app.notify(ids.length === 1 ? t('ws.subscribed_ok') : t('ws.subscribed_many_ok', { n: ids.length }));
-      await refresh(ids);
-      follow(ids);
-    } catch (e) {
-      app.notify(message(e), 'error');
-    } finally {
-      working = new Set([...working].filter((x) => !ids.includes(x)));
-    }
+    const done = await app.subscribe(ids, profile, (id) => {
+      if (states[id]) states[id] = { ...states[id], subscribed: true };
+      working = new Set([...working].filter((x) => x !== id));
+    });
+    await refresh(ids);
+    if (done.length) follow(done);
+    working = new Set([...working].filter((x) => !ids.includes(x)));
   }
 
   async function unsubscribe(id: number) {
@@ -347,21 +342,24 @@
   }
 
   const follows = new Set<ReturnType<typeof setInterval>>();
+  let left = false;
   function follow(ids: number[]) {
+    if (left) return;
     let turns = 0;
-    const tic = setInterval(async () => {
+    const timer = setInterval(async () => {
       turns++;
       await refresh(ids);
       const ready = ids.every((id) => states[id]?.installed && !states[id]?.downloading && !states[id]?.update);
       if (ready || turns > 120) {
-        clearInterval(tic);
-        follows.delete(tic);
+        clearInterval(timer);
+        follows.delete(timer);
       }
     }, 1500);
-    follows.add(tic);
+    follows.add(timer);
   }
 
   onDestroy(() => {
+    left = true;
     for (const s of follows) clearInterval(s);
   });
 
@@ -536,7 +534,7 @@
                 <span class="cover without-image">{#if e.collection}<Layers size={22} strokeWidth={1.5} />{:else}{initial(e.title)}{/if}</span>
               {/if}
               <span class="name" title={e.title}>{e.title}</span>
-              <span class="author">{e.author ?? ''}</span>
+              <span class="author" title={e.author}>{e.author ?? ''}</span>
               <span class="t-footer">
                 <span class="num t-data">
                   {#if e.collection}{t('ws.n_mods', { n: e.children.length })}{:else}<Users size={12} strokeWidth={1.75} />{nf.format(e.subscribers)}{/if}
@@ -566,8 +564,8 @@
             {/if}
             <div class="body">
               <div class="l1">
-                <span class="name">{e.title}</span>
-                <span class="author">{e.author ?? ''}</span>
+                <span class="name" title={e.title}>{e.title}</span>
+                <span class="author" title={e.author}>{e.author ?? ''}</span>
               </div>
               <div class="l2">{e.collection ? t('ws.n_mods', { n: e.children.length }) + ' · ' : ''}{e.summary}</div>
             </div>
@@ -618,7 +616,7 @@
       <div class="schema-card" aria-hidden="true"><span class="img"></span><span class="t"></span><span class="t short"></span></div>
     {:else if card}
       {@const s = states[card.id] ?? card.state}
-      {#if card.preview_view}<img class="big" src={image(card.preview_view, card.updated)} alt="" referrerpolicy="no-referrer" use:still />{/if}
+      {#if card.preview_view}<img class="big" src={image(card.preview_view, card.updated, 1024)} alt="" referrerpolicy="no-referrer" use:still />{/if}
       <h2>{card.title}</h2>
       <p class="sub">{#if card.author}{`${card.author} · `}{/if}{t('ws.updated', { f: date(card.updated) })} · {size(card.size)}</p>
       <p class="sub num">

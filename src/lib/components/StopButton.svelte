@@ -7,11 +7,7 @@
 
   let { frame = false }: { frame?: boolean } = $props();
 
-  const inGame = $derived.by(() => {
-    const p = app.session;
-    if (!p || app.starting) return false;
-    return p.requested > 0 ? p.loaded >= p.requested : p.seconds > 45;
-  });
+  const inGame = $derived(!!app.session && !app.starting && !app.session.loading);
   let stopping = $state(false);
 
   async function stop() {
@@ -33,7 +29,7 @@
 {/snippet}
 
 {#if inGame}
-  <Confirm text={t('session.close_confirm')} yes={t('session.close')} onsi={stop} {button} />
+  <Confirm text={t('session.close_confirm')} yes={t('session.close')} onyes={stop} {button} />
 {:else}
   {@render button(stop)}
 {/if}

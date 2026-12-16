@@ -55,6 +55,25 @@ pub(crate) fn log_number(root: HKEY, key: &str, value: &str) -> Option<u32> {
     (r == ERROR_SUCCESS).then_some(n)
 }
 
+pub(super) fn show_window(title: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+    let (class, title) = (width("Tauri Window"), width(title));
+    // SAFETY: NUL-terminated texts that live during the call; the window handle is only passed back.
+    unsafe {
+        let w = FindWindowW(class.as_ptr(), title.as_ptr());
+        if w.is_null() {
+            return false;
+        }
+        if IsIconic(w) != 0 {
+            ShowWindow(w, SW_RESTORE);
+        }
+        SetForegroundWindow(w);
+    }
+    true
+}
+
 pub(super) fn version() -> Option<Vec<u32>> {
     use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
     let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";

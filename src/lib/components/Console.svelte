@@ -156,7 +156,7 @@
     <button class="issue-head" aria-expanded={open} onclick={() => toggle(e)}>
       <ChevronRight size={14} strokeWidth={2} class="arrow" />
       {#if e.severity === 'error'}<CircleX size={14} strokeWidth={2} class="red" />{:else}<TriangleAlert size={14} strokeWidth={2} class="ochre" />{/if}
-      <span class="msg">{e.message}</span>
+      <span class="msg">{message(e.message)}</span>
       <span class="kind">{t(`console.kind.${e.kind}`)}</span>
       {#if e.from_game}<span class="noise" title={t('console.from_game_help')}>{t('console.from_game')}</span>
       {:else if e.noise}<span class="noise" title={t('console.noise_help')}>{t('console.noise')}</span>{/if}
@@ -188,7 +188,7 @@
         <div class="issue-actions">
           <button class="btn" onclick={() => showInConsole(e)}>{t('console.show_in_console')}</button>
           {#if inProfile(e.mod_id)}<button class="btn" onclick={() => goToMod(e.mod_id!)}>{t('console.go_to_mod')}</button>{/if}
-          <button class="btn subtle" onclick={() => navigator.clipboard.writeText([e.message, ...e.trace.map((p) => `${p.func} -- ${p.file}:${p.line ?? ''} | ${p.from_mod ?? 'Vanilla'}`), ...e.java].join('\n'))}>
+          <button class="btn subtle" onclick={() => navigator.clipboard.writeText([message(e.message), ...e.trace.map((p) => `${p.func} -- ${p.file}:${p.line ?? ''} | ${p.from_mod ?? 'Vanilla'}`), ...e.java].join('\n'))}>
             <Copy size={13} strokeWidth={1.75} />{t('export.copy')}
           </button>
         </div>

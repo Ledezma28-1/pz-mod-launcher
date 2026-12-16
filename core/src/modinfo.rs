@@ -42,22 +42,25 @@ pub struct ModInfo {
     pub java: Option<JavaInfo>,
     pub others: BTreeMap<String, String>,
     pub game_require: Option<Vec<String>>,
+    pub rejected: Option<String>,
+    pub renamed_from: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RequireTypos {
     pub spaced: Vec<String>,
     pub semicolon: Vec<String>,
+    pub empty: bool,
     pub ignored: Vec<String>,
 }
 
 impl RequireTypos {
     pub fn any(&self) -> bool {
-        !(self.spaced.is_empty() && self.semicolon.is_empty() && self.ignored.is_empty())
+        self.blocks() || !self.ignored.is_empty()
     }
 
     pub fn blocks(&self) -> bool {
-        !(self.spaced.is_empty() && self.semicolon.is_empty())
+        self.empty || !(self.spaced.is_empty() && self.semicolon.is_empty())
     }
 }
 
@@ -93,6 +96,43 @@ fn suffix(key: &str, prefix: &str) -> Option<u32> {
     }
 }
 
+fn rejected_line(text: &str) -> Option<String> {
+    const FIRST: [&str; 12] = [
+        "name=",
+        "poster=",
+        "description=",
+        "require=",
+        "incompatible=",
+        "loadModAfter=",
+        "loadModBefore=",
+        "author=",
+        "modversion=",
+        "icon=",
+        "category=",
+        "url=",
+    ];
+    let bad = |line: &str| {
+        if line.starts_with("id=") || FIRST.iter().any(|k| line.contains(k)) {
+            return false;
+        }
+        if line.contains("pack=") {
+            return line.replace("pack=", "").trim().is_empty();
+        }
+        if line.contains("tiledef=") {
+            let value = line.replace("tiledef=", "");
+            let words: Vec<&str> = value.split_whitespace().collect();
+            let number = words.get(1).and_then(|n| n.parse::<u32>().ok());
+            return words.len() != 2 || number.is_none_or(|n| !(100..=8189).contains(&n));
+        }
+        ["versionMax=", "versionMin="].iter().any(|k| {
+            line.strip_prefix(k)
+                .map(str::trim)
+                .is_some_and(|v| !v.is_empty() && Version::from_mod_info(v, 0).is_none())
+        })
+    };
+    text.lines().find(|l| bad(l)).map(|l| l.trim().to_string())
+}
+
 impl ModInfo {
     pub fn read_file(path: &Path) -> CoreResult<ModInfo> {
         let bytes = fs::read(paths::long(path)).map_err(Error::io(path))?;
@@ -104,19 +144,23 @@ impl ModInfo {
         let mut cand: BTreeMap<u32, PartialCandidate> = BTreeMap::new();
         let mut java = JavaInfo::default();
         let mut has_java = false;
+        let mut game_id = None;
 
         for line in text.trim_start_matches('\u{feff}').lines() {
-            if let Some((_, value)) = line.split_once("require=") {
-                let mut items: Vec<String> = value
-                    .trim_end()
-                    .replace('\\', "")
-                    .split(',')
-                    .map(str::to_string)
-                    .collect();
-                while items.last().is_some_and(String::is_empty) {
+            let other = ["name=", "poster=", "description="];
+            if line.contains("require=") && !other.iter().any(|k| line.contains(k)) {
+                let value = line.replace("require=", "").replace('\\', "");
+                let mut items: Vec<String> = value.split(',').map(str::to_string).collect();
+                while !value.is_empty() && items.last().is_some_and(String::is_empty) {
                     items.pop();
                 }
                 m.game_require = Some(items);
+            }
+            if let Some(old) = line.strip_prefix("renamedFromId=").map(str::trim)
+                && !old.is_empty()
+            {
+                m.renamed_from.push(normalize_id(old));
+                continue;
             }
             let Some((k, v)) = line.split_once('=') else {
                 continue;
@@ -129,6 +173,9 @@ impl ModInfo {
                 }
             };
             match key.as_str() {
+                "id" if line.starts_with("id=") && !v.is_empty() => {
+                    game_id = Some(v.to_string());
+                }
                 "id" => first(&mut m.id),
                 "name" => first(&mut m.name),
                 "description" => first(&mut m.description),
@@ -174,6 +221,8 @@ impl ModInfo {
                 }
             }
         }
+        m.id = game_id.or(m.id);
+        m.rejected = rejected_line(text);
         if has_java {
             java.candidates = cand
                 .into_iter()
@@ -192,20 +241,26 @@ impl ModInfo {
     }
 
     pub fn version_min(&self) -> Option<Version> {
-        self.version_min.as_deref().and_then(Version::from_mod_info)
+        self.version_min
+            .as_deref()
+            .and_then(|v| Version::from_mod_info(v, 0))
     }
 
     pub fn version_max(&self) -> Option<Version> {
-        self.version_max.as_deref().and_then(Version::from_mod_info)
+        self.version_max
+            .as_deref()
+            .and_then(|v| Version::from_mod_info(v, 999))
     }
 
     pub fn require_typos(&self) -> RequireTypos {
         let game = self.game_require.clone().unwrap_or_default();
         let mut t = RequireTypos::default();
         for g in &game {
-            if g.contains(';') {
+            if g.is_empty() {
+                t.empty = true;
+            } else if g.contains(';') {
                 t.semicolon.push(g.clone());
-            } else if g.trim() != g && !g.trim().is_empty() {
+            } else if g.trim() != g {
                 t.spaced.push(g.clone());
             }
         }

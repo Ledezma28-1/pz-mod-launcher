@@ -116,7 +116,7 @@
       if (q.get('panel') === '1') app.consolePanel = true;
       if (q.get('height')) consoleHeight = Number(q.get('height'));
       if (q.get('playing') === '1' && app.profileId) {
-        app.session = { profile: app.profileId, seconds: 95, requested: 21, loaded: q.get('loading') ? 9 : 21, finished: false, code: null, recent_lines: [], integrity: null, integrity_skipped: false, diagnosis: null };
+        app.session = { profile: app.profileId, seconds: 95, requested: 21, loaded: q.get('loading') ? 9 : 20, loading: !!q.get('loading'), finished: false, code: null, recent_lines: [], integrity: null, integrity_skipped: false, diagnosis: null };
       }
       const palette = q.get('palette');
       if (palette && (PALETTES as readonly string[]).includes(palette)) app.changePalette(palette as Palette);

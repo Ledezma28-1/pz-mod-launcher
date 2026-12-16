@@ -8,10 +8,12 @@
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import StopButton from './StopButton.svelte';
   import { message } from '../api';
-  import { app, type Tab } from '../state.svelte';
+  import { app, isProblem, type Tab } from '../state.svelte';
   import { t } from '../i18n.svelte';
+  import { blockedMods } from '../conflict-groups';
 
   const v = $derived(app.view!);
+  const wontLoad = $derived(blockedMods(v.findings).length);
 
   async function sort() {
     try {
@@ -31,7 +33,7 @@
     { id: 'settings', key: 'profile.tab.settings' },
   ];
 
-  const consoleErrors = $derived(app.errors.profile === v.id ? app.errors.list.filter((e) => e.severity === 'error').length : 0);
+  const consoleErrors = $derived(app.errors.profile === v.id ? app.errors.list.filter(isProblem).length : 0);
 
   const playing = $derived(app.starting || (app.session && !app.session.finished && app.session.profile === v.id));
 </script>
@@ -44,7 +46,7 @@
         <span>{t('profile.active', { n: v.counts.active })} <span class="dim">{t('profile.of', { n: v.rows.length })}</span></span>
         {#if v.counts.blocks > 0}
           <button class="state severity-blocks" onclick={() => (app.tab = 'conflicts')}>
-            <CircleX size={14} strokeWidth={2} />{t('profile.block', { n: v.counts.blocks })}
+            <CircleX size={14} strokeWidth={2} />{wontLoad ? t('profile.wont_load', { n: wontLoad }) : t('profile.block', { n: v.counts.blocks })}
           </button>
         {/if}
         {#if v.counts.warning > 0}
@@ -64,16 +66,12 @@
       </button>
       {#if playing}
         <div class="session" role="status">
-          <LoaderCircle size={15} strokeWidth={2} class="rotates" />
-          <span>
-            {#if app.session && app.session.loaded > 0}
-              {t('session.loading', { c: app.session.loaded, p: app.session.requested })}
-            {:else if app.session}
-              {t('session.running')}
-            {:else}
-              {t('session.starting')}
-            {/if}
-          </span>
+          {#if app.session && !app.session.loading}
+            <span>{t('session.running')}</span>
+          {:else}
+            <LoaderCircle size={15} strokeWidth={2} class="rotates" />
+            <span>{app.session?.loaded ? t('session.loading', { c: app.session.loaded, p: app.session.requested }) : t('session.starting')}</span>
+          {/if}
         </div>
         <StopButton />
       {:else}
@@ -101,6 +99,7 @@
 
 <style>
   .header {
+    container-type: inline-size;
     background: var(--shell);
     color: var(--shell-ink);
     border-bottom: 1px solid var(--shell-line);
@@ -219,9 +218,18 @@
   .tabs:global(.more) {
     mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
   }
-  @media (max-width: 1240px) {
+  @container (max-width: 730px) {
     .tab {
       padding: 0 8px;
+    }
+  }
+  @container (max-width: 664px) {
+    .tabs {
+      gap: 3px;
+    }
+    .tab {
+      padding: 0 3px;
+      font-size: var(--t-xs);
     }
   }
   .tab[aria-selected='true'] {

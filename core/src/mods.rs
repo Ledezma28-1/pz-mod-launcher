@@ -99,20 +99,13 @@ impl ScannedMod {
     fn files_by_root(&self) -> BTreeMap<String, (PathBuf, usize, bool, String)> {
         let mut out = BTreeMap::new();
         for (n, root) in self.roots().into_iter().enumerate() {
-            let long = paths::long(&root);
-            for e in walkdir::WalkDir::new(&long).into_iter().flatten() {
-                if !e.file_type().is_file() {
-                    continue;
-                }
-                let Some(rel) = paths::relative(&long, e.path()) else {
-                    continue;
-                };
+            for (rel, path) in files_under(&paths::long(&root)) {
                 if rel.eq_ignore_ascii_case("mod.info") {
                     continue;
                 }
                 let key = rel.to_lowercase();
                 let shadows = out.contains_key(&key);
-                out.insert(key, (e.path().to_path_buf(), n, shadows, rel));
+                out.insert(key, (path, n, shadows, rel));
             }
         }
         out
@@ -301,6 +294,36 @@ impl ScannedMod {
     }
 }
 
+pub(crate) fn files_under(root: &Path) -> BTreeMap<String, PathBuf> {
+    let files = std::sync::Mutex::new(BTreeMap::new());
+    let mut level = vec![root.to_path_buf()];
+    while !level.is_empty() {
+        let next = std::sync::Mutex::new(Vec::new());
+        let list = |dir: &PathBuf| {
+            let (mut here, mut below) = (Vec::new(), Vec::new());
+            for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+                let path = e.path();
+                match e.file_type() {
+                    Ok(t) if t.is_dir() => below.push(path),
+                    Ok(t) if t.is_file() => {
+                        here.extend(paths::relative(root, &path).map(|r| (r, path)))
+                    }
+                    _ => {}
+                }
+            }
+            files.lock().unwrap_or_else(|e| e.into_inner()).extend(here);
+            next.lock().unwrap_or_else(|e| e.into_inner()).extend(below);
+        };
+        if level.len() < 64 {
+            level.iter().for_each(list);
+        } else {
+            in_threads(&level, list, &|_, _| {});
+        }
+        level = next.into_inner().unwrap_or_else(|e| e.into_inner());
+    }
+    files.into_inner().unwrap_or_else(|e| e.into_inner())
+}
+
 pub(crate) fn in_threads<T: Sync>(
     items: &[T],
     f: impl Fn(&T) + Sync,
@@ -418,12 +441,21 @@ pub fn scan_folder(dir: &Path, source: Source, prefix: &str, game: Version) -> V
 
 pub fn scan_profile_folder(cache: &Path, game: Version) -> Vec<ScannedMod> {
     let dir = cache.join("mods");
-    subfolders(&dir)
+    let mut out: Vec<ScannedMod> = subfolders(&dir)
         .into_iter()
         .filter(|n| n != crate::probe::ID && !crate::links::is_link(&dir.join(n)))
         .map(|n| resolve(&dir.join(&n), Source::Local, format!("cache:{n}"), game))
-        .collect()
+        .collect();
+    let stage = cache.join("Workshop");
+    for item in subfolders(&stage).iter().filter(|i| *i != "ModTemplate") {
+        let mods = stage.join(item).join("Contents").join("mods");
+        let prefix = format!("{STAGED}{item}/");
+        out.extend(scan_folder(&mods, Source::Local, &prefix, game));
+    }
+    out
 }
+
+pub const STAGED: &str = "stage:";
 
 pub fn scan_workshop(content: &Path, game: Version) -> Vec<ScannedMod> {
     scan_workshop_reusing(content, game, &[], &|_| false)

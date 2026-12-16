@@ -99,7 +99,7 @@ pub fn error(text: &str) {
 pub fn watch_panics() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
-        note("PANICO", &p.to_string());
+        note("PANIC", &p.to_string());
         previous(p);
     }));
 }

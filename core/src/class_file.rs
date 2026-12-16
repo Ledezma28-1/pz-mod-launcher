@@ -551,9 +551,14 @@ impl Class {
         })
     }
 
-    pub fn game_version(&self) -> Option<(u32, u32, String)> {
+    pub fn game_version(&self) -> Option<(crate::version::Version, String)> {
         let class_file = self.index("zombie/core/GameVersion")?;
-        let init = self.index("zombie/core/GameVersion.<init>:(IILjava/lang/String;)V")?;
+        let (init, numbers) = [("II", 2), ("III", 3)].into_iter().find_map(|(d, n)| {
+            let init = self.index(&format!(
+                "zombie/core/GameVersion.<init>:({d}Ljava/lang/String;)V"
+            ))?;
+            Some((init, n))
+        })?;
         let field = self.index("zombie/core/Core.gameVersion:Lzombie/core/GameVersion;")?;
         let b = &self.bytes;
         let integer = |i: usize| -> Option<(u32, usize)> {
@@ -575,7 +580,12 @@ impl Class {
             let Some((minor, n2)) = integer(i + 4 + n1) else {
                 continue;
             };
-            let j = i + 4 + n1 + n2;
+            let mut j = i + 4 + n1 + n2;
+            let mut patch = 0;
+            if numbers == 3 {
+                let Some((p, n)) = integer(j) else { continue };
+                (patch, j) = (p, j + n);
+            }
             let (string, n3) = match b.get(j) {
                 Some(0x12) => (*b.get(j + 1)? as u16, 2),
                 Some(0x13) => (u16_at(b, j + 1).ok()?, 3),
@@ -587,7 +597,8 @@ impl Class {
                 && b.get(k + 3) == Some(&0xB3)
                 && u16_at(b, k + 4).ok() == Some(field)
             {
-                return Some((major, minor, self.text(string).unwrap_or_default()));
+                let v = crate::version::Version::new(major, minor).with_patch(patch);
+                return Some((v, self.text(string).unwrap_or_default()));
             }
         }
         None

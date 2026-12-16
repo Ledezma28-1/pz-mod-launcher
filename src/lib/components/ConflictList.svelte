@@ -83,7 +83,7 @@
     <div class="fixes">
       {#each fixes as a (fixKey(a))}
         {#if a.action === 'RemoveCopy'}
-          <Confirm text={t('conflict.fix.RemoveCopy_confirm', { d: a.data })} yes={fixText(a)} onsi={() => app.fix(a)}>
+          <Confirm text={t('conflict.fix.RemoveCopy_confirm', { d: a.data })} yes={fixText(a)} onyes={() => app.fix(a)}>
             {#snippet button(request)}
               <button class="btn danger" onclick={request} disabled={app.taken}>{fixText(a)}</button>
             {/snippet}
@@ -120,7 +120,7 @@
       </button>
       {#if c.disable.length > 1}
         <div class="fixes shown">
-          <button class="btn" onclick={() => app.disableMany(c.disable)} disabled={app.taken}>{t('conflict.disable_n', { n: c.disable.length })}</button>
+          <button class="btn" onclick={() => app.setEnabledMany(c.disable, false)} disabled={app.taken}>{t('conflict.disable_n', { n: c.disable.length })}</button>
         </div>
       {/if}
     </div>
@@ -153,7 +153,7 @@
           {#if filter === 'all'}
             <button class="btn subtle" onclick={() => (filter = 'Blocks')}>{t('conflict.only_blocks')}</button>
           {/if}
-          <Confirm text={t('conflict.disable_all_confirm', { n: blocked.length })} yes={t('conflict.disable_all')} onsi={() => app.disableMany(blocked)}>
+          <Confirm text={t('conflict.disable_all_confirm', { n: blocked.length })} yes={t('conflict.disable_all')} onyes={() => app.setEnabledMany(blocked, false)}>
             {#snippet button(request)}
               <button class="btn" onclick={request} disabled={app.taken}>{t('conflict.disable_all')}</button>
             {/snippet}

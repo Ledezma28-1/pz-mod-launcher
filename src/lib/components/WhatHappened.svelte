@@ -9,7 +9,7 @@
   import Settings from '@lucide/svelte/icons/settings';
   import Search from '@lucide/svelte/icons/search';
   import { api, message } from '../api';
-  import { app } from '../state.svelte';
+  import { app, bareId } from '../state.svelte';
   import { t } from '../i18n.svelte';
   import type { Diagnosis, Suspect } from '../types';
 
@@ -48,9 +48,8 @@
   const version = (v: string | null) => v ?? t('diag.version_none');
   const serious = $derived(!!diagnosis && (diagnosis.end === 'java_crash' || diagnosis.end === 'out_of_memory'));
 
-  const norm = (id: string) => id.replace(/^\\/, '').trim();
   function row(id: string) {
-    return app.view?.id === profile ? app.view.rows.find((r) => norm(r.id) === norm(id)) : undefined;
+    return app.view?.id === profile ? app.view.rows.find((r) => bareId(r.id) === bareId(id)) : undefined;
   }
 
   function reasonText(s: Suspect): string {
@@ -63,12 +62,12 @@
 
   function whyText(reason: string | null): string {
     const key = `diag.why.${reason}`;
-    const known = ['ModNotFound', 'MissingDependency', 'WontLoad', 'GameVersion', 'OnlyB41', 'NoValidFolder', 'Incompatible', 'DuplicatedId', 'Cycle'];
+    const known = ['ModNotFound', 'IdChanged', 'InfoRejected', 'RequireTypo', 'MissingDependency', 'WontLoad', 'GameVersion', 'OnlyB41', 'NoValidFolder', 'Incompatible', 'DuplicatedId', 'Cycle'];
     return reason && known.includes(reason) ? t(key as Parameters<typeof t>[0]) : t('diag.why.other');
   }
 
   async function disable(id: string) {
-    await app.runView(() => api.setEnabled(profile, id, false), t('diag.disabled', { m: row(id)?.name ?? id }));
+    await app.run(() => api.setEnabled(profile, id, false), t('diag.disabled', { m: row(id)?.name ?? id }));
   }
 
   async function copyReport() {

@@ -416,6 +416,7 @@ static COVERAGE: LazyLock<Mutex<CoverageCache>> = LazyLock::new(|| Mutex::new(Ha
 
 pub fn forget() {
     COVERAGE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    ZIPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 fn coverage_of(e: &MapEntry, cell: Cell) -> Option<Arc<Coverage>> {

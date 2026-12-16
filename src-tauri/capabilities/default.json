@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permisos de la ventana principal: los básicos y el zoom de la vista (tamaño de la interfaz en Ajustes); abrir Steam o carpetas se hace desde Rust",
+  "description": "Permissions of the main window: the core's events and the view zoom (interface size in Settings); everything else is done from Rust",
   "windows": ["main"],
-  "permissions": ["core:default", "core:webview:allow-set-webview-zoom"]
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:webview:allow-set-webview-zoom"]
 }
