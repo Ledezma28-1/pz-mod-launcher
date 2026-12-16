@@ -85,7 +85,7 @@ jobs:
             gh release create $env:TAG $env:EXE --title $env:TAG --notes-file notes.md
           }
 
-  # Linux (beta): AppImage and .deb, added to the release the Windows job created.
+  # Linux: AppImage (with its .zsync for AppImageUpdate) and .deb, added to the release the Windows job created.
   linux:
     needs: build
     runs-on: ubuntu-22.04
@@ -108,10 +108,19 @@ jobs:
       - run: npm ci
 
       - run: npx tauri build --bundles appimage,deb
+        env:
+          LDAI_UPDATE_INFORMATION: gh-releases-zsync|Ledezma28-1|pz-mod-launcher|latest|PZ.Mod.Manager_*_amd64.AppImage.zsync
 
       - name: Collect packages
         run: |
-          echo "APPIMAGE=$(ls target/release/bundle/appimage/*.AppImage | head -1)" >> "$GITHUB_ENV"
+          # GitHub turns spaces into dots on upload: name the files that way, and point the .zsync at that name.
+          src=$(ls target/release/bundle/appimage/*.AppImage | head -1)
+          name=$(basename "$src" | tr ' ' '.')
+          mv "$src" "target/release/bundle/appimage/$name"
+          mv src-tauri/*.AppImage.zsync "target/release/bundle/appimage/$name.zsync"
+          sed -i "1,10{s|^Filename: .*|Filename: $name|;s|^URL: .*|URL: $name|}" "target/release/bundle/appimage/$name.zsync"
+          echo "APPIMAGE=target/release/bundle/appimage/$name" >> "$GITHUB_ENV"
+          echo "ZSYNC=target/release/bundle/appimage/$name.zsync" >> "$GITHUB_ENV"
           echo "DEB=$(ls target/release/bundle/deb/*.deb | head -1)" >> "$GITHUB_ENV"
 
       - uses: actions/attest-build-provenance@v4
@@ -124,11 +133,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$TAG" "$APPIMAGE" "$DEB" --clobber
+          gh release upload "$TAG" "$APPIMAGE" "$ZSYNC" "$DEB" --clobber
           {
             gh release view "$TAG" --json body -q .body
             echo
-            echo "## Linux (beta)"
+            echo "## Linux"
             echo
             echo "AppImage and .deb for 64-bit Linux, built on Ubuntu 22.04. Some functions have not been tested on real Linux yet; the app lists them in Settings › Version."
             echo
