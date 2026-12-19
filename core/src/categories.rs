@@ -256,6 +256,23 @@ pub struct OrderInfo {
     pub guessed: bool,
     pub first: Position,
     pub last: Position,
+    pub from_mod_info: bool,
+}
+
+fn rule_in_mod_info(m: &ScannedMod) -> Option<FileRule> {
+    let others = &m.info.as_ref()?.others;
+    let at = |k: &str| {
+        others
+            .get(k)
+            .map(|v| Position::parse(v))
+            .unwrap_or_default()
+    };
+    let (first, last) = (at("loadfirst"), at("loadlast"));
+    (first != Position::Off || last != Position::Off).then(|| FileRule {
+        first,
+        last,
+        ..FileRule::default()
+    })
 }
 
 pub fn plan_order<'a>(
@@ -263,13 +280,23 @@ pub fn plan_order<'a>(
     rules: &BTreeMap<String, FileRule>,
     accepted: &[crate::profiles::AcceptedOverride],
 ) -> (crate::order::Options, BTreeMap<String, OrderInfo>) {
+    let own: BTreeMap<String, FileRule> = mods
+        .iter()
+        .filter_map(|(id, _, m)| {
+            let n = normalize_id(id);
+            (!rules.contains_key(&n))
+                .then(|| m.and_then(rule_in_mod_info))
+                .flatten()
+                .map(|r| (n, r))
+        })
+        .collect();
     let mut by_mod = BTreeMap::new();
     let mut data = Vec::with_capacity(mods.len());
     let mut extra = Vec::new();
     let mut previous = ModCategory::Undefined;
     for (id, _, m) in mods {
         let n = normalize_id(id);
-        let rule = rules.get(&n);
+        let rule = rules.get(&n).or_else(|| own.get(&n));
         let (category, guessed) = m.map(from_mod).unwrap_or((previous, true));
         previous = rule.and_then(|r| r.category).unwrap_or(category);
         if let Some(r) = rule {
@@ -283,6 +310,7 @@ pub fn plan_order<'a>(
                 guessed: rule.and_then(|r| r.category).is_none() && guessed,
                 first: rule.map(|r| r.first).unwrap_or_default(),
                 last: rule.map(|r| r.last).unwrap_or_default(),
+                from_mod_info: own.contains_key(&n),
             },
         );
         data.push(OrderData {

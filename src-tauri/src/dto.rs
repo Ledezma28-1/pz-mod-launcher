@@ -358,12 +358,19 @@ impl OrderProposal {
                 .map(|m| MoveDto {
                     category: info.get(&m.id).map(|i| i.category.key().to_string()),
                     guessed: info.get(&m.id).is_some_and(|i| i.guessed),
-                    position: info.get(&m.id).and_then(|i| match (i.first, i.last) {
-                        (Position::On, _) => Some("loadFirst".to_string()),
-                        (_, Position::On) => Some("loadLast".to_string()),
-                        (Position::Category, _) => Some("loadFirstCategory".to_string()),
-                        (_, Position::Category) => Some("loadLastCategory".to_string()),
-                        _ => None,
+                    position: info.get(&m.id).and_then(|i| {
+                        let key = match (i.first, i.last) {
+                            (Position::On, _) => "loadFirst",
+                            (_, Position::On) => "loadLast",
+                            (Position::Category, _) => "loadFirstCategory",
+                            (_, Position::Category) => "loadLastCategory",
+                            _ => return None,
+                        };
+                        Some(if i.from_mod_info {
+                            format!("{key}Mod")
+                        } else {
+                            key.to_string()
+                        })
                     }),
                     id: m.id.clone(),
                     from: m.from,
