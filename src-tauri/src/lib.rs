@@ -67,6 +67,8 @@ struct Session {
     stopped_by_user: bool,
     launched_at: SystemTime,
     zb: bool,
+    meter: Option<pzmm_core::meter::MeterKind>,
+    without: Option<(String, String)>,
 }
 
 fn watched(j: &Game) -> Vec<PathBuf> {
@@ -1033,6 +1035,8 @@ fn profile_settings(id: String, settings: ProfileSettings) -> R<()> {
         p.zombiebuddy.policy = settings.policy;
         p.zombiebuddy.usage = settings.use_zb;
         p.launch.probe = settings.probe;
+        p.launch.meter = settings.meter;
+        p.launch.meter_memory = settings.meter_memory;
         Ok(())
     })
 }
@@ -1177,7 +1181,8 @@ fn view_of(app: &AppHandle, id: &str) -> R<ProfileView> {
         tell("conflicts", 0, 0);
         let ctx = context(&j, &p, &media);
         let findings = conflicts::analyze_with(&resolved, &vis, &ctx, &counted("conflicts"));
-        let v = ProfileView::of(&p, &resolved, findings);
+        let mut v = ProfileView::of(&p, &resolved, findings);
+        v.settings.meter_options = meter_options(ctx.zb.as_deref(), &p.zombiebuddy.policy);
         logging::info(&format!("analysis of {id}: done in {:?}", start.elapsed()));
         let signature = signature_count(&p, &vis);
         e.counts
@@ -1452,6 +1457,97 @@ fn starting_profile() -> Option<String> {
     lock(&STARTING).clone()
 }
 
+#[tauri::command(async)]
+fn profile_meter(app: AppHandle, id: String) -> R<dto::MeterRead> {
+    let cache = store()?.cache(&id);
+    if let pzmm_core::meter::ReadResult::Bad(why) = pzmm_core::meter::read(&cache) {
+        return Ok(dto::MeterRead {
+            view: None,
+            unreadable: Some(why),
+        });
+    }
+    Ok(dto::MeterRead {
+        view: meter_view(&app, &id, &cache)?,
+        unreadable: None,
+    })
+}
+
+#[tauri::command(async)]
+fn profile_measurements(id: String) -> R<Vec<pzmm_core::measurements::Header>> {
+    Ok(pzmm_core::measurements::headers(&store()?.folder(&id)))
+}
+
+#[tauri::command(async)]
+fn compare_measurements(
+    id: String,
+    before: u64,
+    after: u64,
+) -> R<pzmm_core::measurements::Comparison> {
+    let dir = store()?.folder(&id);
+    let find = |at: u64| {
+        pzmm_core::measurements::load(&dir, at)
+            .ok_or_else(|| "esa medición ya no existe".to_string())
+    };
+    Ok(pzmm_core::measurements::compare(
+        &find(before)?,
+        &find(after)?,
+    ))
+}
+
+#[tauri::command]
+async fn launch_without(app: AppHandle, id: String, mod_id: String, name: String) -> R<u32> {
+    let temp = in_thread(move || {
+        let a = store()?;
+        let origin = a.load(&id).map_err(err)?;
+        if origin.launch.meter.is_none() {
+            return Err("este perfil no tiene el medidor encendido".to_string());
+        }
+        let temp = duplicate_profile(&id, &name)?;
+        let undo = |e: String| {
+            let _ = trash::delete(a.folder(&temp.id));
+            e
+        };
+        let mut q = pzmm_core::measurements::without_mod(&origin, &mod_id);
+        q.id = temp.id.clone();
+        q.name = temp.name.clone();
+        a.save(&q).map_err(err).map_err(undo)?;
+        let marker = serde_json::to_string(&(id.clone(), mod_id.clone())).map_err(err)?;
+        profiles::write_atomic(&a.folder(&temp.id).join(WITHOUT_FILE), &marker)
+            .map_err(err)
+            .map_err(undo)?;
+        if let Some(save) = newest_save(&a.cache(&id)) {
+            let rel = save.strip_prefix(a.cache(&id)).map_err(err).map_err(undo)?;
+            copy_folder(&save, &a.cache(&temp.id).join(rel))
+                .map_err(err)
+                .map_err(undo)?;
+            pzmm_core::saves::remove_everywhere(&a.cache(&temp.id), &mod_id)
+                .map_err(err)
+                .map_err(undo)?;
+        }
+        Ok(temp.id)
+    })
+    .await?;
+    let started = launch(app, temp.clone()).await;
+    if started.is_err()
+        && let Ok(a) = store()
+    {
+        let _ = trash::delete(a.folder(&temp));
+    }
+    started
+}
+
+fn newest_save(cache: &std::path::Path) -> Option<PathBuf> {
+    std::fs::read_dir(cache.join("Saves"))
+        .ok()?
+        .flatten()
+        .filter(|m| m.path().is_dir())
+        .flat_map(|m| std::fs::read_dir(m.path()).into_iter().flatten().flatten())
+        .filter(|w| w.path().is_dir())
+        .filter_map(|w| Some((w.metadata().ok()?.modified().ok()?, w.path())))
+        .max_by_key(|(t, _)| *t)
+        .map(|(_, p)| p)
+}
+
 #[tauri::command]
 async fn launch(app: AppHandle, id: String) -> R<u32> {
     in_thread(move || {
@@ -1490,6 +1586,33 @@ async fn launch(app: AppHandle, id: String) -> R<u32> {
         } else {
             pzmm_core::probe::remove(&cache).map_err(err)?;
         }
+        let mut launched = p.clone();
+        if let Some(kind) = p.launch.meter {
+            let zb_now = zb::jar_version(&j.folder.join("ZombieBuddy.jar"));
+            pzmm_core::meter::availability(kind, zb_now.as_deref(), &p.zombiebuddy.policy)
+                .map_err(|u| meter_unavailable(&u))?;
+            let jars = app.path().resource_dir().ok().map(|d| d.join("meter"));
+            pzmm_core::meter::install(
+                &cache,
+                kind,
+                p.launch.meter_memory,
+                &p.mod_list().text(),
+                jars.as_deref(),
+            )
+            .map_err(err)?;
+            launched
+                .launch
+                .jvm_extra
+                .extend(pzmm_core::meter::jfr_args(&cache));
+        } else {
+            pzmm_core::meter::remove(&cache).map_err(err)?;
+        }
+        pzmm_core::saves::set_first_everywhere(
+            &cache,
+            pzmm_core::meter::ID,
+            p.launch.meter.is_some(),
+        )
+        .map_err(err)?;
         let wanted = links::wanted(&entries);
         let changes = links::sync(&cache.join("mods"), &wanted).map_err(err)?;
         if !changes.taken.is_empty() {
@@ -1504,11 +1627,7 @@ async fn launch(app: AppHandle, id: String) -> R<u32> {
             .filter(|x| x.enabled)
             .filter_map(|x| x.found?.info.as_ref())
             .any(|i| i.is_java());
-        let use_zb = match p.zombiebuddy.usage.as_str() {
-            "si" => true,
-            "no" => false,
-            _ => has_java,
-        };
+        let use_zb = uses_zb(&p.zombiebuddy.usage, has_java, p.launch.meter);
         if use_zb && !j.folder.join(zb::loader_of(j.depot)).is_file() {
             return Err("este perfil usa mods Java y ZombieBuddy no está instalado".into());
         }
@@ -1516,7 +1635,7 @@ async fn launch(app: AppHandle, id: String) -> R<u32> {
             policy: p.zombiebuddy.policy.clone(),
             verbosity: p.zombiebuddy.verbosity,
         });
-        let line = launch::build(&j, &p, &cache, zb_opts.as_ref()).map_err(err)?;
+        let line = launch::build(&j, &launched, &cache, zb_opts.as_ref()).map_err(err)?;
         *lock(&e.steam) = None;
         let folders = watched(&j);
         let t0 = Instant::now();
@@ -1534,6 +1653,8 @@ async fn launch(app: AppHandle, id: String) -> R<u32> {
             t0.elapsed()
         ));
         let game = launch::launch(&line, &CANCEL_START).map_err(err)?;
+        let without = read_without(&a.folder(&p.id));
+        let _ = std::fs::remove_file(a.folder(&p.id).join(WITHOUT_FILE));
         let pid = game.id();
         *lock(&e.session) = Some(Session {
             profile: id.clone(),
@@ -1545,8 +1666,15 @@ async fn launch(app: AppHandle, id: String) -> R<u32> {
             stopped_by_user: false,
             launched_at: SystemTime::now() - Duration::from_secs(2),
             zb: use_zb,
+            meter: p.launch.meter,
+            without: without.clone(),
         });
-        watch(app.clone(), cache.join("console.txt"), active);
+        watch(
+            app.clone(),
+            cache.join("console.txt"),
+            active,
+            p.launch.meter.map(|_| (cache.clone(), without)),
+        );
         window_on_play(&app, true);
         Ok(pid)
     })
@@ -1594,7 +1722,12 @@ fn still_loading(requested: usize, loaded: usize, running: Duration, quiet: Dura
     loaded < requested && quiet < Duration::from_secs(10)
 }
 
-fn watch(app: AppHandle, console: PathBuf, requested: usize) {
+fn watch(
+    app: AppHandle,
+    console: PathBuf,
+    requested: usize,
+    meter: Option<(PathBuf, Option<(String, String)>)>,
+) {
     let launch = std::time::SystemTime::now() - Duration::from_secs(2);
     std::thread::spawn(move || {
         let (mut from, mut rest) = (0u64, Vec::new());
@@ -1604,6 +1737,9 @@ fn watch(app: AppHandle, console: PathBuf, requested: usize) {
         let mut recent_lines: std::collections::VecDeque<String> =
             std::collections::VecDeque::new();
         let mut back = 0u64;
+        let mut mods_loaded: Option<f64> = None;
+        let mut meter_seen: Option<SystemTime> = None;
+        let mut last_view: Option<pzmm_core::meter::MeterView> = None;
         loop {
             std::thread::sleep(Duration::from_millis(500));
             back += 1;
@@ -1615,6 +1751,19 @@ fn watch(app: AppHandle, console: PathBuf, requested: usize) {
                 },
                 Err(_) => return,
             };
+            if let Some((c, without)) = meter.as_ref().filter(|_| back.is_multiple_of(10))
+                && let Some(view) = live_meter(&app, &profile, c, &mut meter_seen)
+            {
+                if let Some(prev) = last_view
+                    .take()
+                    .filter(|p| view.elapsed_s + 1.0 < p.elapsed_s)
+                    && let Err(e) =
+                        save_measurement(&app, &profile, prev, None, mods_loaded, without)
+                {
+                    logging::error(&format!("meter: {e}"));
+                }
+                last_view = Some(view);
+            }
             let fresh = std::fs::metadata(&console)
                 .and_then(|m| m.modified())
                 .is_ok_and(|m| m >= launch);
@@ -1655,6 +1804,9 @@ fn watch(app: AppHandle, console: PathBuf, requested: usize) {
             let code_known = session.game.code_known();
             let running = session.start.elapsed();
             loading = loading && still_loading(requested, loaded, running, last_loaded.elapsed());
+            if !loading && mods_loaded.is_none() {
+                mods_loaded = Some(running.as_secs_f64());
+            }
             let mut state = SessionState {
                 profile: session.profile.clone(),
                 seconds: running.as_secs(),
@@ -1690,10 +1842,21 @@ fn watch(app: AppHandle, console: PathBuf, requested: usize) {
                 );
             }
             let zb_used = ended.as_ref().is_some_and(|s| s.zb);
+            let measure = ended
+                .as_ref()
+                .filter(|s| s.meter.is_some())
+                .map(|s| (s.profile.clone(), s.cache.clone(), s.without.clone()));
             let (before, ended) = match ended {
                 Some(s) => (
                     s.before,
-                    Some((s.profile, s.pid, s.cache, s.stopped_by_user, s.launched_at)),
+                    Some((
+                        s.profile,
+                        s.pid,
+                        s.cache,
+                        s.stopped_by_user,
+                        s.launched_at,
+                        s.meter.is_some(),
+                    )),
                 ),
                 None => (None, None),
             };
@@ -1734,8 +1897,9 @@ fn watch(app: AppHandle, console: PathBuf, requested: usize) {
                 state.seconds,
                 state.integrity.as_ref().map(|i| i.total).unwrap_or(0)
             ));
-            if let Some((id, pid, cache, stopped, since)) = ended {
+            if let Some((id, pid, cache, stopped, since, metered)) = ended {
                 let ended = Ended {
+                    metered,
                     pid,
                     stopped,
                     since,
@@ -1746,11 +1910,170 @@ fn watch(app: AppHandle, console: PathBuf, requested: usize) {
                     .map_err(|e| logging::error(&format!("diagnosis: {e}")))
                     .ok();
             }
+            if let Some((id, cache, without)) = measure
+                && let Err(e) = finish_measurement(&app, &id, &cache, without, mods_loaded)
+            {
+                logging::error(&format!("meter: {e}"));
+            }
             window_on_play(&app, false);
             let _ = app.emit("session", &state);
             return;
         }
     });
+}
+
+fn uses_zb(usage: &str, has_java: bool, meter: Option<pzmm_core::meter::MeterKind>) -> bool {
+    if meter.is_some_and(|m| m.is_java()) {
+        return true;
+    }
+    match usage {
+        "si" => true,
+        "no" => false,
+        _ => has_java,
+    }
+}
+
+fn meter_unavailable(u: &pzmm_core::meter::Unavailable) -> String {
+    use pzmm_core::meter::Unavailable;
+    match u {
+        Unavailable::NoZombieBuddy => "el medidor Java necesita ZombieBuddy instalado".into(),
+        Unavailable::OtherChannel { installed } => {
+            format!("el medidor elegido no es para el ZombieBuddy instalado ({installed})")
+        }
+        Unavailable::PolicyDenyNew => {
+            "con la política deny-new ZombieBuddy rechaza el medidor sin firmar".into()
+        }
+    }
+}
+
+fn meter_options(zb_installed: Option<&str>, policy: &str) -> Vec<dto::MeterOption> {
+    use pzmm_core::meter::MeterKind;
+    [MeterKind::Lua, MeterKind::ZbStable, MeterKind::ZbBeta]
+        .into_iter()
+        .map(|kind| dto::MeterOption {
+            kind,
+            unavailable: pzmm_core::meter::availability(kind, zb_installed, policy).err(),
+        })
+        .collect()
+}
+
+const WITHOUT_FILE: &str = "sin-mod.json";
+
+fn read_without(profile_dir: &std::path::Path) -> Option<(String, String)> {
+    let t = std::fs::read_to_string(profile_dir.join(WITHOUT_FILE)).ok()?;
+    serde_json::from_str(&t).ok()
+}
+
+fn meter_view(
+    app: &AppHandle,
+    id: &str,
+    cache: &std::path::Path,
+) -> R<Option<pzmm_core::meter::MeterView>> {
+    let pzmm_core::meter::ReadResult::Report(r) = pzmm_core::meter::read(cache) else {
+        return Ok(None);
+    };
+    let e = app.state::<AppState>();
+    let j = game(&e)?;
+    let p = store()?.load(id).map_err(err)?;
+    let vis = profile_mods(&e, id)?;
+    let mods: Vec<&ScannedMod> = vis.iter().collect();
+    Ok(Some(pzmm_core::meter::attribute(
+        &r,
+        &mods,
+        &p.mod_list().text(),
+        Some(&j.folder),
+        Some(cache),
+    )))
+}
+
+fn live_meter(
+    app: &AppHandle,
+    id: &str,
+    cache: &std::path::Path,
+    seen: &mut Option<SystemTime>,
+) -> Option<pzmm_core::meter::MeterView> {
+    let file = cache
+        .join("mod_storage")
+        .join(pzmm_core::meter::ID)
+        .join(pzmm_core::meter::OUT);
+    let modified = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
+    if *seen == Some(modified) {
+        return None;
+    }
+    let view = meter_view(app, id, cache).ok().flatten()?;
+    *seen = Some(modified);
+    let _ = app.emit(
+        "meter",
+        &dto::MeterEvent {
+            profile: id.to_string(),
+            view: view.clone(),
+        },
+    );
+    Some(view)
+}
+
+fn save_measurement(
+    app: &AppHandle,
+    id: &str,
+    view: pzmm_core::meter::MeterView,
+    jfr: Option<pzmm_core::jfr::JfrSummary>,
+    mods_loaded: Option<f64>,
+    without: &Option<(String, String)>,
+) -> R<()> {
+    if view.game_start_s.is_none() {
+        logging::info("meter: the game never started, nothing saved");
+        return Ok(());
+    }
+    let (owner, left_out) = match without {
+        Some((origin, m)) => (origin.clone(), Some(m.clone())),
+        None => (id.to_string(), None),
+    };
+    let m = pzmm_core::measurements::Measurement {
+        at: SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+        view,
+        jfr,
+        mods_loaded_s: mods_loaded,
+        without: left_out,
+    };
+    pzmm_core::measurements::save(&store()?.folder(&owner), &m).map_err(err)?;
+    let _ = app.emit("measurement", &owner);
+    Ok(())
+}
+
+fn finish_measurement(
+    app: &AppHandle,
+    id: &str,
+    cache: &std::path::Path,
+    without: Option<(String, String)>,
+    mods_loaded: Option<f64>,
+) -> R<()> {
+    struct Temporary(Option<PathBuf>);
+    impl Drop for Temporary {
+        fn drop(&mut self) {
+            if let Some(f) = self.0.take() {
+                let _ = trash::delete(f);
+            }
+        }
+    }
+    let _temporary = Temporary(
+        without
+            .as_ref()
+            .and_then(|_| store().ok().map(|a| a.folder(id))),
+    );
+    let e = app.state::<AppState>();
+    let j = game(&e)?;
+    let jfr_file = cache.join(pzmm_core::meter::JFR);
+    let jfr = pzmm_core::jfr::print(&j.folder, &jfr_file)
+        .ok()
+        .and_then(|t| pzmm_core::jfr::summarize_json(&t).ok());
+    let _ = std::fs::remove_file(&jfr_file);
+    let Some(view) = meter_view(app, id, cache)? else {
+        logging::info("meter: no report in this session");
+        return Ok(());
+    };
+    save_measurement(app, id, view, jfr, mods_loaded, &without)
 }
 
 struct Ended {
@@ -1759,6 +2082,7 @@ struct Ended {
     since: SystemTime,
     code: Option<i32>,
     code_known: bool,
+    metered: bool,
 }
 
 fn find_crash_report(cache: &std::path::Path, pid: u32, since: SystemTime) -> Option<PathBuf> {
@@ -2133,6 +2457,11 @@ fn diagnose(app: &AppHandle, id: &str, cache: &std::path::Path, ended: &Ended) -
         not_loaded: &missing,
         issues: &issues,
         user: user.as_deref(),
+        performance: ended
+            .metered
+            .then(|| meter_view(app, id, cache).ok().flatten())
+            .flatten()
+            .as_ref(),
     });
     let d = Diagnosis {
         end,
@@ -3764,6 +4093,10 @@ pub fn run() {
             library,
             mod_details,
             launch,
+            launch_without,
+            profile_meter,
+            profile_measurements,
+            compare_measurements,
             session_stop,
             session_last_diagnosis,
             session_report,

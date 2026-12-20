@@ -30,6 +30,7 @@
     { id: 'export', key: 'profile.tab.export' },
     { id: 'sandbox', key: 'profile.tab.sandbox' },
     { id: 'console', key: 'profile.tab.console' },
+    { id: 'performance', key: 'profile.tab.performance' },
     { id: 'settings', key: 'profile.tab.settings' },
   ];
 

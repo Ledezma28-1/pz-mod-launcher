@@ -45,6 +45,14 @@ pub struct LaunchSettings {
     pub modfolders: Vec<String>,
     #[serde(default, rename = "sonda", skip_serializing_if = "std::ops::Not::not")]
     pub probe: bool,
+    #[serde(default, rename = "medidor", skip_serializing_if = "Option::is_none")]
+    pub meter: Option<crate::meter::MeterKind>,
+    #[serde(
+        default,
+        rename = "medir_memoria",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub meter_memory: bool,
 }
 
 fn modfolders_default() -> Vec<String> {
@@ -82,6 +90,8 @@ impl LaunchSettings {
                 game_extra: Vec::new(),
                 modfolders,
                 probe: false,
+                meter: None,
+                meter_memory: false,
             },
             ignored,
         )
@@ -112,6 +122,8 @@ impl Default for LaunchSettings {
             game_extra: Vec::new(),
             modfolders: modfolders_default(),
             probe: false,
+            meter: None,
+            meter_memory: false,
         }
     }
 }
@@ -425,7 +437,7 @@ impl Profile {
             .mods
             .iter()
             .map(|m| normalize_id(m))
-            .filter(|m| m != crate::probe::ID)
+            .filter(|m| m != crate::probe::ID && m != crate::meter::ID)
             .collect();
         let common_ours: Vec<&String> = ours.iter().filter(|m| theirs.contains(m)).collect();
         let common_theirs: Vec<&String> = theirs.iter().filter(|m| ours.contains(m)).collect();
@@ -451,7 +463,7 @@ impl Profile {
         let mut theirs: Vec<String> = Vec::new();
         for m in &game.mods {
             let id = normalize_id(m);
-            if id != crate::probe::ID && !theirs.contains(&id) {
+            if id != crate::probe::ID && id != crate::meter::ID && !theirs.contains(&id) {
                 theirs.push(id);
             }
         }
@@ -725,6 +737,9 @@ pub fn prepare_cache(
     let mods = cache.join("mods");
     fs::create_dir_all(&mods).map_err(Error::io(&mods))?;
     let mut list = profile.mod_list();
+    if profile.launch.meter.is_some() {
+        list.mods.insert(0, crate::meter::ID.to_string());
+    }
     if profile.launch.probe {
         list.mods.push(crate::probe::ID.to_string());
     }

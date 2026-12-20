@@ -1,6 +1,6 @@
 use pzmm_core::version::NEWEST_KNOWN;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use pzmm_core::mods::{self, Layout, ScannedMod, Source};
 use pzmm_core::profiles::{self, ModEntry, ProfileStore};
 use pzmm_core::{PZ_APP_ID, backups, conflicts, integrity, launch, order, steam, zb};
 
-const USAGE: &str = "usage: pzmm-cli env | scan | profile create|list|mods|import | cmdline <id> | launch <id> | zb status|install|uninstall | backup restore | order | conflicts | predict <id> <console.txt> | patches [<id>] [--zb <v>] | probe <id> [--on|--off] | maps <id> | lotpack <folder> <x> <y> [<folder2>] | export | sandbox | workshop | console | integrity";
+const USAGE: &str = "usage: pzmm-cli env | scan | profile create|list|mods|import | cmdline <id> | launch <id> | zb status|install|uninstall | backup restore | order | conflicts | predict <id> <console.txt> | patches [<id>] [--zb <v>] | probe <id> [--on|--off] | meter <id> [--lua|--zb-stable|--zb-beta|--off] | maps <id> | lotpack <folder> <x> <y> [<folder2>] | export | sandbox | workshop | console | integrity";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -28,6 +28,7 @@ fn main() -> ExitCode {
         Some("predict") => predict_cli(rest),
         Some("patches") => patches_cli(rest),
         Some("probe") => probe_cli(rest),
+        Some("meter") => meter_cli(rest),
         Some("lotpack") => lotpack_cli(rest),
         Some("maps") => maps_cli(rest),
         Some("workshop") => workshop_cli(rest),
@@ -413,6 +414,35 @@ fn prepare(args: &[String]) -> pzmm_core::CoreResult<Prepared> {
     } else {
         pzmm_core::probe::remove(&cache)?;
     }
+    let mut launched = p.clone();
+    if let Some(kind) = p.launch.meter {
+        let zb_now = zb::jar_version(&j.folder.join("ZombieBuddy.jar"));
+        if let Err(u) =
+            pzmm_core::meter::availability(kind, zb_now.as_deref(), &p.zombiebuddy.policy)
+        {
+            return Err(pzmm_core::Error::Backup(format!(
+                "meter not available: {u:?}"
+            )));
+        }
+        let jars = option(args, "--jars")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../meter/out"));
+        pzmm_core::meter::install(
+            &cache,
+            kind,
+            p.launch.meter_memory,
+            &p.mod_list().text(),
+            Some(&jars),
+        )?;
+        launched
+            .launch
+            .jvm_extra
+            .extend(pzmm_core::meter::jfr_args(&cache));
+        println!("Meter: {kind:?}");
+    } else {
+        pzmm_core::meter::remove(&cache)?;
+    }
+    pzmm_core::saves::set_first_everywhere(&cache, pzmm_core::meter::ID, p.launch.meter.is_some())?;
     let link = pzmm_core::links::sync(
         &a.cache(&p.id).join("mods"),
         &pzmm_core::links::wanted(&conflicts::profile_entries(&p, &seen)),
@@ -434,11 +464,12 @@ fn prepare(args: &[String]) -> pzmm_core::CoreResult<Prepared> {
             m.id().is_some_and(|i| active.contains(&i))
                 && m.info.as_ref().is_some_and(|i| i.is_java())
         });
-    let use_zb = match p.zombiebuddy.usage.as_str() {
-        "si" => true,
-        "no" => false,
-        _ => has_java,
-    };
+    let use_zb = p.launch.meter.is_some_and(|m| m.is_java())
+        || match p.zombiebuddy.usage.as_str() {
+            "si" => true,
+            "no" => false,
+            _ => has_java,
+        };
     let loader = zb::loader_of(j.depot);
     if use_zb && !j.folder.join(loader).is_file() {
         return Err(pzmm_core::Error::Backup(format!(
@@ -449,7 +480,7 @@ fn prepare(args: &[String]) -> pzmm_core::CoreResult<Prepared> {
         policy: p.zombiebuddy.policy.clone(),
         verbosity: p.zombiebuddy.verbosity,
     });
-    let l = launch::build(&j, &p, &a.cache(&p.id), zb_opts.as_ref())?;
+    let l = launch::build(&j, &launched, &a.cache(&p.id), zb_opts.as_ref())?;
     Ok((j, a, p, l))
 }
 
@@ -460,7 +491,17 @@ fn line(args: &[String]) -> pzmm_core::CoreResult<()> {
 }
 
 fn launch(args: &[String]) -> pzmm_core::CoreResult<()> {
-    let (j, a, p, l) = prepare(args)?;
+    let (j, a, p, mut l) = prepare(args)?;
+    if let Some(dir) = option(args, "--zb-config-dir") {
+        for x in l
+            .args
+            .iter_mut()
+            .filter(|x| x.starts_with("-agentlib:zbNative") || x.starts_with("-javaagent:"))
+        {
+            let sep = if x.contains('=') { ',' } else { '=' };
+            *x = format!("{x}{sep}config_dir={dir}");
+        }
+    }
     let cache = a.cache(&p.id);
     println!("Command line: {}", l.text());
     let watched = integrity::session_folders(&j);
@@ -524,7 +565,8 @@ fn launch(args: &[String]) -> pzmm_core::CoreResult<()> {
     }
     let mut list =
         pzmm_core::mod_list::ModList::read_file(&cache.join("mods").join("default.txt"))?;
-    list.mods.retain(|m| m != pzmm_core::probe::ID);
+    list.mods
+        .retain(|m| m != pzmm_core::probe::ID && m != pzmm_core::meter::ID);
     let equal = if list.mods == p.mod_list().mods {
         "equal"
     } else {
@@ -954,6 +996,74 @@ fn probe_names(
     ctx: &conflicts::Context,
 ) -> Vec<String> {
     conflicts::lua_contested(entries, visible, ctx)
+}
+
+fn meter_cli(args: &[String]) -> pzmm_core::CoreResult<()> {
+    use pzmm_core::meter::{MeterKind, ReadResult};
+    let id = args.first().ok_or_else(|| missing("the profile id"))?;
+    let a = store(args)?;
+    let mut p = a.load(id)?;
+    let choice = args.iter().find_map(|x| match x.as_str() {
+        "--lua" => Some(Some(MeterKind::Lua)),
+        "--zb-stable" => Some(Some(MeterKind::ZbStable)),
+        "--zb-beta" => Some(Some(MeterKind::ZbBeta)),
+        "--off" => Some(None),
+        _ => None,
+    });
+    if let Some(kind) = choice {
+        p.launch.meter = kind;
+        a.save(&p)?;
+        println!("meter {kind:?}");
+        return Ok(());
+    }
+    let j = game::detect()?;
+    let cache = a.cache(&p.id);
+    let report = match pzmm_core::meter::read(&cache) {
+        ReadResult::Report(r) => r,
+        ReadResult::Bad(why) => {
+            println!("the meter's report cannot be read: {why}");
+            return Ok(());
+        }
+        ReadResult::None => {
+            println!("no report yet (turn the meter on and launch the profile)");
+            return Ok(());
+        }
+    };
+    let vis = scan_for(&j, &cache);
+    let mods: Vec<&ScannedMod> = vis.iter().collect();
+    let v = pzmm_core::meter::attribute(
+        &report,
+        &mods,
+        &p.mod_list().text(),
+        Some(&j.folder),
+        Some(&cache),
+    );
+    println!(
+        "{} meter, {:.0} s{}: FPS {:.0}, p99 frame {:.0} ms, {} slow frames, meter cost {:.0} ms",
+        if v.precise { "Java" } else { "Lua" },
+        v.elapsed_s,
+        if v.other_list {
+            " (another mod list)"
+        } else {
+            ""
+        },
+        v.summary.fps,
+        v.summary.frame_ms_p99,
+        v.summary.slow_frames,
+        v.overhead_ns as f64 / 1e6
+    );
+    let minutes = (v.played_s / 60.0).max(1.0 / 60.0);
+    for c in &v.mods {
+        println!(
+            "  {:32} {:>9.1} ms/min {:>5.1}% {:>9} calls{}",
+            c.id.as_deref().unwrap_or("(unidentified)"),
+            c.ns as f64 / 1e6 / minutes,
+            c.share * 100.0,
+            c.calls,
+            if c.few_data { "  few data" } else { "" }
+        );
+    }
+    Ok(())
 }
 
 fn probe_cli(args: &[String]) -> pzmm_core::CoreResult<()> {

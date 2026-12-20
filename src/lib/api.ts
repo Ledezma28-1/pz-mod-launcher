@@ -2,6 +2,10 @@
 import { errorNotes } from './ui-errors';
 import type {
   Layout,
+  MeterRead,
+  MeasurementHeader,
+  Comparison,
+  MeterEvent,
   SaveGap,
   BisectAnswer,
   ProfileSettings,
@@ -155,6 +159,10 @@ export const api = {
   openUrl: (url: string) => call<void>('open_url', { url }),
   steamProfile: () => call<SteamProfile | null>('steam_profile'),
   probeReport: (id: string) => call<ProbeReport | null>('probe_report', { id }),
+  profileMeter: (id: string) => call<MeterRead>('profile_meter', { id }),
+  measurements: (id: string) => call<MeasurementHeader[]>('profile_measurements', { id }),
+  compareMeasurements: (id: string, before: number, after: number) => call<Comparison>('compare_measurements', { id, before, after }),
+  launchWithout: (id: string, modId: string, name: string) => call<number>('launch_without', { id, modId, name }),
   workshopTags: () => call<string[]>('workshop_tags'),
   workshopSearch: (query: WorkshopQuery) => call<WorkshopPage>('workshop_search', { query }),
   workshopDetails: (ids: number[], complete: boolean) => call<WorkshopDetails[]>('workshop_details', { ids, complete }),
@@ -182,6 +190,18 @@ export async function onSession(f: (e: SessionState) => void): Promise<() => voi
   if (!inTauri) return () => {};
   const { listen } = await import('@tauri-apps/api/event');
   return listen<SessionState>('session', (ev) => f(ev.payload));
+}
+
+export async function onMeter(f: (e: MeterEvent) => void): Promise<() => void> {
+  if (!inTauri) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<MeterEvent>('meter', (ev) => f(ev.payload));
+}
+
+export async function onMeasurement(f: (profile: string) => void): Promise<() => void> {
+  if (!inTauri) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<string>('measurement', (ev) => f(ev.payload));
 }
 
 export async function onConsole(f: (e: ConsoleLines) => void): Promise<() => void> {

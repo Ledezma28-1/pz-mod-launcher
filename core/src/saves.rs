@@ -128,6 +128,45 @@ pub fn add(cache: &Path, dir: &str, enabled: &[String]) -> CoreResult<usize> {
     Ok(new.len())
 }
 
+pub fn set_first_everywhere(cache: &Path, id: &str, on: bool) -> CoreResult<usize> {
+    edit_every_list(cache, |mods| {
+        let before = mods.clone();
+        mods.retain(|m| normalize_id(m) != id);
+        if on {
+            mods.insert(0, id.to_string());
+        }
+        *mods != before
+    })
+}
+
+pub fn remove_everywhere(cache: &Path, id: &str) -> CoreResult<usize> {
+    let id = normalize_id(id);
+    edit_every_list(cache, |mods| {
+        let n = mods.len();
+        mods.retain(|m| normalize_id(m) != id);
+        mods.len() != n
+    })
+}
+
+fn edit_every_list(
+    cache: &Path,
+    mut change: impl FnMut(&mut Vec<String>) -> bool,
+) -> CoreResult<usize> {
+    let mut n = 0;
+    for dir in save_dirs(cache) {
+        let path = cache.join("Saves").join(&dir).join("mods.txt");
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let mut list = ModList::read(&text);
+        if change(&mut list.mods) {
+            write_atomic(&path, &list.text())?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 pub fn restore(cache: &Path, dir: &str) -> CoreResult<()> {
     let path = folder(cache, dir)?.join("mods.txt");
     let bak = path.with_extension("txt.bak");

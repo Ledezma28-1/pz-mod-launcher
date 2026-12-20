@@ -130,6 +130,30 @@ pub struct ProfileSettings {
     pub use_zb: String,
     #[serde(default)]
     pub probe: bool,
+    #[serde(default)]
+    pub meter: Option<pzmm_core::meter::MeterKind>,
+    #[serde(default)]
+    pub meter_memory: bool,
+    #[serde(default, skip_deserializing)]
+    pub meter_options: Vec<MeterOption>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct MeterOption {
+    pub kind: pzmm_core::meter::MeterKind,
+    pub unavailable: Option<pzmm_core::meter::Unavailable>,
+}
+
+#[derive(Serialize)]
+pub struct MeterRead {
+    pub view: Option<pzmm_core::meter::MeterView>,
+    pub unreadable: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct MeterEvent {
+    pub profile: String,
+    pub view: pzmm_core::meter::MeterView,
 }
 
 #[derive(Serialize)]
@@ -304,6 +328,9 @@ impl ProfileView {
                 policy: p.zombiebuddy.policy.clone(),
                 use_zb: p.zombiebuddy.usage.clone(),
                 probe: p.launch.probe,
+                meter: p.launch.meter,
+                meter_memory: p.launch.meter_memory,
+                meter_options: Vec::new(),
             },
         }
     }

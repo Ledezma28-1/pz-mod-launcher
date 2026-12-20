@@ -1308,7 +1308,7 @@ pub fn check_prediction(
     let real_order: Vec<String> = real_order
         .iter()
         .map(|m| normalize_id(m))
-        .filter(|m| m != crate::probe::ID)
+        .filter(|m| m != crate::probe::ID && m != crate::meter::ID)
         .collect();
     let real: BTreeSet<(String, String)> = real_overrides
         .iter()

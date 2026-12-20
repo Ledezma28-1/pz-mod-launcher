@@ -19,6 +19,7 @@
   import MapsTab from './lib/components/MapsTab.svelte';
   import SandboxEditor from './lib/components/SandboxEditor.svelte';
   import Console from './lib/components/Console.svelte';
+  import PerformanceTab from './lib/components/PerformanceTab.svelte';
   import Terminal from '@lucide/svelte/icons/square-terminal';
   import DetailPanel from './lib/components/DetailPanel.svelte';
   import Library from './lib/components/Library.svelte';
@@ -108,7 +109,7 @@
       const order = q.get('order');
       if (order) await app.proposeOrder();
       const tab = q.get('tab');
-      if (tab === 'order' || tab === 'conflicts' || tab === 'maps' || tab === 'export' || tab === 'sandbox' || tab === 'console' || tab === 'settings') {
+      if (tab === 'order' || tab === 'conflicts' || tab === 'maps' || tab === 'export' || tab === 'sandbox' || tab === 'console' || tab === 'performance' || tab === 'settings') {
         app.tab = tab;
         app.screen = 'profile';
       }
@@ -259,6 +260,8 @@
                 {#key app.view.id}<SandboxEditor />{/key}
               {:else if app.tab === 'console'}
                 <Console />
+              {:else if app.tab === 'performance'}
+                {#key app.view.id}<PerformanceTab />{/key}
               {:else}
                 {#key app.view.id}<ProfileSettings />{/key}
               {/if}

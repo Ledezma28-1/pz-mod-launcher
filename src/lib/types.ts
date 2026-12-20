@@ -182,6 +182,9 @@ export interface ProfileSettings {
   policy: 'prompt' | 'deny-new' | 'allow-all';
   use_zb: 'auto' | 'si' | 'no';
   probe: boolean;
+  meter: MeterKind | null;
+  meter_memory: boolean;
+  meter_options?: MeterOption[];
 }
 
 export interface ProbeReport {
@@ -632,3 +635,121 @@ export interface MapsView {
   base_excluded: boolean;
   saved_order: boolean;
 }
+
+
+export type MeterKind = 'lua' | 'zb-estable' | 'zb-beta';
+
+export type MeterUnavailable =
+  | { kind: 'no_zombie_buddy' }
+  | { kind: 'other_channel'; installed: string }
+  | { kind: 'policy_deny_new' };
+
+export interface MeterOption {
+  kind: MeterKind;
+  unavailable: MeterUnavailable | null;
+}
+
+export interface ModCost {
+  key: string | null;
+  id: string | null;
+  ns: number;
+  calls: number;
+  max_ns: number;
+  errors: number;
+  bytes: number;
+  share: number;
+  few_data: boolean;
+}
+
+export interface MeterCall {
+  file: string;
+  mod: string | null;
+  event: string | null;
+  fn: string | null;
+  line: number | null;
+  ns: number;
+  calls: number;
+  max_ns: number;
+  errors: number;
+  bytes: number;
+}
+
+export interface SystemPoint {
+  at_s: number;
+  heap_mb: number | null;
+  cpu_ms: number | null;
+  gpu_ms: number | null;
+  zombies: number | null;
+  gc_count: number | null;
+  gc_ms: number | null;
+  cpu_process: number | null;
+}
+
+export interface MeterView {
+  meter: string;
+  precise: boolean;
+  elapsed_s: number;
+  played_s: number;
+  overhead_ns: number;
+  other_list: boolean;
+  summary: { fps: number; frame_ms_avg: number; frame_ms_p99: number; frames: number; slow_frames: number; top: string | null };
+  mods: ModCost[];
+  calls: { id: string | null; call: MeterCall }[];
+  spikes: { at_s: number; ms: number; top: string[] }[];
+  load: ModCost[];
+  system: SystemPoint[];
+  before: string[];
+  game_start_s: number | null;
+}
+
+export interface JfrSummary {
+  heap_used_mb: [number, number][];
+  heap_max_mb: number;
+  gc_count: number;
+  gc_pause_ms_total: number;
+  gc_pause_ms_max: number;
+  cpu_process: [number, number][];
+  cpu_machine: [number, number][];
+}
+
+export interface Measurement {
+  at: number;
+  view: MeterView;
+  jfr: JfrSummary | null;
+  mods_loaded_s: number | null;
+  without: string | null;
+}
+
+export interface MeasurementHeader {
+  at: number;
+  meter: string;
+  precise: boolean;
+  elapsed_s: number;
+  played_s: number;
+  fps: number;
+  mods_loaded_s: number | null;
+  without: string | null;
+  jfr: JfrSummary | null;
+}
+
+export interface MeasurementSide {
+  ms_per_min: number;
+  share: number;
+  calls: number;
+}
+
+export interface Comparison {
+  rows: { id: string; before: MeasurementSide | null; after: MeasurementSide | null }[];
+  warnings: ('different_meters' | 'too_short')[];
+}
+
+export interface MeterRead {
+  view: MeterView | null;
+  unreadable: string | null;
+}
+
+export interface MeterEvent {
+  profile: string;
+  view: MeterView;
+}
+

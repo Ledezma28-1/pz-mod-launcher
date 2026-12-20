@@ -443,7 +443,9 @@ pub fn scan_profile_folder(cache: &Path, game: Version) -> Vec<ScannedMod> {
     let dir = cache.join("mods");
     let mut out: Vec<ScannedMod> = subfolders(&dir)
         .into_iter()
-        .filter(|n| n != crate::probe::ID && !crate::links::is_link(&dir.join(n)))
+        .filter(|n| {
+            n != crate::probe::ID && n != crate::meter::ID && !crate::links::is_link(&dir.join(n))
+        })
         .map(|n| resolve(&dir.join(&n), Source::Local, format!("cache:{n}"), game))
         .collect();
     let stage = cache.join("Workshop");

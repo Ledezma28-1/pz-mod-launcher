@@ -70,6 +70,24 @@
     </select>
   </label>
   <label>
+    <span class="tag">{t('settings.meter_tag')}</span>
+    <select class="field" bind:value={data.meter}>
+      <option value={null}>{t('settings.meter_off')}</option>
+      {#each v.settings.meter_options ?? [] as o (o.kind)}
+        <option value={o.kind} disabled={!!o.unavailable && data.meter !== o.kind}>
+          {t(`settings.meter.${o.kind}`)}{#if o.unavailable}{' · '}{t(`settings.meter_why.${o.unavailable.kind}`, { v: o.unavailable.kind === 'other_channel' ? o.unavailable.installed : '' })}{/if}
+        </option>
+      {/each}
+    </select>
+    <span class="help">{t('settings.meter_help')}</span>
+  </label>
+  {#if data.meter === 'zb-estable' || data.meter === 'zb-beta'}
+    <label>
+      <span class="tag"></span>
+      <span class="check"><input type="checkbox" bind:checked={data.meter_memory} />{t('settings.meter_memory')}</span>
+    </label>
+  {/if}
+  <label>
     <span class="tag">{t('settings.probe_tag')}</span>
     <span class="check"><input type="checkbox" bind:checked={data.probe} />{t('settings.probe')}</span>
     <span class="help">{t('settings.probe_help')}</span>

@@ -1,17 +1,17 @@
 
-import { onConsole, onChangedMods, onSession, onViewProgress, api, inTauri, message } from './api';
+import { onConsole, onChangedMods, onSession, onViewProgress, onMeter, onMeasurement, api, inTauri, message } from './api';
 import { fixMod, i18n, t, type Key } from './i18n.svelte';
 import { steam } from './steam.svelte';
 import { channelOf, shouldInstall, updateToNotify, type Channel } from './zb-flow';
 import { PALETTES, type Palette } from './palettes';
 import { DISCLAIMER_VERSION, shouldShow } from './disclaimer';
 import { justUpdated, latestRelease, releaseUrl, type Release } from './update';
-import type { Layout, Removed, SaveGap, SteamProfile, AppSettingsData, BisectAnswer, BisectView, Fix, Environment, GameListChange, Issue, SessionState, OrderProposal, ProfileSummary, ProfileView, ViewProgress, WorkshopState } from './types';
+import type { Layout, Removed, SaveGap, SteamProfile, AppSettingsData, BisectAnswer, BisectView, Fix, Environment, GameListChange, Issue, SessionState, OrderProposal, ProfileSummary, ProfileView, ViewProgress, WorkshopState, MeterView, MeterEvent } from './types';
 
 export const ZB_IDS: Record<Channel, number> = { estable: 3619862853, beta: 3812624292 };
 
 export type Screen = 'home' | 'help' | 'profile' | 'library' | 'workshop' | 'zb' | 'install' | 'settings';
-export type Tab = 'order' | 'conflicts' | 'maps' | 'export' | 'sandbox' | 'console' | 'settings';
+export type Tab = 'order' | 'conflicts' | 'maps' | 'export' | 'sandbox' | 'console' | 'performance' | 'settings';
 export type Theme = 'system' | 'light' | 'dark';
 const STORED_THEME: Record<Theme, string> = { system: 'sistema', light: 'claro', dark: 'oscuro' };
 
@@ -37,6 +37,8 @@ class State {
   tab = $state<Tab>('order');
 
   session = $state<SessionState | null>(null);
+  meters = $state.raw<Record<string, MeterView>>({});
+  versionMeasurements = $state(0);
   gameList = $state<GameListChange | null>(null);
   versionMods = $state(0);
   starting = $state(false);
@@ -71,6 +73,19 @@ class State {
 
   row = $derived(this.view?.rows.find((f) => f.id === this.selection) ?? null);
 
+  receiveMeter(m: MeterEvent) {
+    this.meters = { ...this.meters, [m.profile]: m.view };
+  }
+
+  sessionStarted(profile: string) {
+    const { [profile]: _, ...rest } = this.meters;
+    this.meters = rest;
+  }
+
+  meterFor(profile: string | null): MeterView | null {
+    return profile ? (this.meters[profile] ?? null) : null;
+  }
+
   async start() {
     applyTheme(this.theme);
     applyPalette(this.palette);
@@ -84,6 +99,7 @@ class State {
     writeText('seen-version', __VERSION__);
     api.workshopIdle(this.steamIdle).catch(() => {});
     await onSession((p) => {
+      if (!p.finished && (!this.session || this.session.finished || this.session.profile !== p.profile)) this.sessionStarted(p.profile);
       this.session = p;
       this.starting = false;
       if (p.finished) void this.loadSteamProfile();
@@ -115,6 +131,8 @@ class State {
       if (!same) this.errors = { profile: c.profile, list: [] };
       if (c.lines.some((l) => l.includes('ERROR') || l.includes('flushErrorMessage') || l.includes('require('))) this.rereadErrors(c.profile, 1500);
     });
+    await onMeter((m) => this.receiveMeter(m));
+    await onMeasurement(() => this.versionMeasurements++);
     await onViewProgress((p) => {
       if (!inTauri || (this.loadingView && p.profile === this.profileId)) this.viewProgress = p;
     });

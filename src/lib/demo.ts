@@ -1,5 +1,5 @@
 
-import type { AppSettingsData, BisectView, Diagnosis, ModDetails, Environment, Row, Finding, LibraryMod, ProfileSummary, ModKind, ProfileView, Layout } from './types';
+import type { AppSettingsData, BisectView, Diagnosis, ModDetails, Environment, Row, Finding, LibraryMod, ProfileSummary, ModKind, ProfileView, Layout, MeterView, Measurement } from './types';
 
 const state = new URLSearchParams(location.search).get('state') ?? 'normal';
 const zbDemo = new URLSearchParams(location.search).get('zb');
@@ -421,7 +421,20 @@ function view(): ProfileView {
     rows,
     findings,
     edges,
-    settings: { xmx: '8g', game_extra: '-debug', policy: 'prompt', use_zb: 'auto', probe: !!new URLSearchParams(location.search).get('probe') },
+    settings: {
+      xmx: '8g',
+      game_extra: '-debug',
+      policy: 'prompt',
+      use_zb: 'auto',
+      probe: !!new URLSearchParams(location.search).get('probe'),
+      meter: meterParam() === 'off' ? null : meterParam() === 'lua' ? 'lua' : 'zb-estable',
+      meter_memory: meterParam() === 'zb',
+      meter_options: [
+        { kind: 'lua', unavailable: null },
+        { kind: 'zb-estable', unavailable: null },
+        { kind: 'zb-beta', unavailable: { kind: 'other_channel', installed: '2.3.4' } },
+      ],
+    },
     counts: { active: rows.filter((f) => f.enabled).length, blocks: count('Blocks'), warning: count('Warning'), info: count('Info'), detail: count('Detail') },
     sections: [...sections],
   };
@@ -930,6 +943,27 @@ export async function demo<T>(cmd: string, args: Record<string, unknown>): Promi
       return r(null);
     case 'workshop_cache_write':
       return r(undefined);
+    case 'profile_meter':
+      return r({ view: ['off', 'none', 'bad'].includes(meterParam()) ? null : demoMeter(), unreadable: meterParam() === 'bad' ? 'EOF while parsing an object at line 1 column 812' : null });
+    case 'profile_measurements':
+      return r(
+        ['off', 'none'].includes(meterParam())
+          ? []
+          : demoMeasurements().map((m) => ({ at: m.at, meter: m.view.meter, precise: m.view.precise, elapsed_s: m.view.elapsed_s, played_s: m.view.played_s, fps: m.view.summary.fps, mods_loaded_s: m.mods_loaded_s, without: m.without, jfr: m.jfr })),
+      );
+    case 'compare_measurements': {
+      const [a, b] = demoMeasurements();
+      const side = (ns: number, s: number) => ({ ms_per_min: ns / 1e6 / (s / 60), share: 0, calls: 1000 });
+      return r({
+        rows: b.view.mods.filter((m) => m.id).map((m) => {
+          const old = a.view.mods.find((x) => x.id === m.id);
+          return { id: m.id!, before: side(m.ns, b.view.elapsed_s), after: old ? side(old.ns, a.view.elapsed_s) : null };
+        }),
+        warnings: [],
+      });
+    }
+    case 'launch_without':
+      return r(4243);
     case 'probe_report':
       return r(new URLSearchParams(location.search).get('probe') ? { phase: 'start', total: 182, mismatches: [] } : null);
     case 'workshop_waiting':
@@ -1167,3 +1201,60 @@ let settingsDemo: AppSettingsData = {
   new_profile: { xmx: '', game_extra: [], zb_usage: 'auto', zb_policy: 'prompt', import_game_mods: false },
   clear_webview_cache: false,
 };
+
+function meterParam(): string {
+  return new URLSearchParams(location.search).get('meter') ?? 'zb';
+}
+
+function demoMeter(seconds = 754): MeterView {
+  const java = meterParam() !== 'lua';
+  const costs: [string, number, number, number, number][] = [
+    ['TrueActions', 18_400_000_000, 412_000, 41_000_000, 3_100_000_000],
+    ['RVInteriorExpansion', 9_800_000_000, 188_000, 22_000_000, 1_400_000_000],
+    ['ModOptions', 3_900_000_000, 96_000, 9_000_000, 210_000_000],
+    ['BetterSortCC', 2_100_000_000, 51_000, 6_500_000, 95_000_000],
+    ['tsarslib', 1_250_000_000, 28_000, 3_000_000, 40_000_000],
+    ['ZBBetterFPS', 410_000_000, 22, 410_000_000, 0],
+  ];
+  const total = costs.reduce((n, c) => n + c[1], 0) + 6_000_000_000 + 300_000_000;
+  const mods = [
+    ...costs.map(([id, ns, calls, max, bytes]) => ({ key: `ws:1/${id}`, id, ns, calls, max_ns: max, errors: id === 'BetterSortCC' ? 3 : 0, bytes: java ? bytes : 0, share: ns / total, few_data: calls < 30 })),
+    { key: null, id: 'game', ns: 6_000_000_000, calls: 900_000, max_ns: 12_000_000, errors: 0, bytes: 0, share: 6_000_000_000 / total, few_data: false },
+    { key: null, id: null, ns: 300_000_000, calls: 4_000, max_ns: 2_000_000, errors: 0, bytes: 0, share: 300_000_000 / total, few_data: false },
+  ];
+  return {
+    meter: java ? 'zb' : 'lua',
+    precise: java,
+    elapsed_s: seconds,
+    played_s: seconds - 71,
+    overhead_ns: java ? 610_000_000 : 1_900_000_000,
+    other_list: meterParam() === 'other',
+    summary: { fps: 59.3, frame_ms_avg: 16.9, frame_ms_p99: 23, frames: 45_349, slow_frames: 149, top: 'TrueActions' },
+    mods,
+    calls: [
+      { id: 'TrueActions', call: { file: '/ws/TrueActions/42/media/lua/client/TrueActions_Main.lua', mod: 'TrueActions', event: 'OnTick', fn: java ? 'onTick' : null, line: 214, ns: 14_000_000_000, calls: 45_000, max_ns: 41_000_000, errors: 0, bytes: 0 } },
+      { id: 'RVInteriorExpansion', call: { file: '/ws/RVInterior/42/media/lua/client/RVI_Update.lua', mod: null, event: 'OnPlayerUpdate', fn: null, line: 88, ns: 9_000_000_000, calls: 160_000, max_ns: 22_000_000, errors: 0, bytes: 0 } },
+      { id: 'game', call: { file: 'media/lua/client/ISUI/ISInventoryPane.lua', mod: null, event: '', fn: 'render', line: 1201, ns: 4_200_000_000, calls: 45_000, max_ns: 12_000_000, errors: 0, bytes: 0 } },
+    ],
+    spikes: [
+      { at_s: 64.2, ms: 41, top: ['TrueActions', 'RVInteriorExpansion'] },
+      { at_s: 391.7, ms: 22, top: ['ModOptions'] },
+    ],
+    load: java ? costs.slice(0, 4).map(([id], i) => ({ key: `ws:1/${id}`, id, ns: [820, 340, 120, 60][i] * 1_000_000, calls: 14, max_ns: 90_000_000, errors: 0, bytes: 0, share: [0.61, 0.25, 0.09, 0.05][i], few_data: true })) : [],
+    system: Array.from({ length: 12 }, (_, i) => ({ at_s: i * 60, heap_mb: 2100 + i * 85, cpu_ms: java ? null : 9 + (i % 3), gpu_ms: java ? null : 6 + (i % 2), zombies: 40 + i * 6, gc_count: java ? i * 4 : null, gc_ms: java ? i * 30 : null, cpu_process: java ? 0.31 + (i % 4) * 0.02 : null })),
+    before: [],
+    game_start_s: 71,
+  };
+}
+
+function demoMeasurements(): Measurement[] {
+  const now = Math.floor(Date.now() / 1000);
+  const a = demoMeter();
+  const b = demoMeter(612);
+  b.mods = b.mods.map((m) => (m.id === 'TrueActions' ? { ...m, ns: m.ns * 1.4 } : m));
+  return [
+    { at: now - 3600, view: a, jfr: { heap_used_mb: [[0, 1800], [600, 3100]], heap_max_mb: 8192, gc_count: 312, gc_pause_ms_total: 2140, gc_pause_ms_max: 38, cpu_process: [], cpu_machine: [] }, mods_loaded_s: 48, without: null },
+    { at: now - 90_000, view: b, jfr: null, mods_loaded_s: 51, without: null },
+  ];
+}
+

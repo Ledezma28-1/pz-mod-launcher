@@ -47,6 +47,10 @@
         ],
         "displayLanguageSelector": false
       }
+    },
+    "resources": {
+      "../meter/out/pzmm-meter-zb2.jar": "meter/pzmm-meter-zb2.jar",
+      "../meter/out/pzmm-meter-zb3.jar": "meter/pzmm-meter-zb3.jar"
     }
   }
 }

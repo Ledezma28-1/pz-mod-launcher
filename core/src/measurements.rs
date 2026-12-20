@@ -1,0 +1,188 @@
+use crate::jfr::JfrSummary;
+use crate::meter::{MeterView, ModCost};
+use crate::modinfo::normalize_id;
+use crate::profiles::Profile;
+use crate::{CoreResult, Error};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+pub const FOLDER: &str = "mediciones";
+pub const KEEP: usize = 20;
+pub const SHORT_S: f64 = 60.0;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Measurement {
+    pub at: u64,
+    pub view: MeterView,
+    #[serde(default)]
+    pub jfr: Option<JfrSummary>,
+    #[serde(default)]
+    pub mods_loaded_s: Option<f64>,
+    #[serde(default)]
+    pub without: Option<String>,
+}
+
+pub fn save(profile_dir: &Path, m: &Measurement) -> CoreResult<()> {
+    let dir = profile_dir.join(FOLDER);
+    std::fs::create_dir_all(&dir).map_err(Error::io(&dir))?;
+    let path = dir.join(format!("{}.json", m.at));
+    let json = serde_json::to_string(m).map_err(|e| Error::Json {
+        path: path.clone(),
+        source: e,
+    })?;
+    crate::profiles::write_atomic(&path, &json)?;
+    let mut files = names(&dir);
+    while files.len() > KEEP {
+        let old = dir.join(files.remove(0));
+        std::fs::remove_file(&old).map_err(Error::io(&old))?;
+    }
+    Ok(())
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut v: Vec<(u64, String)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let at = name.strip_suffix(".json")?.parse().ok()?;
+            Some((at, name))
+        })
+        .collect();
+    v.sort();
+    v.into_iter().map(|(_, n)| n).collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Header {
+    pub at: u64,
+    pub meter: String,
+    pub precise: bool,
+    pub elapsed_s: f64,
+    pub played_s: f64,
+    pub fps: f64,
+    pub mods_loaded_s: Option<f64>,
+    pub without: Option<String>,
+    pub jfr: Option<JfrSummary>,
+}
+
+pub fn headers(profile_dir: &Path) -> Vec<Header> {
+    list(profile_dir)
+        .into_iter()
+        .map(|m| Header {
+            at: m.at,
+            meter: m.view.meter,
+            precise: m.view.precise,
+            elapsed_s: m.view.elapsed_s,
+            played_s: m.view.played_s,
+            fps: m.view.summary.fps,
+            mods_loaded_s: m.mods_loaded_s,
+            without: m.without,
+            jfr: m.jfr,
+        })
+        .collect()
+}
+
+pub fn load(profile_dir: &Path, at: u64) -> Option<Measurement> {
+    let path = profile_dir.join(FOLDER).join(format!("{at}.json"));
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+pub fn list(profile_dir: &Path) -> Vec<Measurement> {
+    let dir = profile_dir.join(FOLDER);
+    let mut out: Vec<Measurement> = names(&dir)
+        .into_iter()
+        .filter_map(|n| serde_json::from_str(&std::fs::read_to_string(dir.join(n)).ok()?).ok())
+        .collect();
+    out.reverse();
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Side {
+    pub ms_per_min: f64,
+    pub share: f64,
+    pub calls: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Row {
+    pub id: String,
+    pub before: Option<Side>,
+    pub after: Option<Side>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompareWarning {
+    DifferentMeters,
+    TooShort,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Comparison {
+    pub rows: Vec<Row>,
+    pub warnings: Vec<CompareWarning>,
+}
+
+fn side(m: &ModCost, elapsed_s: f64) -> Side {
+    let minutes = (elapsed_s / 60.0).max(1.0 / 60.0);
+    Side {
+        ms_per_min: m.ns as f64 / 1e6 / minutes,
+        share: m.share,
+        calls: m.calls,
+    }
+}
+
+pub fn compare(a: &Measurement, b: &Measurement) -> Comparison {
+    let mut rows: Vec<Row> = Vec::new();
+    let mut put = |m: &ModCost, elapsed: f64, after: bool| {
+        let Some(id) = m.id.clone() else { return };
+        let i = match rows.iter().position(|r| r.id == id) {
+            Some(i) => i,
+            None => {
+                rows.push(Row {
+                    id,
+                    before: None,
+                    after: None,
+                });
+                rows.len() - 1
+            }
+        };
+        let s = Some(side(m, elapsed));
+        if after {
+            rows[i].after = s;
+        } else {
+            rows[i].before = s;
+        }
+    };
+    for m in &a.view.mods {
+        put(m, a.view.played_s, false);
+    }
+    for m in &b.view.mods {
+        put(m, b.view.played_s, true);
+    }
+    let top = |r: &Row| {
+        let v = |s: &Option<Side>| s.as_ref().map_or(0.0, |s| s.ms_per_min);
+        v(&r.before).max(v(&r.after))
+    };
+    rows.sort_by(|x, y| top(y).total_cmp(&top(x)));
+    let mut warnings = Vec::new();
+    if a.view.meter != b.view.meter {
+        warnings.push(CompareWarning::DifferentMeters);
+    }
+    if a.view.played_s < SHORT_S || b.view.played_s < SHORT_S {
+        warnings.push(CompareWarning::TooShort);
+    }
+    Comparison { rows, warnings }
+}
+
+pub fn without_mod(profile: &Profile, mod_id: &str) -> Profile {
+    let mut p = profile.clone();
+    let id = normalize_id(mod_id);
+    for m in p.mods.iter_mut().filter(|m| normalize_id(&m.id) == id) {
+        m.enabled = false;
+    }
+    p
+}

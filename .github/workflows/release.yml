@@ -34,6 +34,14 @@ jobs:
 
       - run: npm ci
 
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - run: sh meter/build.sh
+        shell: bash
+
       - run: npx tauri build
 
       - name: Collect installer
@@ -106,6 +114,13 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
 
       - run: npm ci
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - run: sh meter/build.sh
 
       - run: npx tauri build --bundles appimage,deb
         env:

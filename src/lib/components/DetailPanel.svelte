@@ -45,6 +45,19 @@
 
   const active = $derived(new Set(v.rows.filter((f) => f.enabled).map((f) => f.id)));
   const installed = $derived(new Set(v.rows.map((f) => f.id)));
+  const meter = $derived(app.meterFor(v.id));
+  const cost = $derived(row && meter ? meter.mods.find((c) => c.id === row.id && c.key) : undefined);
+  const costPerMin = $derived(cost && meter ? new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }).format(cost.ns / 1e6 / Math.max(meter.played_s, 1) * 60) : '');
+  const costShare = $derived(cost ? `${new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 0 }).format(cost.share * 100)} %` : '');
+  const playing = $derived(!!app.session && !app.session.finished);
+  const askedMeter = new Set<string>();
+  $effect(() => {
+    const id = v.id;
+    if (v.settings.meter !== null && !askedMeter.has(id) && !app.meterFor(id)) {
+      askedMeter.add(id);
+      api.profileMeter(id).then((x) => x.view && app.receiveMeter({ profile: id, view: x.view }), () => {});
+    }
+  });
   const own = $derived(row ? v.findings.filter((h) => h.mods.includes(row.id)) : []);
   const overlap = (h: Finding) => h.kind.kind === 'JavaPatchOverlap' && h.kind.replaced.length === 0;
   const others = (h: Finding) =>
@@ -156,6 +169,15 @@
           {/if}
           {#if detail.incompatible.length}
             <dt>{t('detail.incompatible')}</dt><dd>{detail.incompatible.join(', ')}</dd>
+          {/if}
+          {#if cost}
+            <dt>{t('detail.cost')}</dt>
+            <dd>
+              <span class="num">{t('detail.cost_value', { ms: costPerMin, p: costShare })}</span>
+              {#if v.settings.meter !== null && !playing}
+                <button class="btn subtle cost-try" title={t('perf.try_without_help')} onclick={() => app.run(async () => { await api.launchWithout(v.id, row.id, t('perf.without_name', { p: v.name, m: row.id })); return undefined; })}>{t('perf.try_without')}</button>
+              {/if}
+            </dd>
           {/if}
         </dl>
       </section>
@@ -331,6 +353,12 @@
     margin: 0;
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+  .cost-try {
+    height: 22px;
+    margin-left: 8px;
+    padding: 0 6px;
+    font-size: var(--t-xs);
   }
   .deps {
     list-style: none;

@@ -398,6 +398,7 @@ pub struct ReportInput<'a> {
     pub not_loaded: &'a [String],
     pub issues: &'a [Issue],
     pub user: Option<&'a str>,
+    pub performance: Option<&'a crate::meter::MeterView>,
 }
 
 pub fn report_text(r: &ReportInput) -> String {
@@ -459,6 +460,29 @@ pub fn report_text(r: &ReportInput) -> String {
             .or(i.mod_name.as_deref())
             .unwrap_or("game");
         let _ = writeln!(t, "- [{who}] x{} {}", i.times, i.message);
+    }
+    if let Some(m) = r.performance {
+        let _ = writeln!(
+            t,
+            "Performance ({} meter, {} min):",
+            if m.precise { "Java" } else { "Lua" },
+            (m.played_s / 60.0).round()
+        );
+        let _ = writeln!(
+            t,
+            "FPS {:.0}, p99 frame {:.0} ms, {} frames over 20 ms",
+            m.summary.fps, m.summary.frame_ms_p99, m.summary.slow_frames
+        );
+        let minutes = (m.played_s / 60.0).max(1.0 / 60.0);
+        for c in m.mods.iter().filter(|c| c.key.is_some()).take(5) {
+            let _ = writeln!(
+                t,
+                "- {}: {:.1} ms/min ({:.0}%)",
+                c.id.as_deref().unwrap_or("?"),
+                c.ns as f64 / 1e6 / minutes,
+                c.share * 100.0
+            );
+        }
     }
     let _ = writeln!(t, "Load order:");
     for (n, (id, ws)) in r.enabled.iter().enumerate() {
