@@ -200,7 +200,8 @@ jobs:
         run: |
           mkdir sigs
           gh release download "$TAG" --pattern '*.sig' --dir sigs
-          gh release view "$TAG" --json assets -q '[.assets[] | {name, url}]' > assets.json
+          # the asset URLs of a draft point at "untagged-…" and stop working once it is published: build them from the tag
+          gh release view "$TAG" --json assets -q "[.assets[] | {name, url: (\"https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/\" + .name)}]" > assets.json
           version="${TAG#v}"
           flag=""
           git fetch --force --tags
