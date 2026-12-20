@@ -128,8 +128,46 @@ pub struct Issue {
     pub last_hour: Option<String>,
 }
 
+fn culprit(trace: &[Step]) -> Option<&Step> {
+    let meter = |p: &&Step| {
+        p.file.contains("pzmm_meter") || p.from_mod.as_deref() == Some("PZ Mod Manager meter")
+    };
+    trace
+        .iter()
+        .filter(|p| !meter(p))
+        .find(|p| p.from_mod.is_some())
+        .or(trace.iter().find(|p| !meter(p)))
+}
+
+fn step_42_23(l: &str) -> Option<Step> {
+    let r = l.strip_prefix("Lua(")?;
+    let (from_mod, r) = match r.strip_prefix("(MOD:") {
+        Some(m) => {
+            let (name, r) = m.split_once("))")?;
+            (Some(name.trim().to_string()).filter(|n| !n.is_empty()), r)
+        }
+        None => (None, r.split_once(')')?.1),
+    };
+    let r = r.strip_prefix('.')?;
+    let (func, r) = r.split_once('(')?;
+    let file_line = r.strip_suffix(')')?;
+    let (file, line) = match file_line.rsplit_once(':') {
+        Some((f, n)) => (f, n.trim().parse().ok()),
+        None => (file_line, None),
+    };
+    Some(Step {
+        func: func.to_string(),
+        file: file.to_string(),
+        line,
+        from_mod,
+    })
+}
+
 pub fn step(l: &str) -> Option<Step> {
     let l = l.trim();
+    if let Some(s) = step_42_23(l) {
+        return Some(s);
+    }
     let r = l.strip_prefix("function:")?;
     let (func, r) = r.split_once("-- file:")?;
     let (file_line, origin) = r.split_once('|').unwrap_or((r, ""));
@@ -356,6 +394,13 @@ pub fn analyze(text: &str, mods: &[KnownMod]) -> Vec<Issue> {
             continue;
         }
         let e = &es[i];
+        if e.text.trim() == "Exception thrown"
+            && es
+                .get(i + 1)
+                .is_some_and(|x| x.origin.contains("flushErrorMessage"))
+        {
+            continue;
+        }
         if e.origin.contains("flushErrorMessage") && !e.text.contains("stack trace") {
             let message = if e.text.starts_with('-') || e.text.is_empty() {
                 e.rest
@@ -396,12 +441,7 @@ pub fn analyze(text: &str, mods: &[KnownMod]) -> Vec<Issue> {
                     break;
                 }
             }
-            if let Some(p) = issue
-                .trace
-                .iter()
-                .find(|p| p.from_mod.is_some())
-                .or(issue.trace.first())
-            {
+            if let Some(p) = culprit(&issue.trace) {
                 issue.mod_name = p.from_mod.clone();
                 issue.file = Some(p.file.clone());
                 issue.line_file = p.line;
@@ -429,17 +469,26 @@ pub fn analyze(text: &str, mods: &[KnownMod]) -> Vec<Issue> {
                     used[j + 1] = true;
                 }
             }
+            if issue.java.is_empty()
+                && let Some(prev) = i
+                    .checked_sub(1)
+                    .and_then(|j| es.get(j))
+                    .filter(|x| x.text.trim() == "Exception thrown")
+            {
+                issue.java = prev
+                    .rest
+                    .iter()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .take(12)
+                    .collect();
+            }
             issue.message = issue
                 .java
                 .first()
                 .map(|l| message_of_java(l))
                 .unwrap_or_else(|| "error de Lua".to_string());
-            if let Some(p) = issue
-                .trace
-                .iter()
-                .find(|p| p.from_mod.is_some())
-                .or(issue.trace.first())
-            {
+            if let Some(p) = culprit(&issue.trace) {
                 issue.mod_name = p.from_mod.clone();
                 issue.file = Some(p.file.clone());
                 issue.line_file = p.line;
