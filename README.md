@@ -18,7 +18,7 @@ Each installer is built by [GitHub Actions](.github/workflows/release.yml) from 
 gh attestation verify PZ.Mod.Manager_0.5.0_x64-setup.exe --repo Ledezma28-1/pz-mod-launcher
 ```
 
-**Linux:** the same release has an AppImage and a `.deb` for 64-bit Linux. Make the AppImage executable and run it, or install the `.deb` with `sudo apt install ./PZ.Mod.Manager_<version>_amd64.deb`. The app needs WebKitGTK 4.1: the `.deb` installs it and most desktops already have it. Some things have not been tested on real Linux yet, and the app lists them in Settings › Version. Reports of what works or fails are welcome.
+**Linux:** the same release has an AppImage and a `.deb` for 64-bit Linux. Make the AppImage executable and run it, or install the `.deb` with `sudo apt install ./PZ.Mod.Manager_<version>_amd64.deb`. The app needs WebKitGTK 4.1: the `.deb` installs it and most desktops already have it. The AppImage updates itself from the app; the `.deb` tells you about the new version and you install it the same way. Some things have not been tested on real Linux yet, and the app lists them in Settings › Version. Reports of what works or fails are welcome.
 
 [VirusTotal report for v0.6.0](https://www.virustotal.com/gui/file/a11db07cb2805e9a8915035e64fae696685423b9565f6b3203d6b31704d254cd): 3 of 68 engines flag it (Arctic Wolf, SecureAge and DeepInstinct, all machine-learning engines). These are false positives that unsigned installers often get; Microsoft Defender, Kaspersky, ESET, BitDefender and the rest find nothing.
 
@@ -55,6 +55,8 @@ The GIFs and screenshots use sample data.
 - A live view of the game console, a summary of why a session failed, and a search that splits the mod list in halves to find the mod that breaks it.
 - An editor for server and sandbox options, and the `Mods=`, `WorkshopItems=` and `Map=` lines ready to paste into an `.ini`.
 - Sharing a profile as a `.pzprofile` file and importing it on another PC.
+- A performance meter: choose one in a profile's settings (Lua, or Java with ZombieBuddy) and the Performance tab shows how many milliseconds each mod's Lua takes while you play, the slow frames and what caused them, and a comparison between two sessions.
+- Updates: the app downloads a new version and installs it when you close it, or asks first, or only tells you (Settings › Version). After an update it shows what changed in every version you skipped.
 
 ## What it touches on your PC
 
@@ -65,7 +67,8 @@ The app has to do some things that an antivirus or a code review may flag. This 
 - Steam data: it reads, without changing them, `loginusers.vdf`, `localconfig.vdf` and the avatar cache to show your name, picture and hours played. It also reads the Windows registry to find where Steam is installed.
 - Its own files: profiles go in `%USERPROFILE%\PZModManager\perfiles`, and settings, caches and logs in `%APPDATA%\PZModManager`.
 - On Linux: profiles go in `~/PZModManager/perfiles`, and settings and logs in `~/.config/PZModManager`. ZombieBuddy is only `ZombieBuddy.jar`, loaded with `-javaagent` instead of `-agentlib:zbNative`, and the Workshop uses the game's `natives/libsteam_api.so`. Steam is found in `~/.steam`, `~/.local/share/Steam` or its Flatpak folder, not in the registry.
-- Network: it talks to Steam (through the running Steam client), loads Workshop page images from wherever they are hosted, and when it opens asks GitHub for the latest release of this repository to tell you about a new version (you can turn this off in Settings). It never downloads or installs anything by itself. There is no telemetry and no server of its own.
+- Performance meter: only in a profile where you turn it on. It puts a small Lua mod, or with ZombieBuddy a Java mod that ZombieBuddy asks you to approve, in that profile's own folder and first in its mod list, and saves Java's flight recording there. Nothing goes in the game folder, and turning it off takes it out.
+- Network: it talks to Steam (through the running Steam client) and loads Workshop page images from wherever they are hosted. A minute after it opens and once a day it asks this repository's releases on GitHub for a new version. Depending on Settings › Version it downloads the new installer, checks its signature against a key built into the app and installs it when you close the app; it never installs while the game is running. You can turn the check off. There is no telemetry and no server of its own.
 
 The installer is not signed with a Windows certificate, so SmartScreen will warn that the publisher is unknown.
 
@@ -76,7 +79,7 @@ The installer is not signed with a Windows certificate, so SmartScreen will warn
 
 ## Building
 
-You need stable [Rust](https://rustup.rs), Node.js 22.12 or later, and the Visual Studio C++ build tools.
+You need stable [Rust](https://rustup.rs), Node.js 22.12 or later, the Visual Studio C++ build tools, and a JDK 25 to build the Java performance meter. Run `sh meter/build.sh` once before building the app: its JARs are bundled with it.
 
 ```bash
 npm ci

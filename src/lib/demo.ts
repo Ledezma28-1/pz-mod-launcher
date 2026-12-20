@@ -1,5 +1,6 @@
 
-import type { AppSettingsData, BisectView, Diagnosis, ModDetails, Environment, Row, Finding, LibraryMod, ProfileSummary, ModKind, ProfileView, Layout, MeterView, Measurement } from './types';
+import type { ReleaseNote } from './update';
+import type { UpdateStatus, AppSettingsData, BisectView, Diagnosis, ModDetails, Environment, Row, Finding, LibraryMod, ProfileSummary, ModKind, ProfileView, Layout, MeterView, Measurement } from './types';
 
 const state = new URLSearchParams(location.search).get('state') ?? 'normal';
 const zbDemo = new URLSearchParams(location.search).get('zb');
@@ -625,6 +626,34 @@ function demoMaps() {
   };
 }
 
+const updateDemo = new URLSearchParams(location.search).get('update');
+function updateStatusDemo(): UpdateStatus {
+  if (!updateDemo) return { version: null, phase: { kind: 'none' }, important: false, reason: null };
+  const phase: UpdateStatus['phase'] =
+    updateDemo === 'downloading' ? { kind: 'downloading', done: 6_300_000, total: 14_000_000 } : updateDemo === 'failed' ? { kind: 'failed' } : updateDemo === 'available' ? { kind: 'available' } : { kind: 'ready' };
+  const reason = updateDemo === 'deb' ? 'not_appimage' : updateDemo === 'game' ? 'game_open' : null;
+  return { version: '0.7.1', phase, important: updateDemo === 'important', reason };
+}
+
+export const demoReleases: ReleaseNote[] = [
+  {
+    version: '0.7.1',
+    date: '2026-12-28T12:00:00Z',
+    body: '## English\n- The update panel opens from the sidebar.\n- Fixed the star card showing twice.\n## Español\n- El panel de actualización se abre desde la barra lateral.\n- Arreglada la tarjeta de la estrella, que salía dos veces.\n## Changes\n- Open the update panel from the sidebar',
+  },
+  {
+    version: '0.7.0',
+    date: '2026-12-22T12:00:00Z',
+    body: '## English\nThe app updates itself, if you want it to.\n- Three modes in Settings: install on closing, ask first, or only tell me.\n- What changed, in your language, after each update.\n## Español\nLa app se actualiza sola, si quieres.\n- Tres modos en Ajustes: instalar al cerrar, preguntar antes o solo avisar.\n- Las novedades, en tu idioma, después de cada actualización.',
+  },
+  {
+    version: '0.6.2',
+    date: '2026-12-17T12:00:00Z',
+    body: '## English\n- Linux is no longer in beta.\n## Español\n- Linux ya no está en beta.',
+  },
+  { version: '0.6.1', date: '2026-12-16T12:00:00Z', body: '## Changes\n- Support Project Zomboid 42.23 and fix wrong mod warnings' },
+];
+
 export async function demo<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
   await wait(state === 'loading' ? 1e9 : 120);
   if (state === 'error' && cmd === 'environment') {
@@ -978,6 +1007,13 @@ export async function demo<T>(cmd: string, args: Record<string, unknown>): Promi
       return r(4242);
     case 'profile_count':
       return r(args.id === 'vainilla' ? { active: 0, blocks: 0, warning: 0, info: 0 } : view().counts);
+    case 'update_check':
+    case 'update_status':
+      return r(updateStatusDemo());
+    case 'update_install':
+      throw 'una versión de desarrollo no se actualiza sola';
+    case 'update_unsaved':
+      return r(undefined);
     case 'settings_get':
       return r(settingsDemo);
     case 'settings_set':
@@ -1197,6 +1233,7 @@ let bisectDemo: BisectView | null = bisectParam === 'done' ? bisectStep(5) : bis
 
 let settingsDemo: AppSettingsData = {
   window_on_play: 'nothing',
+  update_mode: 'instalar',
   integrity_check: true,
   new_profile: { xmx: '', game_extra: [], zb_usage: 'auto', zb_policy: 'prompt', import_game_mods: false },
   clear_webview_cache: false,

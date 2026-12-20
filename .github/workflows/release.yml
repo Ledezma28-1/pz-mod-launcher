@@ -43,6 +43,9 @@ jobs:
         shell: bash
 
       - run: npx tauri build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Collect installer
         shell: pwsh
@@ -50,12 +53,21 @@ jobs:
           $exe = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
           "EXE=$($exe.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "SIG=$($exe.FullName).sig" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          # the notes of this version in English and Spanish, written by hand (release-notes/X.Y.Z.md)
+          $version = $env:TAG -replace '^v', ''
+          $written = if (Test-Path "release-notes/$version.md") { (Get-Content "release-notes/$version.md" -Raw -Encoding utf8).Trim() + "`n`n" } else { '' }
+          # a tag whose message has the line "important" marks a release that fixes something serious
+          # (checkout can leave the tag lightweight: fetch it again, and only an annotated tag counts)
+          git fetch --force --tags 2>$null
+          $annotated = (git cat-file -t $env:TAG) -eq 'tag'
+          $important = if ($annotated -and ((git tag -l --format='%(contents)' $env:TAG) -match '^\s*important\s*$')) { "<!-- pzmm: important -->`n`n" } else { '' }
           $prev = git describe --tags --abbrev=0 "$env:TAG^" 2>$null
           $range = if ($prev) { "$prev..$env:TAG" } else { $env:TAG }
           $changes = (git log $range --no-merges --pretty=format:'- %s' | Where-Object { $_ -notmatch '^- Release \d' }) -join "`n"
           if (-not $changes) { $changes = '- Maintenance release.' }
           @"
-          ## Changes
+          $important$written## Changes
 
           $changes
 
@@ -87,10 +99,11 @@ jobs:
         run: |
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:TAG $env:EXE --clobber
+            gh release upload $env:TAG $env:EXE $env:SIG --clobber
             gh release edit $env:TAG --notes-file notes.md
           } else {
-            gh release create $env:TAG $env:EXE --title $env:TAG --notes-file notes.md
+            # a draft until latest.json is up (the manifest job publishes it): installed apps never see a release without it
+            gh release create $env:TAG $env:EXE $env:SIG --title $env:TAG --notes-file notes.md --draft
           }
 
   # Linux: AppImage (with its .zsync for AppImageUpdate) and .deb, added to the release the Windows job created.
@@ -124,6 +137,8 @@ jobs:
 
       - run: npx tauri build --bundles appimage,deb
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           LDAI_UPDATE_INFORMATION: gh-releases-zsync|Ledezma28-1|pz-mod-launcher|latest|PZ.Mod.Manager_*_amd64.AppImage.zsync
 
       - name: Collect packages
@@ -132,10 +147,12 @@ jobs:
           src=$(ls target/release/bundle/appimage/*.AppImage | head -1)
           name=$(basename "$src" | tr ' ' '.')
           mv "$src" "target/release/bundle/appimage/$name"
+          mv "$src.sig" "target/release/bundle/appimage/$name.sig"
           mv src-tauri/*.AppImage.zsync "target/release/bundle/appimage/$name.zsync"
           sed -i "1,10{s|^Filename: .*|Filename: $name|;s|^URL: .*|URL: $name|}" "target/release/bundle/appimage/$name.zsync"
           echo "APPIMAGE=target/release/bundle/appimage/$name" >> "$GITHUB_ENV"
           echo "ZSYNC=target/release/bundle/appimage/$name.zsync" >> "$GITHUB_ENV"
+          echo "APPIMAGE_SIG=target/release/bundle/appimage/$name.sig" >> "$GITHUB_ENV"
           echo "DEB=$(ls target/release/bundle/deb/*.deb | head -1)" >> "$GITHUB_ENV"
 
       - uses: actions/attest-build-provenance@v4
@@ -148,13 +165,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$TAG" "$APPIMAGE" "$ZSYNC" "$DEB" --clobber
+          gh release upload "$TAG" "$APPIMAGE" "$ZSYNC" "$APPIMAGE_SIG" "$DEB" --clobber
           {
             gh release view "$TAG" --json body -q .body
             echo
             echo "## Linux"
             echo
-            echo "AppImage and .deb for 64-bit Linux, built on Ubuntu 22.04. Some functions have not been tested on real Linux yet; the app lists them in Settings › Version."
+            echo "AppImage and .deb for 64-bit Linux, built on Ubuntu 22.04. The AppImage updates itself from the app; the .deb is updated by downloading the new one. Some functions have not been tested on real Linux yet; the app lists them in Settings › Version."
             echo
             echo 'SHA-256:'
             echo
@@ -164,3 +181,30 @@ jobs:
             echo '```'
           } > notes-linux.md
           gh release edit "$TAG" --notes-file notes-linux.md
+
+  # latest.json: what the installed apps read to update themselves (version, notes, file and signature per system).
+  manifest:
+    needs: linux
+    runs-on: ubuntu-22.04
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          fetch-depth: 0
+
+      - name: Write and upload latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir sigs
+          gh release download "$TAG" --pattern '*.sig' --dir sigs
+          gh release view "$TAG" --json assets -q '[.assets[] | {name, url}]' > assets.json
+          version="${TAG#v}"
+          flag=""
+          git fetch --force --tags
+          if [ "$(git cat-file -t "$TAG")" = tag ] && git tag -l --format='%(contents)' "$TAG" | grep -qx '[[:space:]]*important[[:space:]]*'; then flag="--important"; fi
+          node .github/scripts/updater-manifest.mjs "$TAG" "release-notes/$version.md" assets.json sigs $flag > latest.json
+          gh release upload "$TAG" latest.json --clobber
+          gh release edit "$TAG" --draft=false --latest

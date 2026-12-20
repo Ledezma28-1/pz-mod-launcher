@@ -1,6 +1,5 @@
 
 const REPO = 'https://github.com/Ledezma28-1/pz-mod-launcher';
-export const RELEASES_API = 'https://api.github.com/repos/Ledezma28-1/pz-mod-launcher/releases/latest';
 
 export const releaseUrl = (version: string) => `${REPO}/releases/tag/v${version.replace(/^v/i, '')}`;
 
@@ -13,7 +12,6 @@ export function issueUrl(app: string, game: string | null, zb: string | null): s
 
 export const justUpdated = (seen: string | null, current: string) => !!seen && isNewer(current, seen);
 
-export type Release = { version: string; url: string };
 
 function parts(v: string): { nums: number[]; pre: boolean } {
   const [core, pre] = v.trim().replace(/^v/i, '').split('-', 2);
@@ -30,10 +28,46 @@ export function isNewer(remote: string, local: string): boolean {
   return b.pre && !a.pre;
 }
 
-export async function latestRelease(local: string, fetcher: typeof fetch = fetch): Promise<Release | null> {
-  const r = await fetcher(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10_000) });
+const RELEASES_LIST = 'https://api.github.com/repos/Ledezma28-1/pz-mod-launcher/releases?per_page=30';
+
+export async function fetchReleases(fetcher: typeof fetch = fetch): Promise<ReleaseNote[]> {
+  const r = await fetcher(RELEASES_LIST, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10_000) });
   if (!r.ok) throw new Error(`GitHub: HTTP ${r.status}`);
-  const j = (await r.json()) as { tag_name?: string; html_url?: string };
-  if (!j.tag_name || !j.html_url?.startsWith('https://github.com/')) return null;
-  return isNewer(j.tag_name, local) ? { version: j.tag_name.replace(/^v/i, ''), url: j.html_url } : null;
+  const list = (await r.json()) as { tag_name?: string; published_at?: string | null; body?: string | null; draft?: boolean }[];
+  return list.filter((x) => x.tag_name && !x.draft).map((x) => ({ version: x.tag_name!.replace(/^v/i, ''), date: x.published_at ?? null, body: x.body ?? '' }));
+}
+
+export type ReleaseNote = { version: string; date: string | null; body: string };
+
+const HEADINGS = { en: 'English', es: 'Español' } as const;
+
+function section(body: string, heading: string): string {
+  const lines = body.replace(/\r\n/g, '\n').split('\n');
+  const at = lines.findIndex((l) => l.trim() === `## ${heading}`);
+  if (at < 0) return '';
+  const end = lines.findIndex((l, i) => i > at && l.startsWith('## '));
+  return lines.slice(at + 1, end < 0 ? undefined : end).join('\n').trim();
+}
+
+export function notesFor(body: string, lang: 'es' | 'en'): string {
+  const other = lang === 'es' ? 'en' : 'es';
+  return section(body, HEADINGS[lang]) || section(body, HEADINGS[other]) || section(body, 'Changes');
+}
+
+export function between(releases: ReleaseNote[], from: string, to: string): ReleaseNote[] {
+  return releases
+    .filter((r) => !parts(r.version).pre && isNewer(r.version, from) && !isNewer(r.version, to))
+    .sort((a, b) => (isNewer(a.version, b.version) ? -1 : 1));
+}
+
+export const IMPORTANT_MARK = '<!-- pzmm: important -->';
+
+export const isImportant = (body: string) => body.includes(IMPORTANT_MARK);
+
+export type StarState = { firstUse: number; goodSessions: number; lastShownFor: string | null; off: boolean };
+
+const DAY = 86_400_000;
+
+export function starDue(s: StarState, version: string, now: number, busy: boolean): boolean {
+  return !s.off && !busy && s.goodSessions >= 3 && now - s.firstUse >= DAY && s.lastShownFor !== version;
 }

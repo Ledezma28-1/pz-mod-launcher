@@ -291,6 +291,14 @@ export interface SessionState {
   diagnosis: Diagnosis | null;
 }
 
+export type UpdateMode = 'instalar' | 'preguntar' | 'avisar';
+export type UpdatePhase = { kind: 'none' } | { kind: 'available' } | { kind: 'downloading'; done: number; total: number | null } | { kind: 'ready' } | { kind: 'failed' };
+export interface UpdateStatus {
+  version: string | null;
+  phase: UpdatePhase;
+  important: boolean;
+  reason: 'not_appimage' | 'dev_build' | 'game_open' | null;
+}
 export type WindowOnPlay = 'nothing' | 'minimize_restore' | 'minimize';
 
 export interface NewProfile {
@@ -303,6 +311,7 @@ export interface NewProfile {
 
 export interface AppSettingsData {
   window_on_play: WindowOnPlay;
+  update_mode: UpdateMode;
   integrity_check: boolean;
   new_profile: NewProfile;
   clear_webview_cache: boolean;

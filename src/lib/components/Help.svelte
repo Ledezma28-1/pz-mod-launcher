@@ -19,10 +19,12 @@
     { id: 'play', paragraphs: 2, go: { screen: 'home', label: 'nav.home' } },
     { id: 'console', paragraphs: 2, go: { screen: 'profile', tab: 'console', label: 'profile.tab.console' } },
     { id: 'diagnosis', paragraphs: 2, go: { screen: 'profile', tab: 'console', label: 'profile.tab.console' } },
+    { id: 'performance', paragraphs: 2, go: { screen: 'profile', tab: 'performance', label: 'profile.tab.performance' } },
     { id: 'server', paragraphs: 2, go: { screen: 'profile', tab: 'sandbox', label: 'profile.tab.sandbox' } },
     { id: 'share', paragraphs: 1, go: { screen: 'profile', tab: 'export', label: 'profile.tab.export' } },
     { id: 'backups', paragraphs: 1, go: { screen: 'install', label: 'nav.install' } },
     { id: 'settings', paragraphs: 2, go: { screen: 'settings', label: 'nav.settings' } },
+    { id: 'updates', paragraphs: 2, go: { screen: 'settings', label: 'nav.settings' } },
     { id: 'failures', paragraphs: 3 },
   ];
 

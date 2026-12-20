@@ -1,12 +1,12 @@
 
-import { onConsole, onChangedMods, onSession, onViewProgress, onMeter, onMeasurement, api, inTauri, message } from './api';
+import { onConsole, onChangedMods, onSession, onViewProgress, onMeter, onMeasurement, onUpdateStatus, api, inTauri, message } from './api';
 import { fixMod, i18n, t, type Key } from './i18n.svelte';
 import { steam } from './steam.svelte';
 import { channelOf, shouldInstall, updateToNotify, type Channel } from './zb-flow';
 import { PALETTES, type Palette } from './palettes';
 import { DISCLAIMER_VERSION, shouldShow } from './disclaimer';
-import { justUpdated, latestRelease, releaseUrl, type Release } from './update';
-import type { Layout, Removed, SaveGap, SteamProfile, AppSettingsData, BisectAnswer, BisectView, Fix, Environment, GameListChange, Issue, SessionState, OrderProposal, ProfileSummary, ProfileView, ViewProgress, WorkshopState, MeterView, MeterEvent } from './types';
+import { between, fetchReleases, isImportant, justUpdated, starDue, type ReleaseNote, type StarState } from './update';
+import type { Layout, Removed, SaveGap, SteamProfile, AppSettingsData, BisectAnswer, BisectView, Fix, Environment, GameListChange, Issue, SessionState, OrderProposal, ProfileSummary, ProfileView, ViewProgress, WorkshopState, MeterView, MeterEvent, UpdateMode, UpdateStatus } from './types';
 
 export const ZB_IDS: Record<Channel, number> = { estable: 3619862853, beta: 3812624292 };
 
@@ -65,7 +65,17 @@ class State {
   steamProfile = $state<SteamProfile | null>(null);
   disclaimerAtStart = $state(shouldShow(readText('disclaimer-hidden')));
   disclaimerOpen = $state(inTauri && shouldShow(readText('disclaimer-hidden')));
-  update = $state<Release | null>(null);
+  updateStatus = $state<UpdateStatus | null>(null);
+  updatePanel = $state(false);
+  updateDismissed = $state(readText('update-dismissed'));
+  whatsNew = $state<{ from: string | null; notes: ReleaseNote[] | null | undefined } | null>(null);
+  star = $state<StarState>(readStar());
+  private starOpen = $state(false);
+  private releases: ReleaseNote[] | null = null;
+  private importantBetween = $state(false);
+  private updateTimer: ReturnType<typeof setTimeout> | null = null;
+  private sandboxUnsaved = new Set<string>();
+  unsavedSandbox = $state(false);
   updateCheck = $state(readText('update-check') !== 'off');
   private zbTimer: ReturnType<typeof setInterval> | null = null;
   private reread: ReturnType<typeof setTimeout> | null = null;
@@ -90,15 +100,18 @@ class State {
     applyTheme(this.theme);
     applyPalette(this.palette);
     applyScale(this.scale);
-    if (!inTauri && new URLSearchParams(location.search).get('update')) this.update = { version: '0.2.0', url: 'https://github.com/Ledezma28-1/pz-mod-launcher/releases' };
-    if (inTauri && this.updateCheck) setTimeout(() => void this.checkUpdate(false), 4000);
-    const seen = !inTauri && new URLSearchParams(location.search).get('updated') ? '0.0.1' : readText('seen-version');
-    if (justUpdated(seen, __VERSION__)) {
-      this.notify(t('update.updated', { v: __VERSION__ }), 'ok', undefined, { text: t('update.whats_new'), f: () => api.openUrl(releaseUrl(__VERSION__)) });
-    }
+    await onUpdateStatus((s) => (this.updateStatus = s));
+    if (this.updateCheck) this.updateTimer = setTimeout(() => void this.checkUpdate(false), inTauri ? 60_000 : 0);
+    if (!this.star.firstUse) this.saveStar({ ...this.star, firstUse: Date.now() });
+    if (!inTauri && new URLSearchParams(location.search).get('star')) this.star = { firstUse: 0, goodSessions: 3, lastShownFor: null, off: false };
+    const seen = !inTauri && new URLSearchParams(location.search).get('updated') ? '0.6.0' : readText('seen-version');
+    if (seen && justUpdated(seen, __VERSION__)) void this.showWhatsNew(seen);
     writeText('seen-version', __VERSION__);
     api.workshopIdle(this.steamIdle).catch(() => {});
     await onSession((p) => {
+      const ended = p.finished && !(this.session?.finished && this.session.profile === p.profile);
+      if (ended && p.diagnosis?.end === 'normal') this.saveStar({ ...this.star, goodSessions: this.star.goodSessions + 1 });
+      if (this.updateStatus?.version && (ended || !p.finished)) void this.refreshUpdateStatus();
       if (!p.finished && (!this.session || this.session.finished || this.session.profile !== p.profile)) this.sessionStarted(p.profile);
       this.session = p;
       this.starting = false;
@@ -280,18 +293,123 @@ class State {
     if (hide) this.setDisclaimerAtStart(false);
   }
 
+  get updateOffer(): string | null {
+    const s = this.updateStatus;
+    if (!s?.version || s.phase.kind === 'none') return null;
+    return this.updateImportant || s.version !== this.updateDismissed ? s.version : null;
+  }
+
+  get updateImportant(): boolean {
+    return !!this.updateStatus?.important || this.importantBetween;
+  }
+
+  get starVisible(): boolean {
+    const busy = !!this.whatsNew || !!this.updateOffer || this.updatePanel;
+    if (this.star.off || busy) return false;
+    return this.starOpen || starDue(this.star, __VERSION__, Date.now(), false);
+  }
+
   async checkUpdate(manual: boolean) {
+    if (this.updateTimer) clearTimeout(this.updateTimer);
+    let failed = false;
     try {
-      this.update = await latestRelease(__VERSION__);
-      if (manual && !this.update) this.notify(t('update.latest'));
+      this.updateStatus = await api.updateCheck(manual);
+      failed = this.updateStatus.phase.kind === 'failed';
+      const v = this.updateStatus.version;
+      if (manual && !v) this.notify(t('update.latest'));
+      if (v) {
+        const skipped = await this.notesBetween(__VERSION__, v);
+        this.importantBetween = !!skipped?.some((r) => isImportant(r.body));
+      }
     } catch (e) {
+      failed = true;
       if (manual) this.notify(t('update.error', { e: message(e) }), 'error');
     }
+    if (this.updateCheck) this.updateTimer = setTimeout(() => void this.checkUpdate(false), (failed ? 6 : 24) * 3_600_000);
   }
 
   setUpdateCheck(on: boolean) {
     this.updateCheck = on;
     writeText('update-check', on ? 'on' : 'off');
+    if (!on && this.updateTimer) clearTimeout(this.updateTimer);
+    if (on) void this.checkUpdate(false);
+  }
+
+  async setUpdateMode(update_mode: UpdateMode) {
+    if (this.settings && (await this.saveSettings({ ...this.settings, update_mode })) && update_mode !== 'avisar') void this.checkUpdate(false);
+  }
+
+  async installUpdate() {
+    try {
+      await api.updateInstall();
+    } catch (e) {
+      this.notify(t('update.install_error', { e: message(e) }), 'error');
+    }
+  }
+
+  async refreshUpdateStatus() {
+    try {
+      this.updateStatus = await api.updateStatus();
+    } catch {
+    }
+  }
+
+  dismissUpdate() {
+    const v = this.updateStatus?.version;
+    if (!v) return;
+    this.updateDismissed = v;
+    writeText('update-dismissed', v);
+    this.updatePanel = false;
+  }
+
+  async releaseNotes(): Promise<ReleaseNote[]> {
+    if (!this.releases) this.releases = inTauri ? await fetchReleases() : (await import('./demo')).demoReleases;
+    return this.releases;
+  }
+
+  async notesBetween(from: string, to: string): Promise<ReleaseNote[] | null> {
+    try {
+      return between(await this.releaseNotes(), from, to);
+    } catch {
+      return null;
+    }
+  }
+
+  async showWhatsNew(from: string | null) {
+    this.whatsNew = { from, notes: undefined };
+    let notes: ReleaseNote[] | null;
+    try {
+      const all = await this.releaseNotes();
+      notes = from ? between(all, from, __VERSION__) : all.filter((r) => r.version === __VERSION__.replace(/^v/i, ''));
+    } catch {
+      notes = null;
+    }
+    if (this.whatsNew?.from === from) this.whatsNew = { from, notes };
+  }
+
+  markUnsaved(profile: string, on: boolean) {
+    if (on) this.sandboxUnsaved.add(profile);
+    else this.sandboxUnsaved.delete(profile);
+    const any = this.sandboxUnsaved.size > 0;
+    if (any !== this.unsavedSandbox) {
+      this.unsavedSandbox = any;
+      api.updateUnsaved(any).catch(() => {});
+    }
+  }
+
+  saveStar(s: StarState) {
+    this.star = s;
+    writeText('star-estado', JSON.stringify(s));
+  }
+
+  starShown() {
+    this.starOpen = true;
+    if (this.star.lastShownFor !== __VERSION__) this.saveStar({ ...this.star, lastShownFor: __VERSION__ });
+  }
+
+  setStarOff(off: boolean) {
+    if (off) this.starOpen = false;
+    this.saveStar({ ...this.star, off });
   }
 
   setDisclaimerAtStart(show: boolean) {
@@ -874,6 +992,15 @@ function readPendingAdds(): [number, string][] {
     return Array.isArray(v) ? v.filter((x): x is [number, string] => Array.isArray(x) && typeof x[0] === 'number' && typeof x[1] === 'string') : [];
   } catch {
     return [];
+  }
+}
+
+function readStar(): StarState {
+  const empty: StarState = { firstUse: 0, goodSessions: 0, lastShownFor: null, off: false };
+  try {
+    return { ...empty, ...JSON.parse(readText('star-estado') ?? '{}') };
+  } catch {
+    return empty;
   }
 }
 

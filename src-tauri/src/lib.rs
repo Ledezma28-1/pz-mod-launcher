@@ -1,6 +1,7 @@
 mod dto;
 mod logging;
 mod maps_view;
+mod updater;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -129,6 +130,33 @@ fn settings_set(app: AppHandle, s: AppSettings) -> R<()> {
     app_settings::write(&settings_file()?, &s).map_err(err)?;
     *current = s;
     Ok(())
+}
+
+#[tauri::command]
+async fn update_check(app: AppHandle, manual: bool) -> R<updater::UpdateStatus> {
+    let (mode, open) = {
+        let e = app.state::<AppState>();
+        let mode = lock(&e.settings).update_mode;
+        (mode, game_open(&e))
+    };
+    updater::check(app, mode, manual, open).await
+}
+
+#[tauri::command]
+async fn update_install(app: AppHandle) -> R<()> {
+    let open = game_open(&app.state::<AppState>());
+    updater::install(app, open).await
+}
+
+#[tauri::command]
+fn update_status(app: AppHandle) -> updater::UpdateStatus {
+    let open = game_open(&app.state::<AppState>());
+    updater::status(&app, open)
+}
+
+#[tauri::command]
+fn update_unsaved(app: AppHandle, unsaved: bool) {
+    updater::set_unsaved(&app, unsaved);
 }
 
 fn backups_folder() -> R<PathBuf> {
@@ -3985,6 +4013,8 @@ pub fn run() {
     clear_webview_if_pending(&mut settings);
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::State::default())
         .manage(AppState {
             settings: Mutex::new(settings),
             ..AppState::default()
@@ -3992,6 +4022,14 @@ pub fn run() {
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(focused) => focus_window(window.app_handle(), *focused),
             tauri::WindowEvent::Resized(_) => sync_webview_visibility(window),
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                let app = window.app_handle();
+                let e = app.state::<AppState>();
+                let mode = lock(&e.settings).update_mode;
+                if updater::close(app, mode, game_open(&e)) {
+                    api.prevent_close();
+                }
+            }
             _ => {}
         })
         .register_asynchronous_uri_scheme_protocol("pzmap", |ctx, request, responder| {
@@ -4022,6 +4060,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            update_check,
+            update_install,
+            update_status,
+            update_unsaved,
             environment,
             os_name,
             choose_game,

@@ -142,12 +142,21 @@
       <span class="name">{t('nav.coffee')}</span>
       <ExternalLink class="out" size={13} strokeWidth={1.75} />
     </button>
-    {#if app.update}
-      {@const u = app.update}
-      <button class="section update" onclick={() => api.openUrl(u.url).catch((e) => app.notify(message(e), 'error'))} title={t('update.available_help')}>
-        <Download size={16} strokeWidth={1.75} />
-        <span class="name">{t('update.available', { v: u.version })}</span>
-        <ExternalLink class="out" size={13} strokeWidth={1.75} />
+    {#if app.updateOffer}
+      {@const v = app.updateOffer}
+      {@const s = app.updateStatus}
+      {@const p = s?.phase.kind === 'downloading' && s.phase.total ? Math.min(100, Math.round((s.phase.done / s.phase.total) * 100)) : null}
+      <button
+        class="section update"
+        class:important={app.updateImportant}
+        onclick={() => {
+          app.updatePanel = true;
+          app.screen = 'home';
+        }}
+        title={app.updateImportant ? t('update.important') : t('update.sidebar_help')}
+      >
+        {#if app.updateImportant}<TriangleAlert size={16} strokeWidth={2} />{:else}<Download size={16} strokeWidth={1.75} />{/if}
+        <span class="name">{p !== null ? t('update.sidebar_downloading', { v, p }) : t('update.sidebar', { v })}</span>
       </button>
     {/if}
     {#if app.environment}
@@ -308,6 +317,9 @@
   .section.update {
     color: var(--shell-accent);
     font-weight: 600;
+  }
+  .section.update.important {
+    color: var(--shell-danger);
   }
   .profile.current,
   .section.current {

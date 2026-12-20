@@ -73,6 +73,7 @@
     if (!data || loading) return;
     if (changes) drafts.set(id, { origin, name, sandbox: $state.snapshot(sandbox), server: $state.snapshot(server), saved });
     else drafts.delete(id);
+    app.markUnsaved(id, changes > 0);
   });
 
   function noticeGone(draft: Draft, n: number) {

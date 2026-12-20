@@ -18,7 +18,7 @@ Cada instalador lo compila [GitHub Actions](.github/workflows/release.yml) a par
 gh attestation verify PZ.Mod.Manager_0.5.0_x64-setup.exe --repo Ledezma28-1/pz-mod-launcher
 ```
 
-**Linux:** la misma versión trae un AppImage y un `.deb` para Linux de 64 bits. Dale permiso de ejecución al AppImage y ábrelo, o instala el `.deb` con `sudo apt install ./PZ.Mod.Manager_<versión>_amd64.deb`. La app necesita WebKitGTK 4.1: el `.deb` lo instala y casi todos los escritorios ya lo tienen. Hay cosas que todavía no se han probado en un Linux real, y la app las enumera en Ajustes › Versión. Se agradece cualquier aviso de lo que funcione o falle.
+**Linux:** la misma versión trae un AppImage y un `.deb` para Linux de 64 bits. Dale permiso de ejecución al AppImage y ábrelo, o instala el `.deb` con `sudo apt install ./PZ.Mod.Manager_<versión>_amd64.deb`. La app necesita WebKitGTK 4.1: el `.deb` lo instala y casi todos los escritorios ya lo tienen. El AppImage se actualiza solo desde la app; el `.deb` te avisa de la versión nueva y la instalas igual que la primera vez. Hay cosas que todavía no se han probado en un Linux real, y la app las enumera en Ajustes › Versión. Se agradece cualquier aviso de lo que funcione o falle.
 
 [Informe de VirusTotal de la v0.6.0](https://www.virustotal.com/gui/file/a11db07cb2805e9a8915035e64fae696685423b9565f6b3203d6b31704d254cd): 3 de 68 motores lo marcan (Arctic Wolf, SecureAge y DeepInstinct, todos de aprendizaje automático). Son falsos positivos habituales en instaladores sin firmar; Microsoft Defender, Kaspersky, ESET, BitDefender y los demás no encuentran nada.
 
@@ -55,6 +55,8 @@ Los GIF y las capturas usan datos de ejemplo y están en inglés.
 - Consola del juego en vivo, resumen de por qué falló una partida y búsqueda por mitades del mod que la rompe.
 - Editor de opciones de servidor y de sandbox, y las líneas `Mods=`, `WorkshopItems=` y `Map=` listas para copiar en un `.ini`.
 - Compartir un perfil en un archivo `.pzprofile` e importarlo en otro PC.
+- Un medidor de rendimiento: elige uno en los ajustes del perfil (Lua, o Java con ZombieBuddy) y la pestaña Rendimiento muestra cuántos milisegundos tarda el Lua de cada mod mientras juegas, los frames lentos y qué los causó, y una comparación entre dos partidas.
+- Actualizaciones: la app descarga la versión nueva y la instala cuando la cierras, o pregunta antes, o solo avisa (Ajustes › Versión). Después de actualizar muestra qué cambió en cada versión que te saltaste.
 
 ## Qué toca en tu PC
 
@@ -65,7 +67,8 @@ La app necesita hacer cosas que pueden llamar la atención en un antivirus o en 
 - Datos de Steam: lee, sin modificarlos, `loginusers.vdf`, `localconfig.vdf` y la caché de avatares para mostrar tu nombre, tu foto y tus horas de juego. También lee el registro de Windows para encontrar dónde está instalado Steam.
 - Archivos propios: los perfiles van en `%USERPROFILE%\PZModManager\perfiles` y los ajustes, cachés y registros en `%APPDATA%\PZModManager`.
 - En Linux: los perfiles van en `~/PZModManager/perfiles` y los ajustes y registros en `~/.config/PZModManager`. ZombieBuddy es solo `ZombieBuddy.jar`, cargado con `-javaagent` en vez de `-agentlib:zbNative`, y el Workshop usa la `natives/libsteam_api.so` del juego. Steam se busca en `~/.steam`, `~/.local/share/Steam` o su carpeta de Flatpak, no en el registro.
-- Red: habla con Steam (a través del cliente de Steam abierto), descarga las imágenes de las fichas del Workshop desde donde estén alojadas y, al abrirse, pregunta a GitHub cuál es la última versión de este repositorio para avisarte si hay una nueva (se puede desactivar en Ajustes). Nunca descarga ni instala nada por su cuenta. No tiene telemetría ni servidores propios.
+- Medidor de rendimiento: solo en el perfil donde lo actives. Pone un mod pequeño de Lua, o con ZombieBuddy un mod Java que ZombieBuddy te pide aprobar, en la carpeta propia de ese perfil y el primero de su lista, y guarda ahí la grabación de Java. Nada va a la carpeta del juego, y al apagarlo se quita.
+- Red: habla con Steam (a través del cliente de Steam abierto) y descarga las imágenes de las fichas del Workshop desde donde estén alojadas. Un minuto después de abrirse y una vez al día pregunta a las versiones de este repositorio en GitHub si hay una nueva. Según Ajustes › Versión, descarga el instalador nuevo, comprueba su firma con una clave que lleva la app y lo instala cuando la cierras; nunca instala con el juego abierto. La búsqueda se puede desactivar. No tiene telemetría ni servidores propios.
 
 El instalador no está firmado con un certificado de Windows, así que SmartScreen avisará de que el editor es desconocido.
 
@@ -76,7 +79,7 @@ El instalador no está firmado con un certificado de Windows, así que SmartScre
 
 ## Compilar
 
-Hace falta [Rust](https://rustup.rs) estable, Node.js 22.12 o posterior y las herramientas de compilación de C++ de Visual Studio.
+Hace falta [Rust](https://rustup.rs) estable, Node.js 22.12 o posterior, las herramientas de compilación de C++ de Visual Studio y un JDK 25 para compilar el medidor de rendimiento de Java. Ejecuta `sh meter/build.sh` una vez antes de compilar la app: sus JAR van dentro de ella.
 
 ```bash
 npm ci

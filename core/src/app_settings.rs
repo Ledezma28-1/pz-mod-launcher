@@ -12,6 +12,7 @@ pub struct AppSettings {
     pub integrity_check: bool,
     pub new_profile: NewProfile,
     pub clear_webview_cache: bool,
+    pub update_mode: UpdateMode,
 }
 
 impl Default for AppSettings {
@@ -21,8 +22,20 @@ impl Default for AppSettings {
             integrity_check: true,
             new_profile: NewProfile::default(),
             clear_webview_cache: false,
+            update_mode: UpdateMode::default(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub enum UpdateMode {
+    #[default]
+    #[serde(rename = "instalar")]
+    Instalar,
+    #[serde(rename = "preguntar")]
+    Preguntar,
+    #[serde(rename = "avisar")]
+    Avisar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]

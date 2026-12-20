@@ -43,6 +43,7 @@ import type {
   SteamProfile,
   GameListChange,
   MapsView,
+  UpdateStatus,
 } from './types';
 import { translateError } from './errors';
 import { i18n } from './i18n.svelte';
@@ -157,6 +158,10 @@ export const api = {
   openWorkshop: (id: number) => call<void>('open_workshop', { id }),
   openWorkshopWeb: () => call<void>('open_workshop_web'),
   openUrl: (url: string) => call<void>('open_url', { url }),
+  updateCheck: (manual: boolean) => call<UpdateStatus>('update_check', { manual }),
+  updateInstall: () => call<void>('update_install'),
+  updateStatus: () => call<UpdateStatus>('update_status'),
+  updateUnsaved: (unsaved: boolean) => call<void>('update_unsaved', { unsaved }),
   steamProfile: () => call<SteamProfile | null>('steam_profile'),
   probeReport: (id: string) => call<ProbeReport | null>('probe_report', { id }),
   profileMeter: (id: string) => call<MeterRead>('profile_meter', { id }),
@@ -184,6 +189,12 @@ const note = errorNotes();
 export function logUiError(e: unknown) {
   const text = note(e);
   if (text) call<void>('log_ui_error', { text }).catch(() => {});
+}
+
+export async function onUpdateStatus(f: (e: UpdateStatus) => void): Promise<() => void> {
+  if (!inTauri) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<UpdateStatus>('update-status', (ev) => f(ev.payload));
 }
 
 export async function onSession(f: (e: SessionState) => void): Promise<() => void> {

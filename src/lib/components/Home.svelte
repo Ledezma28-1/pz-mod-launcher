@@ -15,6 +15,7 @@
   import Layers from '@lucide/svelte/icons/layers';
   import Users from '@lucide/svelte/icons/users';
   import StopButton from './StopButton.svelte';
+  import UpdateNotices from './UpdateNotices.svelte';
   import { api, message } from '../api';
   import { app, readText } from '../state.svelte';
   import { i18n, t } from '../i18n.svelte';
@@ -288,6 +289,7 @@
   </header>
 
   <div class="body">
+    <UpdateNotices />
     {#if app.bisect}
       {@const b = app.bisect}
       <p class="bisect-notice">

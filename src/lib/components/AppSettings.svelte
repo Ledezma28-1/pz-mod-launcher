@@ -12,7 +12,7 @@
   import { setLanguage, i18n, t, type Key, type Language } from '../i18n.svelte';
   import { noteOnce, untestedFor } from '../linux-untested';
   import { issueUrl } from '../update';
-  import type { FoldersInfo, MaintenanceInfo, NewProfile, WindowOnPlay } from '../types';
+  import type { FoldersInfo, MaintenanceInfo, NewProfile, UpdateMode, WindowOnPlay } from '../types';
 
   let reading = $state(false);
 
@@ -76,6 +76,7 @@
   const times = [15, 30, 60, 120, 300, 600];
   const timeText = (s: number) => (s < 60 ? t('settings.seconds', { n: s }) : t('settings.minutes', { n: s / 60 }));
   const windows: WindowOnPlay[] = ['nothing', 'minimize_restore', 'minimize'];
+  const updateModes: UpdateMode[] = ['instalar', 'preguntar', 'avisar'];
   const untested = $derived(untestedFor(i18n.os));
   let minimizeNote = $state(false);
   const storage = {
@@ -421,14 +422,46 @@
       <span class="tag">{t('settings.version')}</span>
       <div class="row-disclaimer">
         <span class="value mono">{__VERSION__}</span>
-        {#if app.update}
-          {@const u = app.update}
-          <button class="btn" onclick={() => api.openUrl(u.url).catch((e) => app.notify(message(e), 'error'))}>{t('update.download', { v: u.version })}</button>
+        {#if app.updateStatus?.version}
+          {@const v = app.updateStatus.version}
+          <button
+            class="btn"
+            onclick={() => {
+              app.updatePanel = true;
+              app.screen = 'home';
+            }}>{t('update.sidebar', { v })}</button
+          >
         {:else}
           <button class="btn subtle" onclick={() => app.checkUpdate(true)}>{t('update.check_now')}</button>
         {/if}
+        <button
+          class="btn subtle"
+          onclick={() => {
+            void app.showWhatsNew(null);
+            app.updatePanel = false;
+            app.screen = 'home';
+          }}>{t('settings.whats_new')}</button
+        >
         <label class="check-start"><input type="checkbox" checked={app.updateCheck} onchange={(e) => app.setUpdateCheck(e.currentTarget.checked)} />{t('update.check')}</label>
       </div>
+    </div>
+    {#if app.settings}
+      {@const mode = app.settings.update_mode}
+      <div class="group">
+        <span class="tag">{t('settings.update_mode')}</span>
+        <div class="with-help">
+          <div class="segmentos" role="radiogroup" aria-label={t('settings.update_mode')} use:arrows={'radio'}>
+            {#each updateModes as m (m)}
+              <button role="radio" aria-checked={mode === m} tabindex={mode === m ? 0 : -1} onclick={() => app.setUpdateMode(m)}>{t(`settings.update_mode.${m}`)}</button>
+            {/each}
+          </div>
+          <p class="help">{t('settings.update_mode_help')}</p>
+        </div>
+      </div>
+    {/if}
+    <div class="group">
+      <span class="tag">GitHub</span>
+      <label class="check-start"><input type="checkbox" checked={!app.star.off} onchange={(e) => app.setStarOff(!e.currentTarget.checked)} />{t('settings.star')}</label>
     </div>
     {#if untested.length}
       <div class="group">
