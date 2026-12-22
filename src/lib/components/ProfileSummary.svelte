@@ -35,32 +35,35 @@
 </script>
 
 <div class="summary">
-  <div class="head">
-    <h2>{v.name}</h2>
-    <p class="sub">{t('summary.active', { a: on.length, n: v.rows.length })}</p>
-  </div>
-
   <section>
-    <h3>{t('profile.tab.conflicts')}</h3>
+    <h2>{t('profile.tab.conflicts')}</h2>
     {#if v.counts.blocks + v.counts.warning + v.counts.info === 0}
       <p class="line severity-ok"><Check size={14} strokeWidth={2} />{t('summary.clean')}</p>
     {:else}
-      <ul class="lines">
-        {#if v.counts.blocks}
-          <li><button class="link severity-blocks" onclick={() => (app.tab = 'conflicts')}><CircleX size={14} strokeWidth={2} />{t('profile.block', { n: v.counts.blocks })}</button></li>
-        {/if}
-        {#if v.counts.warning}
-          <li><button class="link severity-warning" onclick={() => (app.tab = 'conflicts')}><TriangleAlert size={14} strokeWidth={2} />{t('summary.warnings', { n: v.counts.warning })}</button></li>
-        {/if}
-        {#if v.counts.info}
-          <li><button class="link severity-info" onclick={() => (app.tab = 'conflicts')}><Info size={14} strokeWidth={2} />{t('summary.infos', { n: v.counts.info })}</button></li>
-        {/if}
-      </ul>
+      {#if v.counts.blocks + v.counts.warning}
+        <div class="figures">
+          {#if v.counts.blocks}
+            <button class="figure" onclick={() => (app.tab = 'conflicts')}>
+              <span class="n num severity-blocks">{v.counts.blocks}</span>
+              <span class="what"><CircleX size={14} strokeWidth={2} class="severity-blocks" />{t('summary.blocks', { n: v.counts.blocks })}</span>
+            </button>
+          {/if}
+          {#if v.counts.warning}
+            <button class="figure" onclick={() => (app.tab = 'conflicts')}>
+              <span class="n num severity-warning">{v.counts.warning}</span>
+              <span class="what"><TriangleAlert size={14} strokeWidth={2} class="severity-warning" />{t('summary.warnings_word', { n: v.counts.warning })}</span>
+            </button>
+          {/if}
+        </div>
+      {/if}
+      {#if v.counts.info}
+        <button class="link severity-info" onclick={() => (app.tab = 'conflicts')}><Info size={14} strokeWidth={2} />{t('summary.infos', { n: v.counts.info })}</button>
+      {/if}
     {/if}
   </section>
 
   <section>
-    <h3>{t('summary.mods')}</h3>
+    <h2>{t('summary.mods')}</h2>
     <dl>
       <dt>{t('summary.java')}</dt><dd class="num">{java}</dd>
       <dt>{t('summary.maps')}</dt><dd class="num">{of('map')}</dd>
@@ -75,7 +78,7 @@
   </section>
 
   <section>
-    <h3>{t('summary.last')}</h3>
+    <h2>{t('summary.last')}</h2>
     {#if !read}
       <p class="dim">{t('detail.loading')}</p>
     {:else if !last}
@@ -96,35 +99,44 @@
 </div>
 
 <style>
-  .head {
-    padding: 16px 18px 14px;
-    border-bottom: 1px solid var(--line);
-  }
-  h2 {
-    font-size: var(--t-l);
-    line-height: 1.3;
-  }
-  .sub {
-    margin: 2px 0 0;
-    color: var(--ink-3);
-    font-size: var(--t-s);
-  }
   section {
     padding: 12px 18px;
     border-bottom: 1px solid var(--line);
     font-size: var(--t-s);
   }
-  h3 {
+  h2 {
     margin-bottom: 8px;
-    font-size: var(--t-s);
-    color: var(--ink-2);
+    font-size: var(--t-l);
+    line-height: 1.3;
   }
-  .lines {
-    list-style: none;
-    margin: 0;
-    padding: 0;
+  .figures {
+    display: flex;
+    gap: 28px;
+  }
+  .figure {
     display: grid;
-    gap: 4px;
+    justify-items: start;
+    gap: 2px;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    cursor: pointer;
+  }
+  .figure:hover .what {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .n {
+    font-size: var(--t-2xl);
+    font-weight: 600;
+    line-height: 1.1;
+  }
+  .what {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink-2);
   }
   .line,
   .link {

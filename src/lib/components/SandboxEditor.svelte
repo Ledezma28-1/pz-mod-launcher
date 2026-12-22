@@ -16,6 +16,7 @@
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import { onSandboxProgress, api, message } from '../api';
   import { copyText } from '../clipboard';
+  import { pop } from '../motion';
   import { app } from '../state.svelte';
   import { i18n, t } from '../i18n.svelte';
   import { unsaved, withDefaults, type Values } from '../sandbox-draft';
@@ -333,7 +334,7 @@
         </button>
         {#if menuCopy}
           <div
-            class="menu"
+            class="menu" in:pop out:pop
             role="menu"
             tabindex="-1"
             onkeydown={(e) => {
@@ -693,11 +694,6 @@
   @keyframes rotate {
     to {
       transform: rotate(360deg);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .load :global(.rotates) {
-      animation: none;
     }
   }
   .progress {

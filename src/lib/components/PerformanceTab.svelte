@@ -4,6 +4,8 @@
   import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
   import Radio from '@lucide/svelte/icons/radio';
   import EmptyState from './EmptyState.svelte';
+  import MeterChoice from './MeterChoice.svelte';
+  import SpikeChart from './SpikeChart.svelte';
   import { api, message } from '../api';
   import { app } from '../state.svelte';
   import { i18n, t } from '../i18n.svelte';
@@ -143,17 +145,18 @@
   }
 </script>
 
-{#snippet modsTable(list: ModCost[], once = false)}
+{#snippet modsTable(list: ModCost[], once = false, bars = false)}
+  {@const most = Math.max(1, ...list.map((c) => c.ns))}
   {@const errors = list.some((c) => c.errors > 0)}
   {@const first = stop(list)}
-  <table role="grid" aria-label={t('perf.view.mods')}>
+  <table role="grid" class:bars aria-label={t('perf.view.mods')}>
     <thead>
       <tr>
         <th class="name">{t('perf.col.mod')}</th>
-        <th class="n">{once ? t('perf.col.ms_total') : t('perf.col.ms_min')}</th>
+        {#if bars}<th class="bar-cell"></th>{:else}<th class="n">{once ? t('perf.col.ms_total') : t('perf.col.ms_min')}</th>{/if}
         {#if !once}<th class="n">{t('perf.col.ms_frame')}</th>{/if}
         <th class="n">{t('perf.col.share')}</th>
-        <th class="n wide">{once ? t('perf.col.files') : t('perf.col.calls')}</th>
+        {#if !bars}<th class="n wide">{once ? t('perf.col.files') : t('perf.col.calls')}</th>{/if}
         <th class="n">{t('perf.col.peak')}</th>
         {#if errors}<th class="n">{t('perf.col.errors')}</th>{/if}
       </tr>
@@ -172,10 +175,10 @@
           onkeydown={own ? (e) => rowKey(e, c) : undefined}
         >
           <td class="name"><span class:mono={!!c.key}>{name(c)}</span>{#if c.few_data && !once}<span class="few" title={t('perf.few_help')}>{t('perf.few')}</span>{/if}</td>
-          <td class="n num">{once ? ms(c.ns) : perMin(c.ns)}</td>
+          {#if bars}<td class="bar-cell"><span class="cost" style:transform="scaleX({c.ns / most})"></span></td>{:else}<td class="n num">{once ? ms(c.ns) : perMin(c.ns)}</td>{/if}
           {#if !once}<td class="n num">{perFrame(c.ns)}</td>{/if}
           <td class="n num">{pct(c.share)}</td>
-          <td class="n num wide">{nf(0).format(c.calls)}</td>
+          {#if !bars}<td class="n num wide">{nf(0).format(c.calls)}</td>{/if}
           <td class="n num">{ms(c.max_ns)} ms</td>
           {#if errors}<td class="n num">{c.errors || ''}</td>{/if}
         </tr>
@@ -187,9 +190,7 @@
 <div class="perf">
   {#if !m && !history.length}
     {#if v.settings.meter === null}
-      <EmptyState title={t('perf.off.title')} text={t('perf.off.text')}>
-        <button class="btn" onclick={() => (app.tab = 'settings')}>{t('perf.off.action')}</button>
-      </EmptyState>
+      <MeterChoice />
     {:else if error}
       <EmptyState title={t('perf.unreadable')} text={error} error />
     {:else}
@@ -282,15 +283,23 @@
       {:else if !m}
         <p class="empty">{error ? `${t('perf.unreadable')}: ${error}` : t('perf.none.text')}</p>
       {:else if view === 'summary'}
-        <dl class="figures">
-          <div><dt>{t('perf.fps')}</dt><dd class="num">{nf(0).format(m.summary.fps)}</dd></div>
+        <dl class="figures main">
+          <div class="lead"><dt>{t('perf.fps')}</dt><dd class="num">{nf(0).format(m.summary.fps)}</dd></div>
           <div><dt>{t('perf.frame_avg')}</dt><dd class="num">{nf(1).format(m.summary.frame_ms_avg)} ms</dd></div>
           <div><dt>{t('perf.frame_p99')}</dt><dd class="num">{nf(0).format(m.summary.frame_ms_p99)} ms</dd></div>
           <div><dt>{t('perf.slow_frames', { ms: m.summary.slow_from_ms })}</dt><dd class="num">{nf(0).format(m.summary.slow_frames)}</dd></div>
-          <div><dt>{t('perf.suspect')}</dt><dd class="mono">{m.summary.top ?? '·'}</dd></div>
         </dl>
         {#if !m.summary.frames}<p class="hint">{t('perf.no_frames')}</p>{/if}
-        {@render modsTable(mods.filter((x) => x.key).slice(0, 5))}
+        {#if m.spikes.length}
+          <section class="block"><SpikeChart spikes={m.spikes} seconds={m.elapsed_s} format={(n, d = 0) => nf(d).format(n)} {clock} nameOf={spikeName} /></section>
+        {:else if m.summary.frames}
+          <p class="hint">{t('perf.spikes_none', { ms: m.summary.slow_from_ms })}</p>
+        {/if}
+        {@const top = mods.filter((x) => x.key).slice(0, 5)}
+        {#if top.length}
+          <section class="block"><h2>{t('perf.cost.title')}</h2></section>
+          {@render modsTable(top, false, true)}
+        {/if}
         {#if !m.precise}<p class="hint">{t('perf.lua_limits')}</p>{/if}
       {:else if view === 'mods'}
         {@render modsTable(mods)}
@@ -587,6 +596,60 @@
   .figures div {
     padding: 10px 16px;
     border-right: 1px solid var(--line);
+  }
+  .figures.main {
+    align-items: flex-end;
+    gap: 8px 36px;
+    padding: 12px 16px 16px;
+    border-bottom: 0;
+  }
+  .figures.main div {
+    padding: 0;
+    border: 0;
+  }
+  .main dt {
+    font-size: var(--t-s);
+  }
+  .main dd {
+    margin: 0;
+    font-size: var(--t-xl);
+    line-height: 1.25;
+  }
+  .main .lead dd {
+    font-size: 34px;
+    line-height: 1.05;
+  }
+  .block {
+    padding: 14px 16px 0;
+    border-top: 1px solid var(--line);
+  }
+  .block h2 {
+    margin-bottom: 8px;
+    font-size: var(--t-l);
+  }
+  .bars td:first-child,
+  .bars th:first-child {
+    padding-left: 16px;
+  }
+  .bars .name {
+    width: 40%;
+  }
+  .bar-cell {
+    width: 60%;
+    min-width: 60px;
+  }
+  .cost {
+    display: block;
+    height: 12px;
+    background: var(--data);
+    transform-origin: 0 50%;
+    transition: transform var(--move) var(--ease);
+    animation: widen var(--move) var(--ease) backwards;
+  }
+  @keyframes widen {
+    from {
+      transform: scaleX(0);
+    }
   }
   dt {
     color: var(--ink-2);

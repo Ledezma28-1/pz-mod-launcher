@@ -19,7 +19,8 @@
   import AddMods from './AddMods.svelte';
   import { api, inTauri } from '../api';
   import OrderMenu from './OrderMenu.svelte';
-  import { HEAD, paintedRows, revealTop, ROW } from '../painted';
+  import { HEAD, paintedRows, revealTop, ROW, travel } from '../painted';
+  import { lasts, pop } from '../motion';
   import { tableOwnsKey } from '../table-keys';
   import { app } from '../state.svelte';
   import { t, kindText, findingCause, findingText } from '../i18n.svelte';
@@ -180,6 +181,66 @@
       for (const [a, b] of joined) lines.push({ d: `M ${g.lane} ${a} V ${b}`, offset: a % 6, broken: g.broken, dependent: g.dependent });
     }
     return { lines: [...lines, ...ends.values()], points: [...points.values()] };
+  });
+
+  let threadsBox: SVGSVGElement | undefined = $state();
+  let was: { view: typeof app.view; at: Map<string, number> } = { view: null, at: new Map() };
+  let dropped = false;
+  const running = new Map<string, Animation>();
+  $effect(() => {
+    const view = app.view;
+    const at = new Map(items.map((it, i) => [keyOf(it), i * ROW] as const));
+    untrack(() => {
+      const old = was;
+      was = { view, at };
+      if (!view || !old.view || view === old.view || view.id !== old.view.id) return;
+      const byHand = dropped;
+      dropped = false;
+      const duration = byHand ? 0 : lasts('--move');
+      if (!duration || !body || !container) return;
+      const easing = getComputedStyle(body).getPropertyValue('--ease-move');
+      let moved = false;
+      for (const el of body.querySelectorAll<HTMLElement>(':scope > [data-key]')) {
+        const key = el.dataset.key!;
+        const to = at.get(key);
+        let from = old.at.get(key);
+        if (from === undefined || to === undefined) continue;
+        const before = running.get(key);
+        if (before?.playState === 'running') from += new DOMMatrix(getComputedStyle(el).transform).m42;
+        before?.cancel();
+        running.delete(key);
+        const y = travel(from, to, container.scrollTop, container.clientHeight);
+        if (!y) continue;
+        moved = true;
+        const zIndex = 1 + Math.round(Math.abs(y) / ROW);
+        const go = el.animate([{ transform: `translateY(${y}px)`, zIndex }, { transform: 'none', zIndex }], { duration, easing });
+        running.set(key, go);
+        go.onfinish = () => running.delete(key);
+      }
+      if (moved) unfold(duration);
+    });
+  });
+
+  let unfolding: Animation | undefined;
+  function unfold(delay: number) {
+    unfolding?.cancel();
+    const k = position.get(app.selection ?? '');
+    const duration = lasts('--dur') * 1.4;
+    if (!duration || k === undefined || !threadsBox || !container) return;
+    const y = k * ROW + ROW / 2;
+    const all = items.length * ROW;
+    const top = Math.min(y, container.scrollTop);
+    const bottom = Math.min(all - y, Math.max(0, all - container.scrollTop - container.clientHeight));
+    unfolding = threadsBox.animate([{ clipPath: `inset(${y}px -4px ${all - y}px)` }, { clipPath: `inset(${top}px -4px ${bottom}px)` }], {
+      delay,
+      duration,
+      easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+      fill: 'backwards',
+    });
+  }
+  $effect(() => {
+    void app.selection;
+    untrack(() => unfold(0));
   });
 
   const unmet = $derived(new Set(v.edges.filter((a) => a.broken).flatMap((a) => [a.before, a.after])));
@@ -477,14 +538,16 @@
     const target = items[to];
     if (section !== undefined) {
       const k = secIdx(sectionOfItem(target));
-      await app.sectionMove(section, Math.max(0, k - 1));
+      dropped = true;
+      if (!(await app.sectionMove(section, Math.max(0, k - 1)))) dropped = false;
       return;
     }
     const it = items[from];
     if (it?.type !== 'mod' || !target) return;
     const d = dropTarget(it.row, target, to > from);
     if (d.to === it.row.index && d.section === it.row.section) return;
-    await app.moveMod(it.row.index, d.to, d.section);
+    dropped = true;
+    if (!(await app.moveMod(it.row.index, d.to, d.section))) dropped = false;
   }
 
   const markY = $derived(
@@ -535,6 +598,8 @@
     {#if menu}
       <div
         class="menu"
+        in:pop
+        out:pop
         role="menu"
         tabindex="-1"
         onkeydown={(e) => {
@@ -623,7 +688,7 @@
       onfocusin={(e) => (focused = (e.target as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key ?? null)}
       onfocusout={() => (focused = null)}
     >
-      <svg class="threads" width={MARGIN} height={items.length * ROW} aria-hidden="true">
+      <svg class="threads" bind:this={threadsBox} width={MARGIN} height={items.length * ROW} aria-hidden="true">
         {#each strokes.lines as h, k (k)}
           <path d={h.d} style:stroke-dashoffset={h.offset} class:broken={h.broken} class:dependent={h.dependent} />
         {/each}
@@ -797,6 +862,8 @@
                   {#if headMenu === name}
                     <div
                       class="menu head-menu"
+                      in:pop
+                      out:pop
                       role="menu"
                       tabindex="-1"
                       onkeydown={(e) => {
@@ -1040,6 +1107,7 @@
   }
   .body {
     position: relative;
+    isolation: isolate;
   }
   .row {
     position: absolute;
@@ -1048,11 +1116,12 @@
     height: 30px;
     contain: paint;
     border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+    background: var(--surface);
     cursor: default;
-    transition: background var(--dur) var(--ease);
+    transition: background var(--fast) var(--ease);
   }
   .row:hover {
-    background: color-mix(in srgb, var(--surface-2) 60%, transparent);
+    background: color-mix(in srgb, var(--surface-2) 60%, var(--surface));
   }
   .row.selected,
   .row.marked {

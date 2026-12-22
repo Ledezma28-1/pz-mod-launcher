@@ -1,6 +1,8 @@
 
 const REPO = 'https://github.com/Ledezma28-1/pz-mod-launcher';
 
+export const DISCORD: string = '.ledezma.';
+
 export const releaseUrl = (version: string) => `${REPO}/releases/tag/v${version.replace(/^v/i, '')}`;
 
 export function issueUrl(app: string, game: string | null, zb: string | null): string {

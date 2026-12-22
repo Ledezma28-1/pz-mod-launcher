@@ -9,10 +9,11 @@
   import { size } from '../format';
   import { app, SCALE_MAX, SCALE_MIN, type Theme } from '../state.svelte';
   import { steam } from '../steam.svelte';
+  import { MOTIONS } from '../motion';
   import { PALETTES, SWATCH } from '../palettes';
   import { setLanguage, i18n, t, type Key, type Language } from '../i18n.svelte';
   import { noteOnce, untestedFor } from '../linux-untested';
-  import { issueUrl } from '../update';
+  import Contact from './Contact.svelte';
   import type { FoldersInfo, MaintenanceInfo, NewProfile, UpdateMode, WindowOnPlay } from '../types';
 
   let reading = $state(false);
@@ -87,10 +88,6 @@
   function chooseWindow(w: WindowOnPlay) {
     change({ window_on_play: w });
     if (w !== 'nothing' && noteOnce('minimize', i18n.os, storage)) minimizeNote = true;
-  }
-  function report() {
-    const env = app.environment;
-    api.openUrl(issueUrl(__VERSION__, env?.game.version ?? null, env?.zb.in_game ?? null)).catch((e) => app.notify(message(e), 'error'));
   }
 
 
@@ -227,6 +224,17 @@
           <button class="btn subtle" disabled={near(app.scale, 1)} onclick={() => scaleTo(1)}>{t('settings.scale_reset')}</button>
         </div>
         <p class="help">{t('settings.scale_help')}</p>
+      </div>
+    </div>
+    <div class="group">
+      <span class="tag">{t('settings.motion')}</span>
+      <div class="with-help">
+        <div class="segmentos" role="radiogroup" aria-label={t('settings.motion')} use:arrows={'radio'}>
+          {#each MOTIONS as m (m)}
+            <button role="radio" aria-checked={app.motion === m} tabindex={app.motion === m ? 0 : -1} onclick={() => app.changeMotion(m)}>{t(`settings.motion.${m}`)}</button>
+          {/each}
+        </div>
+        <p class="help">{t('settings.motion_help')}</p>
       </div>
     </div>
     <div class="group">
@@ -459,6 +467,10 @@
       <span class="tag">GitHub</span>
       <label class="check-start"><input type="checkbox" checked={!app.star.off} onchange={(e) => app.setStarOff(!e.currentTarget.checked)} />{t('settings.star')}</label>
     </div>
+    <div class="group">
+      <span class="tag">{t('contact.title')}</span>
+      <div class="row-disclaimer"><Contact /></div>
+    </div>
     {#if untested.length}
       <div class="group">
         <span class="tag">{t('untested.title')}</span>
@@ -467,7 +479,6 @@
             {#each untested as u (u)}<li>{t(`untested.${u}` as Key)}</li>{/each}
           </ul>
           <p class="help">{t('untested.help')}</p>
-          <button class="btn subtle" onclick={report}>{t('help.report')}</button>
         </div>
       </div>
     {/if}
@@ -499,7 +510,7 @@
     border-bottom: 1px solid var(--line);
   }
   h1 {
-    font-size: var(--t-xl);
+    font-size: var(--t-2xl);
   }
   .content {
     display: grid;
@@ -510,7 +521,7 @@
     margin: 12px 0 0;
     padding-bottom: 6px;
     border-bottom: 1px solid var(--line);
-    font-size: var(--t-m);
+    font-size: var(--t-l);
     font-weight: 600;
     color: var(--ink);
   }

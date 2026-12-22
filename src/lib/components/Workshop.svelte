@@ -19,6 +19,7 @@
   import Bbcode from './Bbcode.svelte';
   import { api, inTauri, message } from '../api';
   import { size } from '../format';
+  import { pop } from '../motion';
   import { app } from '../state.svelte';
   import { i18n, t } from '../i18n.svelte';
   import { collectionCache, detailsCache, pageCache, key, image, fetchPage, recentlyFetched, revalidate, steam, touch, PAGE_TTL } from '../steam.svelte';
@@ -476,7 +477,7 @@
           {t('ws.tags')}{#if tags.length}<span class="num count-et">{tags.length}</span>{/if}<ChevronDown size={13} strokeWidth={2} />
         </button>
         {#if menuTags}
-          <div class="menu" role="group" aria-label={t('ws.tags')}>
+          <div class="menu" role="group" aria-label={t('ws.tags')} in:pop out:pop>
             {#each allTags as e (e)}
               <label class="option"><input type="checkbox" checked={tags.includes(e)} onchange={() => toggleTag(e)} />{e}</label>
             {/each}
@@ -750,7 +751,7 @@
     gap: 20px;
   }
   h1 {
-    font-size: var(--t-xl);
+    font-size: var(--t-2xl);
   }
   .text {
     margin: 3px 0 8px;

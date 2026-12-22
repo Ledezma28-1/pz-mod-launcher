@@ -1,7 +1,8 @@
 <script lang="ts">
   import CircleX from '@lucide/svelte/icons/circle-x';
-  import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import { slide } from 'svelte/transition';
+  import { lasts } from '../motion';
   import { app } from '../state.svelte';
   import { clusterTitle, fixHelp, fixText, findingText, t, whyText } from '../i18n.svelte';
   import { blockedNames, clusterByReason } from '../conflict-groups';
@@ -19,7 +20,7 @@
 <section class="banner" aria-label={t('profile.block', { n: v.counts.blocks })}>
   <div class="top">
     <button class="head" aria-expanded={open} onclick={() => (openIn = open ? null : v.id)}>
-      {#if open}<ChevronDown size={15} strokeWidth={2} />{:else}<ChevronRight size={15} strokeWidth={2} />{/if}
+      <span class="chevron" class:open><ChevronRight size={15} strokeWidth={2} /></span>
       <CircleX size={15} strokeWidth={2} />
       <strong>{t('profile.block', { n: v.counts.blocks })}{open ? '' : ':'}</strong>
       {#if !open}<span class="folded mono" title={names}>{names}</span>{/if}
@@ -27,7 +28,7 @@
     <button class="all" onclick={() => (app.tab = 'conflicts')}>{t('conflict.see_all')}</button>
   </div>
   {#if open}
-    <ul>
+    <ul transition:slide={{ duration: lasts('--dur') }}>
       {#each lines as c (c.id)}
         {@const e = c.entries[0]}
         <li>
@@ -106,6 +107,13 @@
   }
   .head :global(svg) {
     flex: none;
+  }
+  .chevron {
+    display: grid;
+    transition: transform var(--dur) var(--ease);
+  }
+  .chevron.open {
+    transform: rotate(90deg);
   }
   .folded {
     min-width: 0;

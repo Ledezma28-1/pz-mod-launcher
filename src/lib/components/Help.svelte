@@ -1,9 +1,7 @@
 <script lang="ts">
   import ArrowRight from '@lucide/svelte/icons/arrow-right';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
-  import Bug from '@lucide/svelte/icons/bug';
-  import { issueUrl } from '../update';
-  import { api, message } from '../api';
+  import Contact from './Contact.svelte';
   import { app, type Screen, type Tab } from '../state.svelte';
   import { t } from '../i18n.svelte';
 
@@ -52,11 +50,6 @@
       app.tab = g.tab;
     } else app.screen = g.screen;
   }
-
-  function report() {
-    const env = app.environment;
-    api.openUrl(issueUrl(__VERSION__, env?.game.version ?? null, env?.zb.in_game ?? null)).catch((e) => app.notify(message(e), 'error'));
-  }
 </script>
 
 <section class="screen">
@@ -94,7 +87,7 @@
           {#if tm.id === 'failures'}
             <div class="buttons">
               <button class="btn" onclick={() => app.openLogs()}><FolderOpen size={14} strokeWidth={1.75} />{t('settings.logs_open')}</button>
-              <button class="btn" onclick={report}><Bug size={14} strokeWidth={1.75} />{t('help.report')}</button>
+              <Contact />
             </div>
           {/if}
         </article>
@@ -117,7 +110,7 @@
     border-bottom: 1px solid var(--line);
   }
   h1 {
-    font-size: var(--t-xl);
+    font-size: var(--t-2xl);
   }
   .text {
     margin: 4px 0 0;

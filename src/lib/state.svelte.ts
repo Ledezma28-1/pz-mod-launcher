@@ -6,6 +6,7 @@ import { channelOf, shouldInstall, updateToNotify, type Channel } from './zb-flo
 import { PALETTES, type Palette } from './palettes';
 import { isNarrow } from './layout';
 import { UpdateState } from './state-update.svelte';
+import { applyMotion, readMotion, type Motion } from './motion';
 import { readText, writeText } from './stored';
 import { DISCLAIMER_VERSION, shouldShow } from './disclaimer';
 import { updateMoment } from './update';
@@ -889,6 +890,12 @@ class State extends UpdateState {
     }
   }
 
+  motion = $state<Motion>(readMotion(readText('motion')));
+  changeMotion(m: Motion) {
+    this.motion = m;
+    applyMotion(m);
+    writeText('motion', m);
+  }
   changePalette(p: Palette) {
     this.palette = p;
     applyPalette(p);
@@ -993,4 +1000,5 @@ export const app = new State();
 if (typeof document !== 'undefined') {
   applyTheme(app.theme);
   applyPalette(app.palette);
+  applyMotion(app.motion);
 }

@@ -37,6 +37,22 @@
 
   const consoleErrors = $derived(app.errors.profile === v.id ? app.errors.list.filter(isProblem).length : 0);
 
+  let row: HTMLDivElement | undefined = $state();
+  let line = $state<{ x: number; w: number } | null>(null);
+  function underline() {
+    const tab = row?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (tab) line = { x: tab.offsetLeft, w: tab.offsetWidth };
+  }
+  $effect(() => {
+    void app.tab;
+    underline();
+  });
+  $effect(() => {
+    const sizes = new ResizeObserver(underline);
+    for (const tab of row?.children ?? []) if (tab.matches('.tab')) sizes.observe(tab);
+    return () => sizes.disconnect();
+  });
+
   const playing = $derived(app.starting || (app.session && !app.session.finished && app.session.profile === v.id) || app.trial?.origin === v.id);
   const copying = $derived(app.trial?.origin === v.id && app.trial.phase.kind === 'copying' ? app.trial.phase : null);
 </script>
@@ -91,14 +107,14 @@
         </div>
         <StopButton />
       {:else}
-        <button class="btn primary big" onclick={() => app.play()}>
-          <Play size={15} strokeWidth={2} fill="currentColor" />{t('profile.play')}
+        <button class="btn primary play" onclick={() => app.play()}>
+          <Play size={16} strokeWidth={2} fill="currentColor" />{t('profile.play')}
         </button>
       {/if}
     </div>
   </div>
 
-  <div class="tabs" role="tablist" aria-label={t('profile.tabs')} use:arrows={'tab'} use:overflow>
+  <div class="tabs" role="tablist" aria-label={t('profile.tabs')} use:arrows={'tab'} use:overflow bind:this={row}>
     {#each tabs as p (p.id)}
       <button role="tab" class="tab" id="tab-{p.id}" aria-controls="profile-panel" title={p.short ? t(p.key) : undefined} aria-label={p.short ? t(p.key) : undefined} aria-selected={app.tab === p.id} tabindex={app.tab === p.id ? 0 : -1} onclick={() => (app.tab = p.id)}>
         {t(p.short ?? p.key)}
@@ -110,6 +126,7 @@
         {/if}
       </button>
     {/each}
+    {#if line}<span class="line" style:transform="translateX({line.x}px) scaleX({line.w / 100})"></span>{/if}
   </div>
 </header>
 
@@ -139,8 +156,8 @@
     gap: 16px;
   }
   h1 {
-    font-size: var(--t-xl);
-    line-height: 1.25;
+    font-size: var(--t-2xl);
+    line-height: 1.2;
   }
   .summary {
     display: flex;
@@ -180,6 +197,12 @@
     gap: 8px;
     flex: none;
   }
+  .play {
+    height: 40px;
+    padding: 0 20px;
+    font-size: var(--t-l);
+    font-weight: 600;
+  }
   .session {
     display: flex;
     align-items: center;
@@ -206,12 +229,8 @@
       transform: rotate(360deg);
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .session :global(.rotates) {
-      animation: none;
-    }
-  }
   .tabs {
+    position: relative;
     display: flex;
     gap: 2px;
     margin-top: 10px;
@@ -227,7 +246,6 @@
     height: 32px;
     padding: 0 12px;
     border: 0;
-    border-bottom: 2px solid transparent;
     background: none;
     color: var(--ink-2);
     font-size: var(--t-s);
@@ -256,7 +274,17 @@
   }
   .tab[aria-selected='true'] {
     color: var(--ink);
-    border-bottom-color: var(--accent);
+  }
+  .line {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100px;
+    height: 2px;
+    background: var(--accent);
+    transform-origin: 0 0;
+    transition: transform var(--dur) var(--ease);
+    pointer-events: none;
   }
   .counter {
     padding: 0 6px;

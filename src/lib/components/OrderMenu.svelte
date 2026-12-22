@@ -3,6 +3,7 @@
   import Check from '@lucide/svelte/icons/check';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
+  import { pop } from '../motion';
   import { app } from '../state.svelte';
   import { t } from '../i18n.svelte';
 
@@ -80,7 +81,7 @@
     <Ellipsis size={14} strokeWidth={1.75} />{t('order.more')}<ChevronDown size={13} strokeWidth={2} />
   </button>
   {#if open}
-    <div class="menu" role="menu" aria-label={t('order.more')}>
+    <div class="menu" role="menu" aria-label={t('order.more')} in:pop out:pop>
       <button class="option" role="menuitemcheckbox" aria-checked={manual} tabindex="-1" title={t('table.manual_help')} onclick={() => pick(toggleManual)}>
         <span class="mark">{#if manual}<Check size={14} strokeWidth={2} />{/if}</span>{t('table.manual')}
       </button>

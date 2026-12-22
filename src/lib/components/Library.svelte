@@ -354,7 +354,7 @@
     border-bottom: 1px solid var(--line);
   }
   h1 {
-    font-size: var(--t-xl);
+    font-size: var(--t-2xl);
   }
   .text {
     margin: 3px 0 0;

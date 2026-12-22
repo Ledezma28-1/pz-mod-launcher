@@ -45,6 +45,8 @@
 
   --thread: #1f4f7a;
   --thread-dependent: #56738f;
+  --data: #2f6496;
+  --data-rest: #8a8270;
 
   --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   --mono: 'Cascadia Mono', Consolas, 'Courier New', monospace;
@@ -53,11 +55,15 @@
   --t-m: 13px;
   --t-l: 15px;
   --t-xl: 19px;
+  --t-2xl: 24px;
   --row: 30px;
   --radio: 4px;
   --radio-pill: 13px;
-  --dur: 150ms;
+  --fast: 120ms;
+  --dur: 180ms;
+  --move: 320ms;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-move: cubic-bezier(0.45, 0, 0.15, 1);
   --shadow-menu: 0 6px 16px rgb(34 34 34 / 0.14);
 }
 
@@ -104,6 +110,8 @@
 
     --thread: #7eaad8;
     --thread-dependent: #5f7e9c;
+    --data: #7fb0e2;
+    --data-rest: #7a7467;
   }
 }
 
@@ -149,6 +157,8 @@
 
   --thread: #7eaad8;
   --thread-dependent: #5f7e9c;
+  --data: #7fb0e2;
+  --data-rest: #7a7467;
 }
 
 
@@ -309,6 +319,8 @@
   --ok: #93c38a;
   --thread: #8ab6e6;
   --thread-dependent: #5f7e9c;
+  --data: #7fb0e2;
+  --data-rest: #7a7467;
 }
 
 :root[data-palette='contrast'] {
@@ -451,6 +463,45 @@ code,
   font-variant-numeric: tabular-nums;
 }
 
+@media (forced-colors: none) {
+  input[type='checkbox'] {
+    appearance: none;
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 14px;
+    height: 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: 3px;
+    background: var(--surface);
+    transition:
+      background var(--fast) var(--ease),
+      border-color var(--fast) var(--ease);
+  }
+  input[type='checkbox']::before {
+    content: '';
+    width: 10px;
+    height: 10px;
+    background: var(--accent-ink);
+    clip-path: polygon(14% 47%, 0 62%, 39% 100%, 100% 22%, 85% 9%, 37% 70%);
+    transform: scale(0);
+    transition: transform var(--fast) var(--ease);
+  }
+  input[type='checkbox']:is(:checked, :indeterminate) {
+    border-color: var(--accent-fill);
+    background: var(--accent-fill);
+  }
+  input[type='checkbox']:is(:checked, :indeterminate)::before {
+    transform: none;
+  }
+  input[type='checkbox']:indeterminate::before {
+    clip-path: inset(40% 5%);
+  }
+  input[type='checkbox']:disabled {
+    opacity: 0.5;
+  }
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -466,8 +517,8 @@ code,
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background var(--dur) var(--ease),
-    border-color var(--dur) var(--ease);
+    background var(--fast) var(--ease),
+    border-color var(--fast) var(--ease);
 }
 .btn:hover {
   background: var(--surface-2);
@@ -554,8 +605,11 @@ code,
   color: var(--ink-3);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --dur: 0ms;
-  }
+:root[data-motion='off'] {
+  --fast: 0ms;
+  --dur: 0ms;
+  --move: 0ms;
+}
+:root[data-motion='off'] .rotates {
+  animation: none !important;
 }

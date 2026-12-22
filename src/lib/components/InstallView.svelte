@@ -92,7 +92,7 @@
     border-bottom: 1px solid var(--line);
   }
   h1 {
-    font-size: var(--t-xl);
+    font-size: var(--t-2xl);
   }
   .content {
     padding: 16px;

@@ -1,3 +1,4 @@
+
 export const ROW = 30;
 export const HEAD = 28;
 
@@ -13,4 +14,11 @@ export function revealTop(k: number, up: number, height: number): number {
   const top = k * ROW;
   if (top < up) return top;
   return Math.max(up, HEAD + top + ROW - height);
+}
+
+export function travel(from: number, to: number, up: number, height: number): number {
+  const above = up - ROW;
+  const below = up + height;
+  if (to < above || to > below) return 0;
+  return Math.min(below, Math.max(above, from)) - to;
 }

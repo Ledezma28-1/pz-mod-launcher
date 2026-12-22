@@ -414,7 +414,7 @@
   }
   h1 {
     margin: 0;
-    font-size: var(--t-xl);
+    font-size: var(--t-2xl);
     font-weight: 600;
     line-height: 1.25;
   }
@@ -686,11 +686,6 @@
   @keyframes rotate {
     to {
       transform: rotate(360deg);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .ctrl :global(.rotates) {
-      animation: none;
     }
   }
 

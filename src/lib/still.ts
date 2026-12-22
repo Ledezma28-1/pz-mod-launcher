@@ -36,13 +36,12 @@ export function still(img: HTMLImageElement) {
   let canvas: HTMLCanvasElement | null = null;
   let gone = false;
   const host = img.closest('button, a') ?? img.parentElement;
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const show = (moving: boolean) => {
     if (!canvas) return;
     img.style.display = moving ? '' : 'none';
     canvas.style.display = moving ? 'none' : '';
   };
-  const on = () => show(!reduced);
+  const on = () => show(document.documentElement.dataset.motion !== 'off');
   const off = () => show(false);
 
   async function freeze() {
