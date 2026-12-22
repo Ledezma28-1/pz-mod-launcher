@@ -213,7 +213,7 @@
   <div class="bar">
     <label class="search">
       <Search size={14} strokeWidth={1.75} />
-      <input class="field" type="search" bind:value={search} placeholder={t('lib.search')} />
+      <input class="field" type="search" bind:value={search} placeholder={t('lib.search')} aria-label={t('lib.search')} />
     </label>
     <select class="field" bind:value={kind} aria-label={t('table.kind')}>
       <option value="all">{t('lib.all')}</option>
@@ -252,7 +252,7 @@
       </label>
       {#if targetSections.length > 0}
         <label class="target">
-          <span class="hidden">{t('sections.move_to')}</span>
+          <span class="sr-only">{t('sections.move_to')}</span>
           <select class="field" bind:value={targetSection} aria-label={t('sections.move_to')}>
             <option value="">{t('sections.none')}</option>
             {#each targetSections as s (s)}<option value={s}>{s}</option>{/each}

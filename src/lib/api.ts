@@ -6,6 +6,8 @@ import type {
   MeasurementHeader,
   Comparison,
   MeterEvent,
+  Trial,
+  TrialInfo,
   SaveGap,
   BisectAnswer,
   ProfileSettings,
@@ -167,7 +169,10 @@ export const api = {
   profileMeter: (id: string) => call<MeterRead>('profile_meter', { id }),
   measurements: (id: string) => call<MeasurementHeader[]>('profile_measurements', { id }),
   compareMeasurements: (id: string, before: number, after: number) => call<Comparison>('compare_measurements', { id, before, after }),
-  launchWithout: (id: string, modId: string, name: string) => call<number>('launch_without', { id, modId, name }),
+  launchWithout: (id: string, modId: string, name: string) => call<number | null>('launch_without', { id, modId, name }),
+  trialInfo: (id: string) => call<TrialInfo>('trial_info', { id }),
+  libraryCount: () => call<number>('library_count'),
+  trialCancel: () => call<void>('trial_cancel'),
   workshopTags: () => call<string[]>('workshop_tags'),
   workshopSearch: (query: WorkshopQuery) => call<WorkshopPage>('workshop_search', { query }),
   workshopDetails: (ids: number[], complete: boolean) => call<WorkshopDetails[]>('workshop_details', { ids, complete }),
@@ -213,6 +218,12 @@ export async function onMeasurement(f: (profile: string) => void): Promise<() =>
   if (!inTauri) return () => {};
   const { listen } = await import('@tauri-apps/api/event');
   return listen<string>('measurement', (ev) => f(ev.payload));
+}
+
+export async function onTrial(f: (e: Trial) => void): Promise<() => void> {
+  if (!inTauri) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<Trial>('trial', (ev) => f(ev.payload));
 }
 
 export async function onConsole(f: (e: ConsoleLines) => void): Promise<() => void> {

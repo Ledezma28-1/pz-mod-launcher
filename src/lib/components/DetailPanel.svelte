@@ -15,7 +15,8 @@
   import { api, message } from '../api';
   import { app } from '../state.svelte';
   import { findingText, i18n, t } from '../i18n.svelte';
-  import type { Finding, ModDetails } from '../types';
+  import { size } from '../format';
+  import type { Finding, ModDetails, TrialInfo } from '../types';
 
   const v = $derived(app.view!);
   const row = $derived(app.row);
@@ -49,7 +50,24 @@
   const cost = $derived(row && meter ? meter.mods.find((c) => c.id === row.id && c.key) : undefined);
   const costPerMin = $derived(cost && meter ? new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 }).format(cost.ns / 1e6 / Math.max(meter.played_s, 1) * 60) : '');
   const costShare = $derived(cost ? `${new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 0 }).format(cost.share * 100)} %` : '');
-  const playing = $derived(!!app.session && !app.session.finished);
+  const playing = $derived(app.starting || !!app.trial || (!!app.session && !app.session.finished));
+
+  let trial = $state<TrialInfo | null>(null);
+  const trialText = $derived.by(() => {
+    if (!row || !trial) return '';
+    const s = size(trial.save_bytes, i18n.language);
+    if (!trial.enough_space) return t('perf.try_no_space', { s });
+    const ask = trial.save_bytes ? t('perf.try_ask', { s, m: row.name }) : t('perf.try_ask_no_save', { m: row.name });
+    return trial.baseline === null ? `${ask} ${t('perf.try_no_baseline')}` : ask;
+  });
+  async function askTrial(request: () => void) {
+    try {
+      trial = await api.trialInfo(v.id);
+      request();
+    } catch (e) {
+      app.notify(message(e), 'error');
+    }
+  }
   const askedMeter = new Set<string>();
   $effect(() => {
     const id = v.id;
@@ -175,7 +193,11 @@
             <dd>
               <span class="num">{t('detail.cost_value', { ms: costPerMin, p: costShare })}</span>
               {#if v.settings.meter !== null && !playing}
-                <button class="btn subtle cost-try" title={t('perf.try_without_help')} onclick={() => app.run(async () => { await api.launchWithout(v.id, row.id, t('perf.without_name', { p: v.name, m: row.id })); return undefined; })}>{t('perf.try_without')}</button>
+                <Confirm text={trialText} yes={t('perf.try_go')} danger={false} blocked={trial?.enough_space === false} onyes={() => app.tryWithout(row.id)}>
+                  {#snippet button(request)}
+                    <button class="btn subtle cost-try" title={t('perf.try_without_help')} onclick={() => askTrial(request)}>{t('perf.try_without')}</button>
+                  {/snippet}
+                </Confirm>
               {/if}
             </dd>
           {/if}

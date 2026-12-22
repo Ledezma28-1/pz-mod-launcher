@@ -6,6 +6,7 @@
   import Minus from '@lucide/svelte/icons/minus';
   import Plus from '@lucide/svelte/icons/plus';
   import { api, message } from '../api';
+  import { size } from '../format';
   import { app, SCALE_MAX, SCALE_MIN, type Theme } from '../state.svelte';
   import { steam } from '../steam.svelte';
   import { PALETTES, SWATCH } from '../palettes';
@@ -92,11 +93,6 @@
     api.openUrl(issueUrl(__VERSION__, env?.game.version ?? null, env?.zb.in_game ?? null)).catch((e) => app.notify(message(e), 'error'));
   }
 
-  function size(bytes: number): string {
-    const f = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 });
-    if (bytes < 1024 * 1024) return `${f.format(Math.max(1, Math.round(bytes / 1024)))} KB`;
-    return `${f.format(bytes / (1024 * 1024))} MB`;
-  }
 
   function change(patch: Partial<typeof app.settings & object>) {
     if (app.settings) void app.saveSettings({ ...app.settings, ...patch });
@@ -154,7 +150,7 @@
     try {
       const n = await api.maintenanceClear(what);
       if (what === 'workshop') steam.forget();
-      app.notify(t('settings.maint.freed', { n: size(n) }));
+      app.notify(t('settings.maint.freed', { n: size(n, i18n.language) }));
       maint = await api.maintenanceInfo();
     } catch (e) {
       app.notify(message(e), 'error');
@@ -351,7 +347,7 @@
         <span class="tag">{t('settings.folder.backups')}</span>
         <div class="path-row">
           <span class="path mono" title={folders.backups}>{folders.backups}</span>
-          <span class="num size">{folders.backups_exists ? size(folders.backups_bytes) : t('settings.folder.empty')}</span>
+          <span class="num size">{folders.backups_exists ? size(folders.backups_bytes, i18n.language) : t('settings.folder.empty')}</span>
           <button class="btn subtle" disabled={!folders.backups_exists} onclick={() => folders && open(folders.backups)}><FolderOpen size={14} strokeWidth={1.75} />{t('settings.folder.open')}</button>
         </div>
       </div>
@@ -384,7 +380,7 @@
       <span class="tag">{t('settings.maint.webview')}</span>
       <div class="with-help">
         <div class="path-row">
-          <span class="num size">{maint ? size(maint.webview_bytes) : t('settings.calculating')}</span>
+          <span class="num size">{maint ? size(maint.webview_bytes, i18n.language) : t('settings.calculating')}</span>
           {#if maint?.webview_pending}
             <span class="pending" role="status">{t('settings.maint.webview_pending')}</span>
             <button class="btn subtle" onclick={() => webview(false)}>{t('settings.maint.webview_keep')}</button>
@@ -399,7 +395,7 @@
       <span class="tag">{t('settings.maint.workshop')}</span>
       <div class="with-help">
         <div class="path-row">
-          <span class="num size">{maint ? size(maint.workshop_bytes) : t('settings.calculating')}</span>
+          <span class="num size">{maint ? size(maint.workshop_bytes, i18n.language) : t('settings.calculating')}</span>
           <button class="btn" disabled={!maint || maint.workshop_bytes === 0} onclick={() => clear('workshop')}>{t('settings.maint.clear')}</button>
         </div>
         <p class="help">{t('settings.maint.workshop_help')}</p>
@@ -409,7 +405,7 @@
       <span class="tag">{t('settings.logs')}</span>
       <div class="with-help">
         <div class="path-row">
-          <span class="num size">{maint ? size(maint.logs_bytes) : t('settings.calculating')}</span>
+          <span class="num size">{maint ? size(maint.logs_bytes, i18n.language) : t('settings.calculating')}</span>
           <button class="btn" onclick={() => app.openLogs()}><FolderOpen size={14} strokeWidth={1.75} />{t('settings.logs_open')}</button>
           <button class="btn subtle" disabled={!maint} onclick={() => clear('logs')}>{t('settings.maint.logs_clear')}</button>
         </div>

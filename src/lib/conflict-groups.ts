@@ -97,3 +97,7 @@ export function blockedMods(findings: Finding[]): string[] {
   }
   return [...out];
 }
+
+export const blockedNames = (clusters: Cluster[]): string[] => [
+  ...new Set(clusters.flatMap((c) => c.entries.flatMap((e) => e.findings.flatMap((h) => h.mods)))),
+];

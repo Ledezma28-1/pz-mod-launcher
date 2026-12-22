@@ -8,7 +8,9 @@
   import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
   import Trash from '@lucide/svelte/icons/trash';
   import { api, message } from '../api';
-  import { app, readText, ZB_IDS } from '../state.svelte';
+  import { copyText } from '../clipboard';
+  import { app, ZB_IDS } from '../state.svelte';
+  import { readText } from '../stored';
   import { channelOf, zbAction, type Action, type Channel } from '../zb-flow';
   import { t } from '../i18n.svelte';
 
@@ -51,12 +53,8 @@
   }
 
   async function copyOption() {
-    try {
-      await navigator.clipboard.writeText(zb.agent);
-      app.notify(t('zb.remove.copied', { a: zb.agent }));
-    } catch {
-      app.notify(t('sb.not_copied'), 'error');
-    }
+    if (await copyText(zb.agent)) app.notify(t('zb.remove.copied', { a: zb.agent }));
+    else app.notify(t('common.not_copied'), 'error');
   }
 
   async function uninstall() {

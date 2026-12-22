@@ -64,7 +64,30 @@ pub struct Header {
     pub fps: f64,
     pub mods_loaded_s: Option<f64>,
     pub without: Option<String>,
-    pub jfr: Option<JfrSummary>,
+    pub jfr: Option<JfrFigures>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JfrFigures {
+    pub heap_peak_mb: f64,
+    pub heap_max_mb: f64,
+    pub gc_count: u64,
+    pub gc_pause_ms_total: f64,
+    pub gc_pause_ms_max: f64,
+    pub has_cpu: bool,
+}
+
+impl From<JfrSummary> for JfrFigures {
+    fn from(j: JfrSummary) -> Self {
+        JfrFigures {
+            heap_peak_mb: j.heap_used_mb.iter().map(|p| p.1).fold(0.0, f64::max),
+            heap_max_mb: j.heap_max_mb,
+            gc_count: j.gc_count,
+            gc_pause_ms_total: j.gc_pause_ms_total,
+            gc_pause_ms_max: j.gc_pause_ms_max,
+            has_cpu: !j.cpu_process.is_empty(),
+        }
+    }
 }
 
 pub fn headers(profile_dir: &Path) -> Vec<Header> {
@@ -79,9 +102,23 @@ pub fn headers(profile_dir: &Path) -> Vec<Header> {
             fps: m.view.summary.fps,
             mods_loaded_s: m.mods_loaded_s,
             without: m.without,
-            jfr: m.jfr,
+            jfr: m.jfr.map(JfrFigures::from),
         })
         .collect()
+}
+
+pub fn baseline(profile_dir: &Path) -> Option<u64> {
+    list(profile_dir)
+        .iter()
+        .find(|m| m.without.is_none())
+        .map(|m| m.at)
+}
+
+pub fn newest_without(profile_dir: &Path, mod_id: &str, since: u64) -> Option<u64> {
+    list(profile_dir)
+        .iter()
+        .find(|m| m.at >= since && m.without.as_deref() == Some(mod_id))
+        .map(|m| m.at)
 }
 
 pub fn load(profile_dir: &Path, at: u64) -> Option<Measurement> {

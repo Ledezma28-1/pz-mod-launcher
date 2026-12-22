@@ -18,6 +18,7 @@
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import Bbcode from './Bbcode.svelte';
   import { api, inTauri, message } from '../api';
+  import { size } from '../format';
   import { app } from '../state.svelte';
   import { i18n, t } from '../i18n.svelte';
   import { collectionCache, detailsCache, pageCache, key, image, fetchPage, recentlyFetched, revalidate, steam, touch, PAGE_TTL } from '../steam.svelte';
@@ -390,7 +391,6 @@
       .slice(0, 2)
       .map((w) => w[0].toUpperCase())
       .join('');
-  const size = (b: number) => (b >= 1 << 20 ? `${(b / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
   const builds = (e: WorkshopItem) => e.tags.filter((x) => /^Build 4[012]$/.test(x)).map((x) => 'B' + x.slice(6));
   const pages = $derived(Math.max(1, Math.min(1000, Math.ceil(total / BY_PAGE))));
 
@@ -618,7 +618,7 @@
       {@const s = states[card.id] ?? card.state}
       {#if card.preview_view}<img class="big" src={image(card.preview_view, card.updated, 1024)} alt="" referrerpolicy="no-referrer" use:still />{/if}
       <h2>{card.title}</h2>
-      <p class="sub">{#if card.author}{`${card.author} · `}{/if}{t('ws.updated', { f: date(card.updated) })} · {size(card.size)}</p>
+      <p class="sub">{#if card.author}{`${card.author} · `}{/if}{t('ws.updated', { f: date(card.updated) })} · {size(card.size, i18n.language)}</p>
       <p class="sub num">
         {t('ws.n_subscribers', { n: nf.format(card.subscribers) })}{#if percent(card) !== null}{' · '}{t('ws.n_rating', { p: percent(card) ?? 0 })}{/if}
       </p>

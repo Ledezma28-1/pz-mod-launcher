@@ -9,6 +9,7 @@
   import Settings from '@lucide/svelte/icons/settings';
   import Search from '@lucide/svelte/icons/search';
   import { api, message } from '../api';
+  import { copyText } from '../clipboard';
   import { app, bareId } from '../state.svelte';
   import { t } from '../i18n.svelte';
   import type { Diagnosis, Suspect } from '../types';
@@ -72,8 +73,8 @@
 
   async function copyReport() {
     try {
-      await navigator.clipboard.writeText(await api.sessionReport(profile));
-      app.notify(t('diag.copied'));
+      if (await copyText(await api.sessionReport(profile))) app.notify(t('diag.copied'));
+      else app.notify(t('common.not_copied'), 'error');
     } catch (e) {
       app.notify(message(e), 'error');
     }

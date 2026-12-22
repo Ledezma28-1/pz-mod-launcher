@@ -32,7 +32,7 @@
   }
 
   const date = (s: number) =>
-    new Date(s * 1000).toLocaleString(i18n.language === 'en' ? 'en-GB' : 'es-ES', { dateStyle: 'medium', timeStyle: 'short' });
+    new Date(s * 1000).toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' });
 </script>
 
 <section class="screen">

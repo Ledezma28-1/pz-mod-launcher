@@ -298,6 +298,7 @@ export interface UpdateStatus {
   phase: UpdatePhase;
   important: boolean;
   reason: 'not_appimage' | 'dev_build' | 'game_open' | null;
+  failed_install: string | null;
 }
 export type WindowOnPlay = 'nothing' | 'minimize_restore' | 'minimize';
 
@@ -738,7 +739,16 @@ export interface MeasurementHeader {
   fps: number;
   mods_loaded_s: number | null;
   without: string | null;
-  jfr: JfrSummary | null;
+  jfr: JfrFigures | null;
+}
+
+export interface JfrFigures {
+  heap_peak_mb: number;
+  heap_max_mb: number;
+  gc_count: number;
+  gc_pause_ms_total: number;
+  gc_pause_ms_max: number;
+  has_cpu: boolean;
 }
 
 export interface MeasurementSide {
@@ -750,6 +760,21 @@ export interface MeasurementSide {
 export interface Comparison {
   rows: { id: string; before: MeasurementSide | null; after: MeasurementSide | null }[];
   warnings: ('different_meters' | 'too_short')[];
+}
+
+export interface Trial {
+  origin: string;
+  mod_id: string;
+  phase:
+    | { kind: 'copying'; done: number; total: number }
+    | { kind: 'playing' }
+    | { kind: 'ended'; at: number | null; baseline: number | null };
+}
+
+export interface TrialInfo {
+  save_bytes: number;
+  enough_space: boolean;
+  baseline: number | null;
 }
 
 export interface MeterRead {

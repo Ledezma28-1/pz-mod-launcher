@@ -4,22 +4,25 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import { app } from '../state.svelte';
   import { clusterTitle, fixHelp, fixText, findingText, t, whyText } from '../i18n.svelte';
-  import { clusterByReason } from '../conflict-groups';
+  import { blockedNames, clusterByReason } from '../conflict-groups';
   import type { Fix } from '../types';
 
   const v = $derived(app.view!);
   const lines = $derived(clusterByReason(v.findings.filter((h) => h.severity === 'Blocks')));
-  let open = $state(typeof window === 'undefined' || window.innerHeight >= 760);
+  const names = $derived(blockedNames(lines).join(', '));
+  let openIn = $state<string | null>(null);
+  const open = $derived(openIn === v.id);
 
   const first = (fixes: Fix[]) => (fixes.length > 2 && fixes.every((f) => f.action === 'Keep') ? [] : fixes.slice(0, 1));
 </script>
 
 <section class="banner" aria-label={t('profile.block', { n: v.counts.blocks })}>
   <div class="top">
-    <button class="head" aria-expanded={open} onclick={() => (open = !open)}>
+    <button class="head" aria-expanded={open} onclick={() => (openIn = open ? null : v.id)}>
       {#if open}<ChevronDown size={15} strokeWidth={2} />{:else}<ChevronRight size={15} strokeWidth={2} />{/if}
       <CircleX size={15} strokeWidth={2} />
-      <strong>{t('profile.block', { n: v.counts.blocks })}</strong>
+      <strong>{t('profile.block', { n: v.counts.blocks })}{open ? '' : ':'}</strong>
+      {#if !open}<span class="folded mono" title={names}>{names}</span>{/if}
     </button>
     <button class="all" onclick={() => (app.tab = 'conflicts')}>{t('conflict.see_all')}</button>
   </div>
@@ -97,6 +100,19 @@
   }
   .head strong {
     font-weight: 600;
+  }
+  .head strong {
+    flex: none;
+  }
+  .head :global(svg) {
+    flex: none;
+  }
+  .folded {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink);
   }
   ul {
     list-style: none;

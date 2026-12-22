@@ -1,11 +1,11 @@
 <script lang="ts">
   import type { ViewProgress } from './lib/types';
   import { PALETTES, type Palette } from './lib/palettes';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import CircleX from '@lucide/svelte/icons/circle-x';
   import Check from '@lucide/svelte/icons/check';
   import { inTauri } from './lib/api';
-  import { app } from './lib/state.svelte';
+  import { app, isProblem } from './lib/state.svelte';
   import { t } from './lib/i18n.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import Disclaimer from './lib/components/Disclaimer.svelte';
@@ -21,6 +21,7 @@
   import Console from './lib/components/Console.svelte';
   import PerformanceTab from './lib/components/PerformanceTab.svelte';
   import Terminal from '@lucide/svelte/icons/square-terminal';
+  import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import DetailPanel from './lib/components/DetailPanel.svelte';
   import Library from './lib/components/Library.svelte';
   import Workshop from './lib/components/Workshop.svelte';
@@ -36,6 +37,7 @@
   import { api, logUiError, message } from './lib/api';
 
   let gamePath = $state('');
+  let width = $state(window.innerWidth);
 
   const HEIGHT_MIN = 120;
   const HEIGHT_DEFAULT = 300;
@@ -114,6 +116,14 @@
         app.screen = 'profile';
       }
       if (q.get('sel') || order) app.screen = 'profile';
+      const trial = q.get('trial');
+      if (app.profileId && (trial === 'copying' || trial === 'playing')) {
+        app.trial = { origin: app.profileId, mod_id: 'TrueActions', phase: trial === 'copying' ? { kind: 'copying', done: 42, total: 100 } : { kind: 'playing' } };
+      } else if (app.profileId && trial === 'ended') {
+        const [a, b] = await api.measurements(app.profileId);
+        app.trialOpened = true;
+        await app.receiveTrial({ origin: app.profileId, mod_id: 'TrueActions', phase: { kind: 'ended', at: a.at, baseline: b.at } });
+      }
       if (q.get('panel') === '1') app.consolePanel = true;
       if (q.get('height')) consoleHeight = Number(q.get('height'));
       if (q.get('playing') === '1' && app.profileId) {
@@ -131,9 +141,19 @@
 
   const widths = [72, 58, 81, 64, 77, 52, 69, 83, 60, 74, 56, 79];
 
-  const withPanel = $derived(app.screen === 'profile' && !!app.view && !app.loadingView && app.view.rows.length > 0 && app.tab !== 'settings' && app.tab !== 'maps' && app.tab !== 'export' && app.tab !== 'sandbox' && app.tab !== 'console');
+  const withPanel = $derived(app.hasPanel && !app.narrow);
+  $effect(() => app.setWidth(width));
+
+  let back: HTMLButtonElement | undefined = $state();
+  $effect(() => back?.focus());
+  async function closeDetail() {
+    app.showDetail = false;
+    await tick();
+    place?.querySelector<HTMLElement>('[role="grid"][tabindex], [role="grid"] [tabindex="0"]')?.focus();
+  }
+  let place: HTMLDivElement | undefined = $state();
   const showConsolePanel = $derived(app.consolePanel && !(app.screen === 'profile' && app.tab === 'console') && (!!app.profileId || !!app.session));
-  const consoleErrors = $derived(app.errors.list.filter((e) => e.severity === 'error').length);
+  const consoleErrors = $derived(app.errors.list.filter(isProblem).length);
 
   const STRETCH: Record<ViewProgress['stage'], [number, number]> = {
     mods: [0, 5],
@@ -164,7 +184,7 @@
   <ScreenError {reset} />
 {/snippet}
 
-<svelte:window onkeydown={shortcuts} />
+<svelte:window onkeydown={shortcuts} bind:innerWidth={width} />
 
 {#if !inTauri}
   <div class="demo" role="note">{t('app.demo')}</div>
@@ -237,35 +257,51 @@
             </div>
           {:else}
             <ProfileHeader />
-            <svelte:boundary onerror={logUiError} {failed}>
-              {#if app.tab === 'order' && app.gameList && !(app.session && !app.session.finished)}<GameListBanner />{/if}
-              {#if app.tab === 'order' && app.saveGaps.length > 0 && !(app.session && !app.session.finished)}<SavesBanner />{/if}
-              {#if app.tab === 'order' && app.view.counts.blocks > 0}<ConflictBanner />{/if}
-              {#if app.tab === 'order'}
-                {#if app.view.rows.length === 0}
-                  <EmptyState title={t('empty.profile.title')} text={t('empty.profile.text')}>
-                    <button class="btn" onclick={() => (app.screen = 'library')}>{t('empty.profile.action')}</button>
-                  </EmptyState>
-                {:else}
-                  {#if app.proposal}<OrderProposal />{/if}
-                  <OrderTable />
-                {/if}
-              {:else if app.tab === 'conflicts'}
-                <ConflictList />
-              {:else if app.tab === 'maps'}
-                {#key app.view.id}<MapsTab />{/key}
-              {:else if app.tab === 'export'}
-                <ProfileExport />
-              {:else if app.tab === 'sandbox'}
-                {#key app.view.id}<SandboxEditor />{/key}
-              {:else if app.tab === 'console'}
-                <Console />
-              {:else if app.tab === 'performance'}
-                {#key app.view.id}<PerformanceTab />{/key}
-              {:else}
-                {#key app.view.id}<ProfileSettings />{/key}
+            <div class="place" bind:this={place}>
+              <div class="place-list" role="tabpanel" id="profile-panel" aria-labelledby="tab-{app.tab}" inert={app.showDetail}>
+                <svelte:boundary onerror={logUiError} {failed}>
+                  {#if app.tab === 'order' && app.gameList && !(app.session && !app.session.finished)}<GameListBanner />{/if}
+                  {#if app.tab === 'order' && app.saveGaps.length > 0 && !(app.session && !app.session.finished)}<SavesBanner />{/if}
+                  {#if app.tab === 'order' && app.view.counts.blocks > 0}<ConflictBanner />{/if}
+                  {#if app.tab === 'order'}
+                    {#if app.view.rows.length === 0}
+                      <EmptyState title={t('empty.profile.title')} text={t('empty.profile.text')}>
+                        <button class="btn" onclick={() => (app.screen = 'library')}>{t('empty.profile.action')}</button>
+                      </EmptyState>
+                    {:else}
+                      {#if app.proposal}<OrderProposal />{/if}
+                      <OrderTable />
+                    {/if}
+                  {:else if app.tab === 'conflicts'}
+                    <ConflictList />
+                  {:else if app.tab === 'maps'}
+                    {#key app.view.id}<MapsTab />{/key}
+                  {:else if app.tab === 'export'}
+                    <ProfileExport />
+                  {:else if app.tab === 'sandbox'}
+                    {#key app.view.id}<SandboxEditor />{/key}
+                  {:else if app.tab === 'console'}
+                    <Console />
+                  {:else if app.tab === 'performance'}
+                    {#key app.view.id}<PerformanceTab />{/key}
+                  {:else}
+                    {#key app.view.id}<ProfileSettings />{/key}
+                  {/if}
+                </svelte:boundary>
+              </div>
+              {#if app.showDetail && app.hasPanel}
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <div
+                  class="place-detail"
+                  onkeydown={(e) => {
+                    if (e.key === 'Escape' && !e.defaultPrevented) void closeDetail();
+                  }}
+                >
+                  <button class="btn subtle back" bind:this={back} onclick={closeDetail}><ArrowLeft size={14} strokeWidth={1.75} />{t('detail.back')}</button>
+                  <svelte:boundary onerror={logUiError} {failed}><DetailPanel /></svelte:boundary>
+                </div>
               {/if}
-            </svelte:boundary>
+            </div>
             {#if app.session?.finished && app.session.code !== 0 && app.session.recent_lines.length}
               <details class="log" open>
                 <summary class="severity-blocks"><CircleX size={13} strokeWidth={2} class="inline-icon" />{t('session.end_error', { c: app.session.code ?? '?' })} · {t('session.log')}</summary>
@@ -379,6 +415,38 @@
   .only {
     grid-column: 1 / -1;
     background: var(--ground);
+  }
+  .place {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+  .place-list {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+  }
+  .place-detail {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+  }
+  .place-detail .back {
+    flex: none;
+    align-self: flex-start;
+    margin: 6px 12px;
+  }
+  .place-detail :global(.detail) {
+    flex: 1;
+    min-height: 0;
+    border-left: 0;
+    border-top: 1px solid var(--line);
   }
   .detail-error {
     flex-basis: 100%;

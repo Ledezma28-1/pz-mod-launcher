@@ -102,3 +102,18 @@ pub(super) fn symbol(h: Handle, name: &CStr) -> Option<*const c_void> {
     let p = unsafe { dlsym(h, name.as_ptr()) };
     (!p.is_null()).then_some(p.cast_const())
 }
+
+pub fn free_space(folder: &Path) -> Option<u64> {
+    let out = std::process::Command::new("df")
+        .arg("-Pk")
+        .arg("--")
+        .arg(folder)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let columns: Vec<&str> = text.lines().nth(1)?.split_whitespace().collect();
+    let used = columns.iter().position(|c| c.ends_with('%'))?;
+    let kb: u64 = columns.get(used.checked_sub(1)?)?.parse().ok()?;
+    Some(kb * 1024)
+}

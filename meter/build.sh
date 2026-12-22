@@ -8,6 +8,7 @@ rm -rf out && mkdir -p out
 if [ "$1" = "test" ]; then
   "$JAVAC" --release 25 -d out/test $(find src -name '*.java' ! -name '*Patch.java') test/*.java
   "$JAVA" -cp out/test pzmm.meter.SelfTimerTest
+  "$JAVA" -cp out/test pzmm.meter.KeyCacheTest
   exit 0
 fi
 for v in 2 3; do

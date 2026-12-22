@@ -3,11 +3,12 @@
   import Copy from '@lucide/svelte/icons/copy';
   import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
   import Radio from '@lucide/svelte/icons/radio';
-  import FlaskConical from '@lucide/svelte/icons/flask-conical';
   import EmptyState from './EmptyState.svelte';
   import { api, message } from '../api';
   import { app } from '../state.svelte';
   import { i18n, t } from '../i18n.svelte';
+  import { copyText } from '../clipboard';
+  import { numberFormat } from '../numbers';
   import type { Comparison, MeasurementHeader, ModCost } from '../types';
 
   type View = 'summary' | 'mods' | 'calls' | 'spikes' | 'errors' | 'load' | 'memory' | 'system' | 'history';
@@ -51,6 +52,14 @@
   });
 
   $effect(() => {
+    if (app.compare?.profile !== v.id) return;
+    view = 'history';
+    before = app.compare.before ?? app.compare.after;
+    after = app.compare.after;
+    app.compare = null;
+  });
+
+  $effect(() => {
     if (before === null || after === null || before === after) {
       comparison = null;
       return;
@@ -58,7 +67,7 @@
     api.compareMeasurements(v.id, before, after).then((c) => (comparison = c), (e) => (error = message(e)));
   });
 
-  const nf = (d = 0) => new Intl.NumberFormat(i18n.language, { maximumFractionDigits: d, minimumFractionDigits: d });
+  const nf = (d = 0) => numberFormat(i18n.language, d);
   const ms = (ns: number) => nf(ns >= 10_000_000 ? 0 : 1).format(ns / 1e6);
   const perMin = (ns: number) => nf(1).format(ns / 1e6 / Math.max(m?.played_s ?? 60, 1) * 60);
   const pct = (x: number) => `${nf(x < 0.1 ? 1 : 0).format(x * 100)} %`;
@@ -100,28 +109,40 @@
     };
   });
 
-  async function tryWithout(id: string) {
-    await app.run(async () => {
-      await api.launchWithout(v.id, id, t('perf.without_name', { p: v.name, m: id }));
-      return undefined;
-    });
+  const inProfile = $derived(new Set(v.rows.map((r) => r.id)));
+  const canChoose = (c: ModCost) => !!c.id && inProfile.has(c.id);
+  const stop = (list: ModCost[]) => (list.find((c) => c.id === app.selection && canChoose(c)) ?? list.find(canChoose))?.id;
+  function rowKey(e: KeyboardEvent, c: ModCost) {
+    if (e.key === 'Enter') {
+      app.selection = c.id;
+      if (app.narrow) app.showDetail = true;
+      return;
+    }
+    const rows = [...(e.currentTarget as HTMLElement).closest('tbody')!.querySelectorAll<HTMLElement>('tr[data-mod]')];
+    const i = rows.indexOf(e.currentTarget as HTMLElement);
+    const to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : -1;
+    if (!rows[to]) return;
+    e.preventDefault();
+    app.selection = rows[to].dataset.mod!;
+    rows[to].focus();
   }
 
-  function copy() {
+  async function copy() {
     if (!m) return;
     const lines = [
       t('perf.copy_head', { p: v.name, m: m.precise ? t('perf.meter_zb_short') : t('perf.meter_lua_short'), t: length(m.elapsed_s) }),
       `${t('perf.fps')}: ${nf(0).format(m.summary.fps)} · ${t('perf.frame_p99')}: ${nf(0).format(m.summary.frame_ms_p99)} ms · ${t('perf.slow_frames')}: ${m.summary.slow_frames}`,
       ...mods.filter((x) => x.key).slice(0, 5).map((x, i) => `${i + 1}. ${name(x)}: ${perMin(x.ns)} ${t('perf.col.ms_min')} (${pct(x.share)})`),
     ];
-    navigator.clipboard.writeText(lines.join('\n'));
-    app.notify(t('perf.copied'), 'ok');
+    if (await copyText(lines.join('\n'))) app.notify(t('perf.copied'));
+    else app.notify(t('common.not_copied'), 'error');
   }
 </script>
 
-{#snippet modsTable(list: ModCost[], withActions: boolean, once = false)}
+{#snippet modsTable(list: ModCost[], once = false)}
   {@const errors = list.some((c) => c.errors > 0)}
-  <table>
+  {@const first = stop(list)}
+  <table role="grid" aria-label={t('perf.view.mods')}>
     <thead>
       <tr>
         <th class="name">{t('perf.col.mod')}</th>
@@ -130,25 +151,27 @@
         <th class="n">{once ? t('perf.col.files') : t('perf.col.calls')}</th>
         <th class="n">{t('perf.col.peak')}</th>
         {#if errors}<th class="n">{t('perf.col.errors')}</th>{/if}
-        {#if withActions}<th class="act"><span class="sr-only">{t('perf.try_without')}</span></th>{/if}
       </tr>
     </thead>
     <tbody>
       {#each list as c (`${c.key}|${c.id}`)}
-        <tr class:dim={!c.key}>
+        {@const own = canChoose(c)}
+        <tr
+          class:dim={!c.key}
+          class:own
+          class:chosen={own && c.id === app.selection}
+          data-mod={own ? c.id : undefined}
+          tabindex={own ? (c.id === first ? 0 : -1) : undefined}
+          aria-selected={own ? c.id === app.selection : undefined}
+          onclick={own ? () => (app.selection = c.id) : undefined}
+          onkeydown={own ? (e) => rowKey(e, c) : undefined}
+        >
           <td class="name"><span class:mono={!!c.key}>{name(c)}</span>{#if c.few_data && !once}<span class="few" title={t('perf.few_help')}>{t('perf.few')}</span>{/if}</td>
           <td class="n num">{once ? ms(c.ns) : perMin(c.ns)}</td>
           <td class="n num">{pct(c.share)}</td>
           <td class="n num">{nf(0).format(c.calls)}</td>
           <td class="n num">{ms(c.max_ns)} ms</td>
           {#if errors}<td class="n num">{c.errors || ''}</td>{/if}
-          {#if withActions}
-            <td class="act">
-              {#if c.key && c.id && !live}
-                <button class="btn subtle mini" aria-label={t('perf.try_without')} title={`${t('perf.try_without')}: ${t('perf.try_without_help')}`} onclick={() => tryWithout(c.id!)}><FlaskConical size={13} strokeWidth={1.75} /></button>
-              {/if}
-            </td>
-          {/if}
         </tr>
       {/each}
     </tbody>
@@ -170,7 +193,7 @@
     <div class="bar">
       <div class="views" role="tablist" aria-label={t('perf.views')} use:arrows={'tab'}>
         {#each views as x (x)}
-          <button role="tab" aria-selected={view === x} tabindex={view === x ? 0 : -1} onclick={() => (view = x)}>{t(`perf.view.${x}`)}</button>
+          <button role="tab" id="perf-tab-{x}" aria-controls="perf-panel" aria-selected={view === x} tabindex={view === x ? 0 : -1} onclick={() => (view = x)}>{t(`perf.view.${x}`)}</button>
         {/each}
       </div>
     </div>
@@ -180,7 +203,7 @@
         {#if live}<span class="live"><Radio size={13} strokeWidth={2} />{t('perf.live', { t: length(m.elapsed_s) })}</span>
         {:else}<span>{t('perf.done', { t: length(m.elapsed_s) })}</span>{/if}
         <span class="sep">·</span><span>{m.precise ? t('perf.meter_zb') : t('perf.meter_lua')}</span>
-        <span class="sep">·</span><span>{t('perf.overhead', { ms: ms(m.overhead_ns) })}</span>
+        <span class="sep wide">·</span><span class="wide">{t('perf.overhead', { ms: ms(m.overhead_ns) })}</span>
         <button class="btn subtle copy" onclick={copy}><Copy size={13} strokeWidth={1.75} />{t('perf.copy')}</button>
       </div>
       {#if error}
@@ -191,7 +214,7 @@
       {/if}
     {/if}
 
-    <div class="body">
+    <div class="body" role="tabpanel" id="perf-panel" aria-labelledby="perf-tab-{view}">
       {#if view === 'history'}
         {#if !history.length}
           <p class="empty">{t('perf.history_none')}</p>
@@ -203,8 +226,8 @@
             <tbody>
               {#each history as h (h.at)}
                 <tr>
-                  <td class="pick"><input type="radio" name="before" aria-label={t('perf.before')} checked={before === h.at} onchange={() => (before = h.at)} /></td>
-                  <td class="pick"><input type="radio" name="after" aria-label={t('perf.after')} checked={after === h.at} onchange={() => (after = h.at)} /></td>
+                  <td class="pick"><input type="radio" name="before" aria-label={t('perf.pick', { w: t('perf.before'), d: when(h.at) })} checked={before === h.at} onchange={() => (before = h.at)} /></td>
+                  <td class="pick"><input type="radio" name="after" aria-label={t('perf.pick', { w: t('perf.after'), d: when(h.at) })} checked={after === h.at} onchange={() => (after = h.at)} /></td>
                   <td class="name num">{when(h.at)}</td>
                   <td>{h.precise ? t('perf.meter_zb_short') : t('perf.meter_lua_short')}</td>
                   <td class="n num">{clock(h.played_s)}</td>
@@ -249,22 +272,22 @@
           <div><dt>{t('perf.suspect')}</dt><dd class="mono">{m.summary.top ?? '·'}</dd></div>
         </dl>
         {#if !m.summary.frames}<p class="hint">{t('perf.no_frames')}</p>{/if}
-        {@render modsTable(mods.filter((x) => x.key).slice(0, 5), false)}
+        {@render modsTable(mods.filter((x) => x.key).slice(0, 5))}
         {#if !m.precise}<p class="hint">{t('perf.lua_limits')}</p>{/if}
       {:else if view === 'mods'}
-        {@render modsTable(mods, true)}
+        {@render modsTable(mods)}
       {:else if view === 'calls'}
         <table>
-          <thead><tr><th class="name">{t('perf.col.mod')}</th><th class="name">{t('perf.col.function')}</th><th>{t('perf.col.event')}</th><th class="n">{t('perf.col.ms_min')}</th><th class="n">{t('perf.col.calls')}</th><th class="n">{t('perf.col.peak')}</th></tr></thead>
+          <thead><tr><th class="mod">{t('perf.col.mod')}</th><th class="name">{t('perf.col.function')}</th><th>{t('perf.col.event')}</th><th class="n">{t('perf.col.ms_min')}</th><th class="n wide">{t('perf.col.calls')}</th><th class="n wide">{t('perf.col.peak')}</th></tr></thead>
           <tbody>
             {#each m.calls.slice(0, 200) as c, i (i)}
               <tr>
-                <td class="name mono">{name(c)}</td>
+                <td class="mod mono" title={name(c)}>{name(c)}</td>
                 <td class="name mono" title={c.call.file}>{c.call.fn ?? ''}{c.call.fn ? ' · ' : ''}{c.call.file.split('/').pop()}:{c.call.line ?? '?'}</td>
                 <td class="mono">{c.call.event || '·'}</td>
                 <td class="n num">{perMin(c.call.ns)}</td>
-                <td class="n num">{nf(0).format(c.call.calls)}</td>
-                <td class="n num">{ms(c.call.max_ns)} ms</td>
+                <td class="n num wide">{nf(0).format(c.call.calls)}</td>
+                <td class="n num wide">{ms(c.call.max_ns)} ms</td>
               </tr>
             {/each}
           </tbody>
@@ -302,7 +325,7 @@
           <div><dt>{t('perf.load_game')}</dt><dd class="num">{m.game_start_s != null ? `${nf(0).format(m.game_start_s)} s` : '·'}</dd></div>
         </dl>
         {#if m.load.length}
-          {@render modsTable(m.load, false, true)}
+          {@render modsTable(m.load, true)}
         {:else}
           <p class="hint">{m.precise ? t('perf.load_empty') : t('perf.load_lua')}</p>
         {/if}
@@ -335,11 +358,11 @@
         {#if last?.jfr && !live}
           <h3 class="sub">{t('perf.sys.jfr')}</h3>
           <dl class="figures">
-            <div><dt>{t('perf.sys.heap_peak')}</dt><dd class="num">{nf(0).format(Math.max(0, ...last.jfr.heap_used_mb.map((p) => p[1])))} / {nf(0).format(last.jfr.heap_max_mb)} MB</dd></div>
+            <div><dt>{t('perf.sys.heap_peak')}</dt><dd class="num">{nf(0).format(last.jfr.heap_peak_mb)} / {nf(0).format(last.jfr.heap_max_mb)} MB</dd></div>
             <div><dt>{t('perf.sys.gc')}</dt><dd class="num">{nf(0).format(last.jfr.gc_count)}</dd></div>
             <div><dt>{t('perf.sys.gc_pause')}</dt><dd class="num">{nf(0).format(last.jfr.gc_pause_ms_total)} ms · {t('perf.sys.gc_max', { m: nf(0).format(last.jfr.gc_pause_ms_max) })}</dd></div>
           </dl>
-          {#if !last.jfr.cpu_process.length && !sys.cpu}<p class="hint">{t('perf.sys.cpu_none')}</p>{/if}
+          {#if !last.jfr.has_cpu && !sys.cpu}<p class="hint">{t('perf.sys.cpu_none')}</p>{/if}
         {/if}
         {#if !sys.heap && !sys.cpuMs && !sys.zombies && !last?.jfr}<p class="empty">{t('perf.sys.none')}</p>{/if}
       {/if}
@@ -350,6 +373,7 @@
 
 <style>
   .perf {
+    container-type: inline-size;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -386,6 +410,27 @@
     background: var(--surface);
     border-color: var(--line);
     color: var(--ink);
+  }
+  @container (max-width: 640px) {
+    .bar {
+      padding: 6px 8px;
+    }
+    .views {
+      flex-wrap: nowrap;
+      gap: 0;
+    }
+    .views button {
+      padding: 0 5px;
+    }
+    .wide {
+      display: none;
+    }
+    th.mod,
+    td.mod {
+      width: 110px;
+      min-width: 110px;
+      max-width: 110px;
+    }
   }
   .copy {
     margin-left: auto;
@@ -466,14 +511,28 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  th.mod,
+  td.mod {
+    width: 150px;
+    min-width: 150px;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  tr.own {
+    cursor: default;
+  }
+  tr.own:focus-visible {
+    outline-offset: -2px;
+  }
+  tbody tr.chosen td,
+  tbody tr.chosen:hover td {
+    background: var(--accent-soft);
+  }
   th.pick,
   td.pick {
     width: 1%;
     text-align: center;
-  }
-  td.act {
-    width: 1%;
-    text-align: right;
   }
   tr.dim td {
     color: var(--ink-2);
@@ -522,10 +581,5 @@
   }
   .more {
     margin: 10px 12px;
-  }
-  .mini {
-    height: 22px;
-    padding: 0 6px;
-    font-size: var(--t-xs);
   }
 </style>

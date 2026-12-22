@@ -143,12 +143,11 @@ fn step_42_23(l: &str) -> Option<Step> {
     let r = l.strip_prefix("Lua(")?;
     let (from_mod, r) = match r.strip_prefix("(MOD:") {
         Some(m) => {
-            let (name, r) = m.split_once("))")?;
+            let (name, r) = m.rsplit_once(")).")?;
             (Some(name.trim().to_string()).filter(|n| !n.is_empty()), r)
         }
-        None => (None, r.split_once(')')?.1),
+        None => (None, r.split_once(')')?.1.strip_prefix('.')?),
     };
-    let r = r.strip_prefix('.')?;
     let (func, r) = r.split_once('(')?;
     let file_line = r.strip_suffix(')')?;
     let (file, line) = match file_line.rsplit_once(':') {

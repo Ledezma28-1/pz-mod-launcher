@@ -8,6 +8,7 @@
   import X from '@lucide/svelte/icons/x';
   import CircleMinus from '@lucide/svelte/icons/circle-minus';
   import { api, inTauri, message } from '../api';
+  import { copyText } from '../clipboard';
   import { app } from '../state.svelte';
   import { i18n, t } from '../i18n.svelte';
   import type { Cell, CellInfo, MapInfo, MapsView } from '../types';
@@ -238,12 +239,8 @@
   }
 
   async function copyLine() {
-    try {
-      await navigator.clipboard.writeText(mapLine);
-      app.notify(t('export.copied', { q: 'Map=' }));
-    } catch {
-      app.notify(t('export.not_copied'), 'error');
-    }
+    if (await copyText(mapLine)) app.notify(t('export.copied', { q: 'Map=' }));
+    else app.notify(t('common.not_copied'), 'error');
   }
 </script>
 
@@ -551,7 +548,7 @@
     background: var(--accent-soft);
   }
   .row.hot {
-    box-shadow: inset 3px 0 0 var(--ink);
+    background: var(--surface-3);
   }
   .dot {
     display: inline-block;

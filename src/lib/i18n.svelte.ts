@@ -1,4 +1,5 @@
 
+import { count } from './count';
 import type { Edge, Fix, Finding, LuaFn, Pair, ModKind } from './types';
 import type { Cluster } from './conflict-groups';
 
@@ -27,7 +28,7 @@ const es = {
   'perf.views': 'Vistas de rendimiento',
   'perf.view.summary': 'Resumen',
   'perf.view.mods': 'Mods',
-  'perf.view.calls': 'Funciones y eventos',
+  'perf.view.calls': 'Funciones',
   'perf.view.spikes': 'Picos',
   'perf.view.errors': 'Errores',
   'perf.view.load': 'Carga',
@@ -90,6 +91,14 @@ const es = {
   'perf.few_help': 'Menos de 30 llamadas: la cifra dice poco.',
   'perf.try_without': 'Probar sin él',
   'perf.try_without_help': 'Lanza una copia del perfil sin este mod, con una copia de tu partida más reciente, y compara al terminar. Tu partida no se toca.',
+  'perf.try_go': 'Probar',
+  'perf.try_ask': 'Se copiará tu última partida ({s}) y se abrirá el juego sin «{m}». Tu partida no se toca.',
+  'perf.try_ask_no_save': 'Se abrirá el juego sin «{m}».',
+  'perf.try_no_baseline': 'No hay ninguna medición con todos los mods para comparar.',
+  'perf.try_no_space': 'No hay sitio en el disco para copiar la partida ({s}).',
+  'perf.trial_copying': 'Copiando la partida: {n} %',
+  'perf.trial_playing': 'Probando sin {m}',
+  'perf.trial_none': 'No se midió nada: la partida se cerró antes de empezar.',
   'perf.without_name': '{p} · sin {m}',
   'perf.without_tag': 'sin {m}',
   'perf.spikes_none': 'Ningún frame pasó de 20 ms.',
@@ -117,6 +126,7 @@ const es = {
   'perf.history_none': 'Aún no hay mediciones guardadas: se guarda una al cerrar cada partida con el medidor.',
   'perf.compare': 'Comparación',
   'perf.before': 'Antes',
+  'perf.pick': '{w}: {d}',
   'perf.after': 'Después',
   'perf.compare_need_two': 'Con dos mediciones guardadas podrás compararlas aquí.',
   'perf.warn.different_meters': 'Son de medidores distintos: las cifras no se comparan una a una.',
@@ -125,6 +135,7 @@ const es = {
   'perf.copied': 'Resumen copiado',
   'perf.copy_head': 'Rendimiento de «{p}» (medidor {m}, {t})',
   'perf.before_measured': '{n} archivos Lua se cargaron antes que el medidor y no se midieron.',
+  'perf.before_measured_one': '1 archivo Lua se cargó antes que el medidor y no se midió.',
   'detail.cost': 'En la última medición',
   'detail.cost_value': '{ms} ms por minuto ({p} del total)',
   'session.stop': "Detener",
@@ -141,7 +152,9 @@ const es = {
   'lib.add_enable': 'Activar {n} en el perfil',
   'lib.all_visible': 'Elegir todos los que se ven',
   'lib.done_on': '{n} mods activados en «{p}»',
+  'lib.done_on_one': '1 mod activado en «{p}»',
   'lib.done_off': '{n} mods añadidos a «{p}» sin activar',
+  'lib.done_off_one': '1 mod añadido a «{p}» sin activar',
   'add.open': 'Añadir mods',
   'add.title': 'Añadir mods al perfil',
   'add.score': 'Instalados que aún no están en él · se añaden al final',
@@ -153,12 +166,15 @@ const es = {
   'add.button': 'Añadir {n}',
   'add.button_nothing': 'Añadir',
   'add.done_on': '{n} mods añadidos y activados',
+  'add.done_on_one': '1 mod añadido y activado',
   'add.done_off': '{n} mods añadidos (desactivados)',
+  'add.done_off_one': '1 mod añadido (desactivado)',
   'table.remove': 'Quitar «{n}» del perfil (no se desinstala)',
   'table.removed': '«{n}» quitado del perfil',
   'table.removed_many': '{n} mods quitados del perfil',
   'select.several': 'Ctrl+clic o Mayús+clic en las filas para elegir varias; Supr las quita del perfil.',
   'batch.n': '{n} elegidos',
+  'batch.n_one': '1 elegido',
   'batch.remove': 'Quitar del perfil',
   'batch.clear': 'Dejar de elegir',
   'console.close_panel': 'Cerrar la consola',
@@ -168,6 +184,7 @@ const es = {
   'console.live': "En vivo",
   'console.errors': "Errores",
   'console.n_errors': "{n} errores de mods en la consola",
+  'console.n_errors_one': '1 error de mods en la consola',
   'console.search': "Buscar en la consola",
   'console.pause': "Pausar",
   'console.pause_help': "Deja de seguir el final (también al subir con la rueda).",
@@ -176,6 +193,8 @@ const es = {
   'console.open_log': "Abrir un log…",
   'console.close_file': "Volver a la consola del perfil",
   'console.copied': "Copiadas {n} líneas.",
+  'console.copied_one': "Copiada 1 línea.",
+  'console.issue_copied': "Error copiado.",
   'console.empty': "Este perfil aún no tiene consola: aparecerá al jugar.",
   'console.without_profile': "Elige un perfil para ver su consola.",
   'console.max': "Se muestran las últimas {n} líneas que coinciden; el archivo completo está en «Mostrar archivo».",
@@ -191,6 +210,7 @@ const es = {
   'console.go_to_mod': "Ir al mod",
   'console.new_error': "Error en {m}: {e}",
   'console.new_errors': "{n} errores nuevos (el último, en {m}). Míralos en Consola.",
+  'console.new_errors_one': '1 error nuevo (en {m}). Míralo en Consola.',
   'console.panel_help': "Muestra u oculta la consola del juego abajo, en cualquier pantalla.",
   'console.kind.lua': "Lua",
   'console.kind.java': "Java",
@@ -205,7 +225,7 @@ const es = {
   'nav.help': "Ayuda",
   'nav.coffee': 'Invítame a un café',
   'nav.coffee_help': 'Abre buymeacoffee.com en el navegador',
-  'help.intro': "Lo básico para usar el launcher. Antes de cambiar cualquier archivo de tu instalación del juego, el launcher hace una copia.",
+  'help.intro': "Lo básico para usar la app. Antes de cambiar cualquier archivo de tu instalación del juego, la app hace una copia.",
   'help.index': "Temas de ayuda",
   'help.filter': "Filtrar temas",
   'help.no_results': "Ningún tema habla de «{q}».",
@@ -223,20 +243,20 @@ const es = {
   'help.mods.p4': "La pantalla Workshop y los destacados de Inicio abren una conexión con Steam solo cuando le piden datos. Mientras está abierta, Steam te muestra «Jugando a Project Zomboid». Se cierra tras un rato sin usar el Workshop (eliges cuánto en Ajustes) y siempre antes de jugar.",
   'help.order.t': "Orden de carga",
   'help.order.p1': "El juego carga los mods en el orden de la lista. «Ordenar» agrupa los mods por tipo y pone delante de cada uno los que necesita, respetando sus reglas (`require`, `loadModAfter`, `loadModBefore`). Ves la propuesta antes de aplicarla.",
-  'help.order.p2': "También puedes ordenar a mano: arrastra una fila, usa [Alt]+[↑] y [Alt]+[↓], o activa «Orden manual» para usar las flechas y escribir el número de puesto.",
-  'help.order.p3': "«Nueva sección» divide la lista en bloques con nombre («Armas», «Mapas»…). Una sección se renombra con doble clic, se pliega y se arrastra con todos sus mods; su casilla los activa o desactiva a la vez. El juego no ve las secciones: recibe la misma lista de siempre. «Ordenar» ordena dentro de cada sección y deja las secciones donde están. Si un mod necesita otro que está en una sección más abajo, aparece un aviso con un botón para subirlo.",
+  'help.order.p2': "También puedes ordenar a mano: arrastra una fila, usa [Alt]+[↑] y [Alt]+[↓], o activa «Orden manual» en «Más» para usar las flechas y escribir el número de puesto.",
+  'help.order.p3': "En «Más», «Nueva sección» divide la lista en bloques con nombre («Armas», «Mapas»…). Una sección se renombra con doble clic, se pliega y se arrastra con todos sus mods; su casilla los activa o desactiva a la vez. El juego no ve las secciones: recibe la misma lista de siempre. «Ordenar» ordena dentro de cada sección y deja las secciones donde están. Si un mod necesita otro que está en una sección más abajo, aparece un aviso con un botón para subirlo.",
   'help.conflicts.t': "Conflictos",
   'help.conflicts.p1': "«Bloquea» (rojo) significa que el juego no cargará ese mod o fallará: falta un requisito, hay un ciclo, el mod no es para tu versión… «Aviso» (ocre) significa que funcionará, pero conviene mirarlo: archivos que se pisan, aprobaciones de ZombieBuddy…",
   'help.conflicts.p2': "En la pestaña Conflictos cada uno explica su causa y cómo arreglarlo. Dos mods con el mismo archivo siempre se pisan: elige cuál gana («Que gane…») o déjalo como está («Dar por bueno») y no volverá a avisar.",
   'help.zb.t': "Mods Java y ZombieBuddy",
-  'help.zb.p1': "Los mods Java necesitan ZombieBuddy. En la pantalla ZombieBuddy, «Suscribirse e instalar» lo suscribe en Steam, espera la descarga y lo instala; antes, el launcher copia los archivos del juego que van a cambiar. Cuando Steam baja una versión nueva, te avisa abajo y la instalas con un clic. Si anulas la suscripción, te pregunta si quitarlo también del juego.",
+  'help.zb.p1': "Los mods Java necesitan ZombieBuddy. En la pantalla ZombieBuddy, «Suscribirse e instalar» lo suscribe en Steam, espera la descarga y lo instala; antes, la app copia los archivos del juego que van a cambiar. Cuando Steam baja una versión nueva, te avisa abajo y la instalas con un clic. Si anulas la suscripción, te pregunta si quitarlo también del juego.",
   'help.zb.p2': "Un perfil con mods Java arranca el juego con ZombieBuddy, y uno sin mods Java, sin él. Puedes cambiarlo en Ajustes del perfil.",
   'help.play.t': "Jugar",
-  'help.play.p1': "«Jugar» abre Project Zomboid con el perfil elegido, sin cambiar tu instalación ni tu carpeta Zomboid. Puedes seguir jugando sin el launcher, desde Steam, como siempre.",
-  'help.play.p2': "Si la comprobación de integridad está activada en Ajustes (lo está por defecto), al cerrar el juego el launcher compara la carpeta del juego, Zomboid y `.zombie_buddy` con cómo estaban antes de arrancar, y te dice abajo si algo cambió. Si la apagas, la barra de abajo te lo recuerda tras cada partida.",
+  'help.play.p1': "«Jugar» abre Project Zomboid con el perfil elegido, sin cambiar tu instalación ni tu carpeta Zomboid. Puedes seguir jugando sin la app, desde Steam, como siempre.",
+  'help.play.p2': "Si la comprobación de integridad está activada en Ajustes (lo está por defecto), al cerrar el juego la app compara la carpeta del juego, Zomboid y `.zombie_buddy` con cómo estaban antes de arrancar, y te dice abajo si algo cambió. Si la apagas, la barra de abajo te lo recuerda tras cada partida.",
   'help.console.t': "Consola y errores de los mods",
   'help.console.p1': "La pestaña Consola del perfil (o el botón «Consola» de la barra de abajo, en cualquier pantalla) muestra la consola del juego en vivo mientras juegas, y la de la última partida cuando no. Puedes filtrar por ERROR, WARN y LOG, buscar, pausar y copiar.",
-  'help.console.p2': "En «Errores» salen los errores agrupados por mod: el launcher lee las trazas de Lua («MOD: …») y las excepciones de Java, cuenta las repeticiones y te avisa abajo cuando aparece uno nuevo. Con «Abrir un log…» puedes revisar cualquier `console.txt` o DebugLog, por ejemplo el de un amigo.",
+  'help.console.p2': "En «Errores» salen los errores agrupados por mod: la app lee las trazas de Lua («MOD: …») y las excepciones de Java, cuenta las repeticiones y te avisa abajo cuando aparece uno nuevo. Con «Abrir un log…» puedes revisar cualquier `console.txt` o DebugLog, por ejemplo el de un amigo.",
   'help.diagnosis.t': "Cuando el juego falla",
   'help.diagnosis.p1': "Si la partida acaba en un fallo de Java, sin memoria, cortada mientras cargaba o con un código de error, la barra de abajo lo dice con un botón «Ver qué pasó». Te lleva al panel «Qué pasó en la última partida», en la pestaña Consola del perfil. Ahí ves los mods sospechosos y por qué lo son, y puedes desactivarlos o abrirlos en el Workshop. «Copiar informe» pone en el portapapeles un resumen para pedir ayuda, con tu nombre de usuario borrado de las rutas.",
   'help.diagnosis.p2': "Si no está claro qué mod es, «Buscar el culpable» crea una copia del perfil y prueba partes de la lista, empezando por los mods sospechosos: los que aparecen en el fallo, los que dan errores y los que cambiaron desde la última partida buena. Juegas cada ronda y, al cerrar el juego, la app propone la respuesta: «Sigue fallando», «Ya no falla» o «Falló por otra cosa» si falló de otra forma. Tú la confirmas. Antes de culpar a un mod comprueba que falla con él solo y que no falla sin él. Si ninguno falla por sí solo, busca los que fallan juntos. Marca «El fallo no sale siempre» si a veces el juego aguanta sin cambios. Puedes deshacer la última respuesta o cancelar, y «Terminar» manda la copia a la Papelera. Tu perfil y tus partidas no se tocan.",
@@ -249,24 +269,24 @@ const es = {
   'help.server.p1@linux': "La pestaña «Servidor y sandbox» del perfil edita las opciones del servidor y de sandbox, las del juego y las de los mods activos. Puedes partir de los valores por defecto, de un preset o de un servidor del perfil. Los cambios sin guardar siguen ahí si vas a otra pestaña u otro perfil, hasta que cierres la app. Al guardar escribe solo en la carpeta del perfil (`Server/<nombre>.ini` y `<nombre>_SandboxVars.lua`, o `Sandbox Presets/<nombre>.cfg`) y deja lo anterior como `.bak`. Las partidas que ya existen no cambian.",
   'help.server.p2': "La pestaña Exportar tiene las líneas `Mods=`, `WorkshopItems=` y `Map=` con los mods activos en el orden del perfil, para pegarlas en el `.ini` de un servidor. El orden de los mapas y cuáles van en el servidor se eligen en la pestaña Mapas. «Copiar» en el editor da los mismos textos sin escribir ningún archivo.",
   'help.share.t': "Compartir un perfil",
-  'help.share.p1': "En la pestaña Exportar, «Guardar como archivo» crea un `.pzprofile` en tu carpeta Descargas. Quien lo abra con «Importar perfil», en Inicio, tendrá la misma lista y el mismo orden, y el launcher le ofrecerá suscribirse a los mods del Workshop que le falten. De los ajustes de arranque solo viaja la memoria; los de ZombieBuddy se quedan en tu PC.",
+  'help.share.p1': "En la pestaña Exportar, «Guardar como archivo» crea un `.pzprofile` en tu carpeta Descargas. Quien lo abra con «Importar perfil», en Inicio, tendrá la misma lista y el mismo orden, y la app le ofrecerá suscribirse a los mods del Workshop que le falten. De los ajustes de arranque solo viaja la memoria; los de ZombieBuddy se quedan en tu PC.",
   'help.backups.t': "Copias de seguridad",
-  'help.backups.p1': "Antes de cambiar archivos del juego (al instalar ZombieBuddy, por ejemplo) el launcher guarda una copia. En «Instalación del juego» puedes restaurar cualquiera.",
-  'help.settings.t': "Ajustes del launcher",
+  'help.backups.p1': "Antes de cambiar archivos del juego (al instalar ZombieBuddy, por ejemplo) la app guarda una copia. En «Instalación del juego» puedes restaurar cualquiera.",
+  'help.settings.t': "Ajustes de la app",
   'help.settings.p1': "En Ajustes eliges qué hace la ventana al jugar (nada, minimizarse, o minimizarse y volver al cerrar el juego) y si se comprueba la integridad tras cada partida. En «Perfiles nuevos» pones la memoria, las opciones de arranque y el uso de ZombieBuddy con que empiezan los perfiles que creas desde cero; los duplicados e importados no cambian.",
   'help.settings.p2': "«Carpetas» muestra dónde están el juego, los perfiles y las copias, con un botón para abrir cada una; la del juego se puede cambiar con el juego cerrado. En «Mantenimiento» vacías las imágenes guardadas (al abrir la app la próxima vez) o los datos del Workshop (al momento), y borras los registros antiguos.",
   'help.updates.t': "Actualizaciones de la app",
   'help.updates.p1': "La app busca versiones nuevas en GitHub un minuto después de abrirse y una vez al día. En Ajustes › Versión eliges qué hace al encontrar una: instalarla sola al cerrar la app (se descarga antes y la app se queda cerrada), descargarla y esperar a que pulses «Reiniciar y actualizar», o solo avisar. Nunca instala con el juego abierto ni con cambios sin guardar en «Servidor y sandbox», y solo acepta archivos firmados por el autor.",
   'help.updates.p2': "Después de actualizar, Inicio muestra qué cambió en cada versión que te saltaste, en tu idioma; «Ver novedades de esta versión» lo vuelve a abrir. El `.deb` de Linux no se actualiza solo: avisa y te lleva a la descarga.",
   'help.failures.t': "Si algo falla",
-  'help.failures.p1': "Si el juego se cerró mal, mira primero «Cuando el juego falla». Los errores del launcher salen en la barra de abajo, y además guarda un registro de lo que hace en `%APPDATA%\\PZModManager\\registro` (un archivo por día; se guardan los 10 últimos).",
-  'help.failures.p1@linux': "Si el juego se cerró mal, mira primero «Cuando el juego falla». Los errores del launcher salen en la barra de abajo, y además guarda un registro de lo que hace en `~/.config/PZModManager/registro` (un archivo por día; se guardan los 10 últimos).",
+  'help.failures.p1': "Si el juego se cerró mal, mira primero «Cuando el juego falla». Los errores de la app salen en la barra de abajo, y además guarda un registro de lo que hace en `%APPDATA%\\PZModManager\\registro` (un archivo por día; se guardan los 10 últimos).",
+  'help.failures.p1@linux': "Si el juego se cerró mal, mira primero «Cuando el juego falla». Los errores de la app salen en la barra de abajo, y además guarda un registro de lo que hace en `~/.config/PZModManager/registro` (un archivo por día; se guardan los 10 últimos).",
   'help.failures.p2': "Si pides ayuda, adjunta el registro de ese día: dice qué se hizo y qué error dio. Lleva las rutas de tus carpetas, pero ninguna clave ni contraseña.",
   'help.failures.p3': "«Reportar un fallo» abre un aviso nuevo en GitHub con tu versión de la app, del juego y de ZombieBuddy ya puestas. Arrastra ahí el registro del día y, si el juego falló, pega el informe de «Copiar informe» de la pestaña Consola.",
   'help.report': "Reportar un fallo",
   'settings.logs': "Registros",
   'settings.logs_open': "Abrir la carpeta de registros",
-  'settings.logs_help': "Lo que hace el launcher y los errores, un archivo por día (se guardan los 10 últimos). Adjúntalo si pides ayuda.",
+  'settings.logs_help': "Lo que hace la app y los errores, un archivo por día (se guardan los 10 últimos). Adjúntalo si pides ayuda.",
   'settings.version': "Versión",
   'untested.title': "Sin probar en Linux real",
   'untested.help': "Esto funciona, pero solo se ha probado en WSL o no se ha podido probar. Si algo falla, avísanos.",
@@ -294,7 +314,7 @@ const es = {
   'settings.window.nothing': "No hacer nada",
   'settings.window.minimize_restore': "Minimizar y volver al cerrar",
   'settings.window.minimize': "Minimizar",
-  'settings.window_help': "Qué hace el launcher cuando arranca el juego. Con «Minimizar y volver al cerrar», reaparece al terminar la partida.",
+  'settings.window_help': "Qué hace la app cuando arranca el juego. Con «Minimizar y volver al cerrar», reaparece al terminar la partida.",
   'settings.integrity_tag': "Integridad",
   'settings.integrity': "Comprobar que el juego no cambia",
   'settings.integrity_help': "Compara la carpeta del juego, Zomboid y .zombie_buddy antes y después de cada partida (tarda ~1 s al arrancar y al cerrar). Si la apagas, la barra de estado te lo recuerda tras cada partida.",
@@ -314,7 +334,7 @@ const es = {
   'settings.folder.changed': "Carpeta del juego cambiada",
   'settings.folder.playing': "Cierra el juego para cambiar la carpeta.",
   'settings.maint.webview': "Imágenes y páginas guardadas",
-  'settings.maint.webview_help': "Caché de la ventana del launcher (sobre todo imágenes del Workshop). Se vacía al abrir la app la próxima vez; tus ajustes no se tocan.",
+  'settings.maint.webview_help': "Caché de la ventana de la app (sobre todo imágenes del Workshop). Se vacía al abrir la app la próxima vez; tus ajustes no se tocan.",
   'settings.maint.webview_clear': "Vaciar al reiniciar",
   'settings.maint.webview_keep': "No vaciar",
   'settings.maint.webview_pending': "Se vaciará al abrir la app la próxima vez.",
@@ -326,6 +346,7 @@ const es = {
   'settings.calculating': "calculando…",
   'session.intact': "Partida terminada. Tu juego, tu carpeta Zomboid y .zombie_buddy siguen igual que antes.",
   'session.changes': "Partida terminada, pero cambiaron {n} archivos fuera del perfil (p. ej. {e}). La lista completa está en el registro.",
+  'session.changes_one': 'Partida terminada, pero cambió 1 archivo fuera del perfil ({e}). La lista completa está en el registro.',
   'diag.title': "Qué pasó en la última partida",
   'diag.end.java_crash': "El juego se cerró por un fallo de Java.",
   'diag.end.out_of_memory': "El juego se quedó sin memoria.",
@@ -338,6 +359,7 @@ const es = {
   'diag.suspects': "Mods sospechosos",
   'diag.reason.crash_frame': "aparece en el fallo",
   'diag.reason.lua_errors': "{n} errores de Lua",
+  'diag.reason.lua_errors_one': '1 error de Lua',
   'diag.reason.not_loaded': "no cargó",
   'diag.reason.changed': "cambió desde la última partida buena",
   'diag.reason.patches_crash_class': "parchea una clase del juego que aparece en el fallo",
@@ -349,6 +371,7 @@ const es = {
   'diag.origin.zb_native': "El fallo está en {m}, el agente de ZombieBuddy. Prueba a actualizar o reinstalar ZombieBuddy.",
   'diag.prediction_order': "El juego no cargó los mods previstos en el orden previsto ({a} sin cargar, {b} de más). El detalle está en el registro.",
   'diag.prediction_files': "{n} archivos pisados no coinciden con lo previsto. El detalle está en el registro.",
+  'diag.prediction_files_one': '1 archivo pisado no coincide con lo previsto. El detalle está en el registro.',
   'diag.flaky': "El fallo no sale siempre",
   'diag.flaky_help': "Márcalo si a veces el juego no falla aunque nada haya cambiado. La búsqueda tarda más rondas, pero un «ya no falla» por casualidad no la despista.",
   'diag.why.ModNotFound': "no está instalado",
@@ -378,7 +401,9 @@ const es = {
   'bisect.title': "Buscando el mod culpable",
   'bisect.round': "Ronda {n} · quedan unas {m}",
   'bisect.left': "{n} sospechosos",
+  'bisect.left_one': '1 sospechoso',
   'bisect.testing': "En esta ronda van activos {n} sospechosos (con sus requisitos), entre ellos:",
+  'bisect.testing_one': 'En esta ronda va activo 1 sospechoso (con sus requisitos):',
   'bisect.steps': "Juega esta ronda y, al cerrar el juego, di si el problema sigue.",
   'bisect.play': "Jugar esta ronda",
   'bisect.answer.failed': "Sigue fallando",
@@ -398,6 +423,7 @@ const es = {
   'bisect.not_mods': "El juego también falla sin estos mods: el problema no está en ellos.",
   'bisect.not_reproduced': "No volvió a fallar, ni siquiera con todos los sospechosos activos. Si el fallo no sale siempre, vuelve a empezar marcando «El fallo no sale siempre».",
   'bisect.control': "Ronda de control: los {n} sospechosos van desactivados. Así se ve si el juego falla igual sin ellos.",
+  'bisect.control_one': 'Ronda de control: el único sospechoso va desactivado. Así se ve si el juego falla igual sin él.',
   'bisect.disable_in': "Desactivarlo en «{p}»",
   'bisect.disabled': "«{m}» desactivado en «{p}»",
   'bisect.done': "Terminar",
@@ -412,6 +438,7 @@ const es = {
   'ws.add_a': 'Añadir a',
   'ws.add_a_p': 'Añadir a «{p}»',
   'ws.added_a': '{n} mods añadidos a «{p}».',
+  'ws.added_a_one': '1 mod añadido a «{p}».',
   'ws.profile_target': 'Perfil de destino',
   'ws.view': 'Vista',
   'ws.view_list': 'Lista',
@@ -426,7 +453,9 @@ const es = {
   'home.open_folder': "Abrir carpeta",
   'share.ignored': "No se copiaron estos argumentos de arranque del archivo, porque podrían ejecutar programas o sacar las partidas del perfil: {a}",
   'share.missing_many': "A este PC le faltan {n} mods del Workshop de este perfil. ¿Suscribirse ahora? Steam los descargará y se activarán en el perfil al terminar.",
+  'share.missing_many_one': 'A este PC le falta 1 mod del Workshop de este perfil. ¿Suscribirse ahora? Steam lo descargará y se activará en el perfil al terminar.',
   'share.subscribed': "Suscrito a {n} mods: se activarán en el perfil cuando Steam termine de bajarlos.",
+  'share.subscribed_one': 'Suscrito a 1 mod: se activará en el perfil cuando Steam termine de bajarlo.',
   'profile.duplicate': "Duplicar perfil",
   'profile.copy_of': "{n} (copia)",
   'profile.duplicated': "Creado «{n}» con la misma lista, orden y ajustes (sin las partidas).",
@@ -441,6 +470,7 @@ const es = {
   'lib.unsubscribe_confirm': "¿Anular la suscripción a «{n}»? Steam lo desinstalará; en los perfiles que lo usen aparecerá como no instalado.",
   'home.play': 'Jugar',
   'home.not_will_load': '{n} bloqueos · Ver conflictos',
+  'home.not_will_load_one': '1 bloqueo · Ver conflictos',
   'home.system': 'Estado del juego',
   'home.game': 'Project Zomboid',
   'home.mods': 'Biblioteca',
@@ -451,6 +481,7 @@ const es = {
   'home.new_hello': 'Bienvenido a PZ Mod Manager',
   'home.zb_no': 'ZombieBuddy sin instalar',
   'home.n_installed': '{n} mods instalados',
+  'home.n_installed_one': '1 mod instalado',
   'home.name_profile': 'Nombre del perfil',
   'home.import': 'Empezar con los mods que tienes activos en el juego',
   'home.create': 'Crear perfil',
@@ -518,6 +549,7 @@ const es = {
   'ws.subscribers': 'Suscriptores',
   'ws.rating': 'Votos positivos',
   'ws.n_mods': '{n} mods',
+  'ws.n_mods_one': '1 mod',
   'ws.show': 'Ver',
   'ws.subscribe': 'Suscribirse',
   'ws.working': 'Un momento…',
@@ -543,7 +575,9 @@ const es = {
   'ws.subscribe_reqs': 'Suscribirse a los que faltan',
   'ws.description': 'Descripción',
   'ws.already_subscribed': '{n} ya suscritos',
+  'ws.already_subscribed_one': '1 ya suscrito',
   'ws.missing_many': '{n} elementos ya no existen o son privados.',
+  'ws.missing_many_one': '1 elemento ya no existe o es privado.',
   'ws.all': 'Seleccionar todos',
   'ws.none': 'Ninguno',
   'ws.subscribe_n': 'Suscribirse a {n}',
@@ -563,6 +597,7 @@ const es = {
   'nav.install': 'Instalación del juego',
   'nav.settings': 'Ajustes',
   'profile.active': '{n} activos',
+  'profile.active_one': '1 activo',
   'profile.of': 'de {n}',
   'profile.block': '{n} bloqueos',
   'profile.block_one': '1 bloqueo',
@@ -574,6 +609,8 @@ const es = {
   'profile.play': 'Jugar',
   'profile.sort': 'Ordenar',
   'profile.tab.order': 'Orden de carga',
+  'profile.tab.order_short': 'Orden',
+  'profile.tab.settings_short': 'Ajustes',
   'profile.tab.conflicts': 'Conflictos',
   'profile.tab.export': 'Exportar',
   'profile.tab.sandbox': 'Servidor y sandbox',
@@ -612,7 +649,6 @@ const es = {
   'sb.copy.mods': 'Lista de mods',
   'sb.copy.mods_help': 'Puesto, Mod ID, Workshop ID y nombre, separados por tabuladores',
   'sb.copied': 'Copiado: {q} ({n} líneas).',
-  'sb.not_copied': 'No se pudo copiar al portapapeles.',
   'sb.saved': 'Guardado «{name}» ({n} archivos en la carpeta del perfil; lo anterior queda como .bak).',
   'sb.pages': 'Páginas',
   'sb.section.server': 'Servidor',
@@ -621,6 +657,7 @@ const es = {
   'sb.others_server': 'Otras opciones del servidor',
   'sb.others_sandbox': 'Otras opciones',
   'sb.n_changed': '{n} cambiadas respecto al valor por defecto',
+  'sb.n_changed_one': '1 cambiada respecto al valor por defecto',
   'sb.without_results': 'Ninguna opción coincide con «{q}».',
   'sb.nothing_changed': 'Todas las opciones tienen su valor por defecto.',
   'sb.note_server': 'Mods, WorkshopItems y Map no se editan aquí: salen de los mods activos del perfil (pestaña Exportar).',
@@ -632,9 +669,10 @@ const es = {
   'export.server_text': 'Con los mods activos en el orden de este perfil. Pégalas en el .ini del servidor (Zomboid\\Server\\<nombre>.ini), sustituyendo las que ya haya.',
   'export.server_text@linux': 'Con los mods activos en el orden de este perfil. Pégalas en el .ini del servidor (Zomboid/Server/<nombre>.ini), sustituyendo las que ya haya.',
   'export.not_installed': '{n} mods activos no están instalados: entran en Mods pero no en WorkshopItems.',
+  'export.not_installed_one': '1 mod activo no está instalado: entra en Mods pero no en WorkshopItems.',
   'export.copy': 'Copiar',
   'export.copied': 'Copiado: {q}',
-  'export.not_copied': 'No se pudo copiar al portapapeles.',
+  'common.not_copied': 'No se pudo copiar al portapapeles.',
   'export.maps': 'Orden de los mapas',
   'profile.tab.maps': 'Mapas',
   'maps.loading': 'Leyendo los mapas…',
@@ -678,6 +716,7 @@ const es = {
   'maps.cell_base': 'Celda {x},{y}: solo el mapa del juego.',
   'maps.cell_maps': 'Celda {x},{y}: {m}.',
   'maps.cell_shared': 'ocupan {n} casillas a la vez y manda el primero',
+  'maps.cell_shared_one': 'ocupan 1 casilla a la vez y manda el primero',
   'maps.cell_unknown': 'no se pudo medir si se pisan',
   'maps.cell_touching': 'comparten la celda sin pisarse',
   'maps.cell_urban': 'ocupa casillas de un pueblo del juego',
@@ -756,6 +795,8 @@ const es = {
   'table.slot': 'Puesto de {n} (escribe otro número y pulsa Intro)',
   'table.moved': '{n} está ahora en el puesto {p}.',
   'select.button': 'Selección',
+  'order.more': 'Más',
+  'order.move_mod': 'Mover «{m}» a',
   'select.all_on': 'Activar todo',
   'select.all_off': 'Desactivar todo',
   'select.cat.blocks': 'Con bloqueo',
@@ -767,8 +808,11 @@ const es = {
   'select.set_enabled': 'Activar',
   'select.disable': 'Desactivar',
   'select.filter': 'Solo los {n} mods que coinciden con la búsqueda',
+  'select.filter_one': 'Solo el mod que coincide con la búsqueda',
   'select.done_on': '{n} mods activados.',
+  'select.done_on_one': '1 mod activado.',
   'select.done_off': '{n} mods desactivados.',
+  'select.done_off_one': '1 mod desactivado.',
   'select.nothing': 'No había nada que cambiar.',
   'kind.java': 'Java',
   'kind.map': 'Mapa',
@@ -784,6 +828,7 @@ const es = {
   'sev.info': 'Info',
   'sev.detail': 'Sin efecto',
   'conflict.only_detail': 'Nada que cambie el juego. {n} coincidencias sin efecto (archivos idénticos, que el juego no lee o solo de apariencia): mira «Sin efecto».',
+  'conflict.only_detail_one': 'Nada que cambie el juego. 1 coincidencia sin efecto (archivos idénticos, que el juego no lee o solo de apariencia): mira «Sin efecto».',
   'empty.profile.title': 'Este perfil no tiene mods',
   'empty.profile.text': 'Añádelos desde la Biblioteca, o pulsa Jugar para jugar sin mods con este perfil.',
   'empty.profile.action': 'Abrir la Biblioteca',
@@ -808,18 +853,21 @@ const es = {
   'error.screen.text': 'El resto de la aplicación sigue funcionando. El detalle está en el registro: si se repite, adjúntalo al reportar el fallo desde Ayuda.',
   'error.screen.retry': 'Volver a intentarlo',
   'detail.title': 'Detalles',
+  'detail.back': 'Volver a la lista',
   'conflict.see_all': 'Ver en Conflictos',
   'conflict.group.load': 'Requisitos y versiones',
   'conflict.group.java': 'ZombieBuddy y mods Java',
   'conflict.group.order': 'Orden, ciclos y duplicados',
   'conflict.group.lua': 'Código Lua que se anula',
   'conflict.group.files': 'Archivos, scripts y mapas',
-  'conflict.lua_more': 'y {n} función(es) más',
+  'conflict.lua_more': 'y {n} funciones más',
+  'conflict.lua_more_one': 'y 1 función más',
   'conflict.group.game': 'Instalación del juego',
   'conflict.summary': '{n} mods no cargarán.',
   'conflict.summary_one': '1 mod no cargará.',
   'conflict.disable_all': 'Desactivarlos todos',
   'conflict.disable_all_confirm': 'Se desactivan {n} mods en este perfil. Puedes deshacerlo con Ctrl+Z.',
+  'conflict.disable_all_confirm_one': 'Se desactiva 1 mod en este perfil. Puedes deshacerlo con Ctrl+Z.',
   'conflict.only_blocks': 'Ver solo bloqueos',
   'conflict.disable_n': 'Desactivar los {n}',
   'conflict.show_n': 'Ver los {n}',
@@ -854,6 +902,7 @@ const es = {
   'summary.active': "{a} activos de {n}",
   'summary.clean': "Sin conflictos",
   'summary.warnings': "{n} avisos",
+  'summary.warnings_one': '1 aviso',
   'summary.infos': "{n} de información",
   'summary.mods': "Mods activos",
   'summary.java': "Java",
@@ -902,6 +951,7 @@ const es = {
   'detail.missing': 'no instalado',
   'detail.loading': 'Cargando detalles…',
   'order.proposal': '{n} mods cambian de sitio',
+  'order.proposal_one': '1 mod cambia de sitio',
   'order.apply': 'Aplicar orden',
   'order.discard': 'Descartar',
   'order.already_fine': 'El orden ya cumple todas las reglas.',
@@ -946,7 +996,9 @@ const es = {
   'conflict.empty': 'Ningún conflicto en este perfil.',
   'gamelist.title': 'El juego cambió la lista de mods durante la partida:',
   'gamelist.enabled': '{n} activados',
+  'gamelist.enabled_one': '1 activado',
   'gamelist.disabled': '{n} desactivados',
+  'gamelist.disabled_one': '1 desactivado',
   'gamelist.reordered': 'orden distinto',
   'gamelist.maps': 'mapas distintos',
   'gamelist.emptied': 'El juego dejó la lista de mods vacía durante la partida.',
@@ -991,6 +1043,7 @@ const es = {
   'settings.probe': 'Añadirla al jugar',
   'settings.probe_help': 'Añade al final de la lista un mod de la app, solo de Lua, que anota en la carpeta del perfil qué archivo definió cada función disputada. Sirve para comprobar el análisis de «Código Lua que se anula» contra el juego.',
   'conflict.probe_ok': 'Sonda de la última partida: las {n} funciones Lua disputadas, como se previó.',
+  'conflict.probe_ok_one': 'Sonda de la última partida: la única función Lua disputada, como se previó.',
   'conflict.probe_bad': 'Sonda de la última partida: {b} de {n} funciones Lua no acabaron como se previó (por ejemplo {f}). El análisis de Lua no es fiable para ellas.',
   'settings.save': 'Guardar',
   'settings.saved': 'Guardado',
@@ -1006,6 +1059,7 @@ const es = {
   'settings.scale_help': 'Agranda o reduce toda la ventana (textos, tablas e iconos). Se recuerda.',
   'settings.rescan': 'Volver a leer los mods',
   'settings.rescan_done': '{n} mods encontrados',
+  'settings.rescan_done_one': '1 mod encontrado',
   'lib.title': 'Biblioteca',
   'lib.text': 'Todos los mods descargados del Workshop y los de tu carpeta mods.',
   'lib.search': 'Buscar mods',
@@ -1107,6 +1161,9 @@ const es = {
   'update.notes_offline': 'No se pudieron leer las notas. Están en GitHub.',
   'update.notes_github': 'Ver en GitHub',
   'update.install_error': 'No se pudo actualizar: {e}',
+  'update.not_installed': 'La versión {v} no se pudo instalar. Sigues en la {a}.',
+  'update.retry': 'Reintentar',
+  'update.download_it': 'Descargarla',
   'whatsnew.title': 'Actualizada de {a} a {b}',
   'whatsnew.ok': 'Entendido',
   'whatsnew.loading': 'Leyendo las notas…',
@@ -1141,7 +1198,9 @@ const es = {
   'install.restore': 'Restaurar',
   'install.restore_confirm': '¿Devolver la carpeta del juego al estado de esta copia?',
   'install.restored': '{n} archivos restaurados.',
+  'install.restored_one': '1 archivo restaurado.',
   'install.files': '{n} archivos',
+  'install.files_one': '1 archivo',
   'session.starting': 'Arrancando el juego',
   'session.loading': 'cargando mods {c} de {p}',
   'session.running': 'Jugando',
@@ -1183,7 +1242,9 @@ const es = {
   'sections.done.assign_one': '«{d}» movido a «{s}».',
   'sections.done.categories': 'Secciones creadas por categoría.',
   'sections.done.toggle_on': '{n} mods activados en «{s}».',
+  'sections.done.toggle_on_one': '1 mod activado en «{s}».',
   'sections.done.toggle_off': '{n} mods desactivados en «{s}».',
+  'sections.done.toggle_off_one': '1 mod desactivado en «{s}».',
   'sections.done.move_mod': 'Mod movido.',
   'conflict.fix.MoveToSection': 'Mover {d} a «{s}»',
   'conflict.fix.MoveToSection_help': 'El juego lo carga antes de todos modos: así la lista enseña el orden real',
@@ -1228,7 +1289,7 @@ const en: Record<Key, string> = {
   'perf.views': 'Performance views',
   'perf.view.summary': 'Summary',
   'perf.view.mods': 'Mods',
-  'perf.view.calls': 'Functions and events',
+  'perf.view.calls': 'Functions',
   'perf.view.spikes': 'Spikes',
   'perf.view.errors': 'Errors',
   'perf.view.load': 'Loading',
@@ -1291,6 +1352,14 @@ const en: Record<Key, string> = {
   'perf.few_help': 'Fewer than 30 calls: the figure says little.',
   'perf.try_without': 'Try without it',
   'perf.try_without_help': 'Launches a copy of the profile without this mod, with a copy of your most recent save, and compares when it ends. Your save isn’t touched.',
+  'perf.try_go': 'Try it',
+  'perf.try_ask': 'Your latest save ({s}) will be copied and the game will open without “{m}”. Your save stays as it is.',
+  'perf.try_ask_no_save': 'The game will open without “{m}”.',
+  'perf.try_no_baseline': 'There is no measurement with every mod to compare with.',
+  'perf.try_no_space': 'There is not enough disk space to copy the save ({s}).',
+  'perf.trial_copying': 'Copying the save: {n}%',
+  'perf.trial_playing': 'Testing without {m}',
+  'perf.trial_none': 'Nothing was measured: the game closed before the save started.',
   'perf.without_name': '{p} · without {m}',
   'perf.without_tag': 'without {m}',
   'perf.spikes_none': 'No frame went over 20 ms.',
@@ -1318,6 +1387,7 @@ const en: Record<Key, string> = {
   'perf.history_none': 'No saved measurements yet: one is saved each time a game with the meter closes.',
   'perf.compare': 'Comparison',
   'perf.before': 'Before',
+  'perf.pick': '{w}: {d}',
   'perf.after': 'After',
   'perf.compare_need_two': 'Once two measurements are saved you can compare them here.',
   'perf.warn.different_meters': 'They come from different meters: the figures don’t compare one to one.',
@@ -1326,6 +1396,7 @@ const en: Record<Key, string> = {
   'perf.copied': 'Summary copied',
   'perf.copy_head': 'Performance of “{p}” ({m} meter, {t})',
   'perf.before_measured': '{n} Lua files loaded before the meter and weren’t measured.',
+  'perf.before_measured_one': '1 Lua file loaded before the meter and wasn’t measured.',
   'detail.cost': 'In the last measurement',
   'detail.cost_value': '{ms} ms per minute ({p} of total)',
   'session.stop': "Stop",
@@ -1342,7 +1413,9 @@ const en: Record<Key, string> = {
   'lib.add_enable': 'Enable {n} in the profile',
   'lib.all_visible': 'Pick everything shown',
   'lib.done_on': '{n} mods enabled in “{p}”',
+  'lib.done_on_one': '1 mod enabled in “{p}”',
   'lib.done_off': '{n} mods added to “{p}” (disabled)',
+  'lib.done_off_one': '1 mod added to “{p}” (disabled)',
   'add.open': 'Add mods',
   'add.title': 'Add mods to the profile',
   'add.score': 'Installed and not in it yet · added at the end',
@@ -1354,12 +1427,15 @@ const en: Record<Key, string> = {
   'add.button': 'Add {n}',
   'add.button_nothing': 'Add',
   'add.done_on': '{n} mods added and enabled',
+  'add.done_on_one': '1 mod added and enabled',
   'add.done_off': '{n} mods added (disabled)',
+  'add.done_off_one': '1 mod added (disabled)',
   'table.remove': 'Remove “{n}” from the profile (it stays installed)',
   'table.removed': '“{n}” removed from the profile',
   'table.removed_many': '{n} mods removed from the profile',
   'select.several': 'Ctrl+click or Shift+click rows to pick several; Delete removes them from the profile.',
   'batch.n': '{n} picked',
+  'batch.n_one': '1 picked',
   'batch.remove': 'Remove from profile',
   'batch.clear': 'Clear selection',
   'console.close_panel': 'Close the console',
@@ -1369,6 +1445,7 @@ const en: Record<Key, string> = {
   'console.live': "Live",
   'console.errors': "Errors",
   'console.n_errors': "{n} mod errors in the console",
+  'console.n_errors_one': '1 mod error in the console',
   'console.search': "Search the console",
   'console.pause': "Pause",
   'console.pause_help': "Stops following the end (scrolling up does it too).",
@@ -1377,6 +1454,8 @@ const en: Record<Key, string> = {
   'console.open_log': "Open a log…",
   'console.close_file': "Back to the profile console",
   'console.copied': "Copied {n} lines.",
+  'console.copied_one': "Copied 1 line.",
+  'console.issue_copied': "Error copied.",
   'console.empty': "This profile has no console yet: it appears when you play.",
   'console.without_profile': "Pick a profile to see its console.",
   'console.max': "Showing the last {n} matching lines; the full file is under “Show file”.",
@@ -1392,6 +1471,7 @@ const en: Record<Key, string> = {
   'console.go_to_mod': "Go to mod",
   'console.new_error': "Error in {m}: {e}",
   'console.new_errors': "{n} new errors (the last one in {m}). See them under Console.",
+  'console.new_errors_one': '1 new error (in {m}). See it under Console.',
   'console.panel_help': "Shows or hides the game console at the bottom, on any screen.",
   'console.kind.lua': "Lua",
   'console.kind.java': "Java",
@@ -1406,7 +1486,7 @@ const en: Record<Key, string> = {
   'nav.help': "Help",
   'nav.coffee': 'Buy me a coffee',
   'nav.coffee_help': 'Opens buymeacoffee.com in the browser',
-  'help.intro': "The basics of using the launcher. Before changing any file in your game installation, the launcher makes a backup.",
+  'help.intro': "The basics of using the app. Before changing any file in your game installation, the app makes a backup.",
   'help.index': "Help topics",
   'help.filter': "Filter topics",
   'help.no_results': "No topic mentions “{q}”.",
@@ -1424,20 +1504,20 @@ const en: Record<Key, string> = {
   'help.mods.p4': "The Workshop screen and the featured mods on Home open a connection to Steam only when they ask it for data. While it is open, Steam shows you as “Playing Project Zomboid”. It closes after a while without using the Workshop (you choose how long in Settings) and always before you play.",
   'help.order.t': "Load order",
   'help.order.p1': "The game loads mods in list order. “Sort” groups mods by type and puts each mod’s requirements before it, following their rules (`require`, `loadModAfter`, `loadModBefore`). You see the proposal before applying it.",
-  'help.order.p2': "You can also sort by hand: drag a row, use [Alt]+[↑] and [Alt]+[↓], or turn on “Manual order” to use the arrows and type the position number.",
-  'help.order.p3': "“New section” splits the list into named blocks (“Weapons”, “Maps”…). Double-click a section to rename it; fold it or drag it with all its mods, and use its checkbox to enable or disable them at once. The game never sees sections: it gets the same list as always. “Sort” sorts inside each section and leaves the sections where they are. If a mod needs one that sits in a section further down, a warning appears with a button to move it up.",
+  'help.order.p2': "You can also sort by hand: drag a row, use [Alt]+[↑] and [Alt]+[↓], or turn on “Manual order” under “More” to use the arrows and type the position number.",
+  'help.order.p3': "Under “More”, “New section” splits the list into named blocks (“Weapons”, “Maps”…). Double-click a section to rename it; fold it or drag it with all its mods, and use its checkbox to enable or disable them at once. The game never sees sections: it gets the same list as always. “Sort” sorts inside each section and leaves the sections where they are. If a mod needs one that sits in a section further down, a warning appears with a button to move it up.",
   'help.conflicts.t': "Conflicts",
   'help.conflicts.p1': "“Blocking” (red) means the game won’t load that mod or will fail: a missing requirement, a cycle, a mod not made for your version… “Warning” (ochre) means it will work but is worth a look: overwritten files, ZombieBuddy approvals…",
   'help.conflicts.p2': "On the Conflicts tab each one explains its cause and how to fix it. Two mods with the same file always override each other: choose which one wins (“Let … win”) or leave it as it is (“Keep as is”) and it won’t warn again.",
   'help.zb.t': "Java mods and ZombieBuddy",
-  'help.zb.p1': "Java mods need ZombieBuddy. On the ZombieBuddy screen, “Subscribe and install” subscribes in Steam, waits for the download and installs it; first, the launcher backs up the game files that will change. When Steam downloads a new version, it tells you at the bottom and you install it with one click. If you unsubscribe, it asks whether to remove it from the game too.",
+  'help.zb.p1': "Java mods need ZombieBuddy. On the ZombieBuddy screen, “Subscribe and install” subscribes in Steam, waits for the download and installs it; first, the app backs up the game files that will change. When Steam downloads a new version, it tells you at the bottom and you install it with one click. If you unsubscribe, it asks whether to remove it from the game too.",
   'help.zb.p2': "A profile with Java mods starts the game with ZombieBuddy, and one without Java mods, without it. You can change this in Profile settings.",
   'help.play.t': "Playing",
-  'help.play.p1': "“Play” opens Project Zomboid with the chosen profile, without changing your installation or your Zomboid folder. You can still play without the launcher, from Steam, as usual.",
-  'help.play.p2': "If the integrity check is on in Settings (it is by default), when the game closes the launcher compares the game folder, Zomboid and `.zombie_buddy` with how they were before starting, and tells you at the bottom if anything changed. If you turn it off, the bottom bar reminds you after each session.",
+  'help.play.p1': "“Play” opens Project Zomboid with the chosen profile, without changing your installation or your Zomboid folder. You can still play without the app, from Steam, as usual.",
+  'help.play.p2': "If the integrity check is on in Settings (it is by default), when the game closes the app compares the game folder, Zomboid and `.zombie_buddy` with how they were before starting, and tells you at the bottom if anything changed. If you turn it off, the bottom bar reminds you after each session.",
   'help.console.t': "Console and mod errors",
   'help.console.p1': "The profile’s Console tab (or the “Console” button in the bottom bar, on any screen) shows the game console live while you play, and the last session’s when you don’t. You can filter by ERROR, WARN and LOG, search, pause and copy.",
-  'help.console.p2': "“Errors” lists errors grouped by mod: the launcher reads Lua stack traces (“MOD: …”) and Java exceptions, counts repeats and tells you at the bottom when a new one appears. With “Open a log…” you can check any `console.txt` or DebugLog, a friend’s for example.",
+  'help.console.p2': "“Errors” lists errors grouped by mod: the app reads Lua stack traces (“MOD: …”) and Java exceptions, counts repeats and tells you at the bottom when a new one appears. With “Open a log…” you can check any `console.txt` or DebugLog, a friend’s for example.",
   'help.diagnosis.t': "When the game fails",
   'help.diagnosis.p1': "If a session ends in a Java crash, out of memory, cut off while loading or with an error code, the bottom bar says so with a “See what happened” button. It takes you to the “What happened in the last session” panel, on the profile’s Console tab. There you see the suspect mods and why, and you can disable them or open them in the Workshop. “Copy report” puts a summary on the clipboard for asking for help, with your user name removed from the paths.",
   'help.diagnosis.p2': "If it’s not clear which mod it is, “Find the culprit” makes a copy of the profile and tries parts of the list, starting with the suspect mods: the ones that show up in the crash, the ones with errors and the ones that changed since the last good session. You play each round and, once the game closes, the app suggests the answer: “Still fails”, “No longer fails”, or “Failed for another reason” if it failed in a different way. You confirm it. Before blaming a mod it checks that the game fails with only that mod and works without it. If no mod fails on its own, it looks for the ones that fail together. Tick “The failure does not always show up” if the game sometimes holds up without changes. You can undo the last answer or cancel, and “Finish” sends the copy to the Recycle Bin. Your profile and your saves are left alone.",
@@ -1450,24 +1530,24 @@ const en: Record<Key, string> = {
   'help.server.p1@linux': "The profile’s “Server & sandbox” tab edits the server and sandbox options, the game’s and those of the enabled mods. You can start from the defaults, a preset or one of the profile’s servers. Unsaved changes stay there if you go to another tab or profile, until you close the app. Saving writes only to the profile folder (`Server/<name>.ini` and `<name>_SandboxVars.lua`, or `Sandbox Presets/<name>.cfg`) and keeps what was there as `.bak`. Existing saves don’t change.",
   'help.server.p2': "The Export tab has the `Mods=`, `WorkshopItems=` and `Map=` lines with the enabled mods in the profile’s order, to paste into a server’s `.ini`. The map order and which maps go on the server are set in the Maps tab. “Copy” in the editor gives the same texts without writing any file.",
   'help.share.t': "Sharing a profile",
-  'help.share.p1': "On the Export tab, “Save as file” creates a `.pzprofile` in your Downloads folder. Whoever opens it with “Import profile”, on Home, gets the same list and order, and the launcher offers to subscribe to the Workshop mods they’re missing. Of the launch settings only the memory travels; ZombieBuddy settings stay on your PC.",
+  'help.share.p1': "On the Export tab, “Save as file” creates a `.pzprofile` in your Downloads folder. Whoever opens it with “Import profile”, on Home, gets the same list and order, and the app offers to subscribe to the Workshop mods they’re missing. Of the launch settings only the memory travels; ZombieBuddy settings stay on your PC.",
   'help.backups.t': "Backups",
-  'help.backups.p1': "Before changing game files (when installing ZombieBuddy, for example) the launcher makes a backup. You can restore any of them from “Game installation”.",
-  'help.settings.t': "Launcher settings",
+  'help.backups.p1': "Before changing game files (when installing ZombieBuddy, for example) the app makes a backup. You can restore any of them from “Game installation”.",
+  'help.settings.t': "App settings",
   'help.settings.p1': "In Settings you choose what the window does when you play (nothing, minimize, or minimize and come back when the game closes) and whether integrity is checked after each session. Under “New profiles” you set the memory, launch options and ZombieBuddy use that profiles created from scratch start with; duplicated and imported ones don’t change.",
   'help.settings.p2': "“Folders” shows where the game, the profiles and the backups are, with a button to open each; the game folder can be changed while the game is closed. Under “Maintenance” you empty saved images (the next time the app opens) or Workshop data (right away), and delete old logs.",
   'help.updates.t': "App updates",
   'help.updates.p1': "The app looks for new versions on GitHub a minute after it opens and once a day. In Settings › Version you choose what it does when it finds one: install it when you close the app (it downloads first and the app stays closed), download it and wait for “Restart and update”, or only tell you. It never installs while the game is running or with unsaved changes in “Server & sandbox”, and it only accepts files signed by the author.",
   'help.updates.p2': "After an update, Home shows what changed in every version you skipped, in your language; “See what’s new in this version” opens it again. The Linux `.deb` doesn’t update itself: it tells you and takes you to the download.",
   'help.failures.t': "If something goes wrong",
-  'help.failures.p1': "If the game closed badly, see “When the game fails” first. Launcher errors appear in the bar at the bottom, and it also keeps a log of what it does in `%APPDATA%\\PZModManager\\registro` (one file per day; the last 10 are kept).",
-  'help.failures.p1@linux': "If the game closed badly, see “When the game fails” first. Launcher errors appear in the bar at the bottom, and it also keeps a log of what it does in `~/.config/PZModManager/registro` (one file per day; the last 10 are kept).",
+  'help.failures.p1': "If the game closed badly, see “When the game fails” first. App errors appear in the bar at the bottom, and it also keeps a log of what it does in `%APPDATA%\\PZModManager\\registro` (one file per day; the last 10 are kept).",
+  'help.failures.p1@linux': "If the game closed badly, see “When the game fails” first. App errors appear in the bar at the bottom, and it also keeps a log of what it does in `~/.config/PZModManager/registro` (one file per day; the last 10 are kept).",
   'help.failures.p2': "If you ask for help, attach that day’s log: it says what was done and which error came up. It contains your folder paths, but no keys or passwords.",
   'help.failures.p3': "“Report a bug” opens a new issue on GitHub with your app, game and ZombieBuddy versions already filled in. Drag that day’s log into it and, if the game failed, paste the report from “Copy report” in the Console tab.",
   'help.report': "Report a bug",
   'settings.logs': "Logs",
   'settings.logs_open': "Open the logs folder",
-  'settings.logs_help': "What the launcher does and its errors, one file per day (the last 10 are kept). Attach it if you ask for help.",
+  'settings.logs_help': "What the app does and its errors, one file per day (the last 10 are kept). Attach it if you ask for help.",
   'settings.version': "Version",
   'untested.title': "Not tested on real Linux",
   'untested.help': "These work, but they were only tested under WSL or couldn’t be tested. If something fails, let us know.",
@@ -1495,7 +1575,7 @@ const en: Record<Key, string> = {
   'settings.window.nothing': "Do nothing",
   'settings.window.minimize_restore': "Minimize and restore on close",
   'settings.window.minimize': "Minimize",
-  'settings.window_help': "What the launcher does when the game starts. With “Minimize and restore on close”, it comes back when the session ends.",
+  'settings.window_help': "What the app does when the game starts. With “Minimize and restore on close”, it comes back when the session ends.",
   'settings.integrity_tag': "Integrity",
   'settings.integrity': "Check that the game does not change",
   'settings.integrity_help': "Compares the game folder, Zomboid and .zombie_buddy before and after each session (about 1 s at start and close). If you turn it off, the status bar reminds you after each session.",
@@ -1515,7 +1595,7 @@ const en: Record<Key, string> = {
   'settings.folder.changed': "Game folder changed",
   'settings.folder.playing': "Close the game to change the folder.",
   'settings.maint.webview': "Saved images and pages",
-  'settings.maint.webview_help': "The launcher window’s cache (mostly Workshop images). It is emptied the next time the app opens; your settings are kept.",
+  'settings.maint.webview_help': "The app window’s cache (mostly Workshop images). It is emptied the next time the app opens; your settings are kept.",
   'settings.maint.webview_clear': "Empty on restart",
   'settings.maint.webview_keep': "Don’t empty",
   'settings.maint.webview_pending': "It will be emptied the next time the app opens.",
@@ -1527,6 +1607,7 @@ const en: Record<Key, string> = {
   'settings.calculating': "calculating…",
   'session.intact': "Game closed. Your game, your Zomboid folder and .zombie_buddy are exactly as before.",
   'session.changes': "Game closed, but {n} files changed outside the profile (e.g. {e}). The full list is in the log.",
+  'session.changes_one': 'Game closed, but 1 file changed outside the profile ({e}). The full list is in the log.',
   'diag.title': "What happened in the last session",
   'diag.end.java_crash': "The game closed because of a Java crash.",
   'diag.end.out_of_memory': "The game ran out of memory.",
@@ -1539,6 +1620,7 @@ const en: Record<Key, string> = {
   'diag.suspects': "Suspected mods",
   'diag.reason.crash_frame': "shows up in the crash",
   'diag.reason.lua_errors': "{n} Lua errors",
+  'diag.reason.lua_errors_one': '1 Lua error',
   'diag.reason.not_loaded': "did not load",
   'diag.reason.changed': "changed since the last good session",
   'diag.reason.patches_crash_class': "patches a game class that shows up in the crash",
@@ -1550,6 +1632,7 @@ const en: Record<Key, string> = {
   'diag.origin.zb_native': "The crash is in {m}, ZombieBuddy’s agent. Try updating or reinstalling ZombieBuddy.",
   'diag.prediction_order': "The game didn’t load the predicted mods in the predicted order ({a} not loaded, {b} extra). The details are in the log.",
   'diag.prediction_files': "{n} overridden files don’t match the prediction. The details are in the log.",
+  'diag.prediction_files_one': '1 overridden file doesn’t match the prediction. The details are in the log.',
   'diag.flaky': "The failure does not always show up",
   'diag.flaky_help': "Tick it if the game sometimes works even though nothing changed. The search takes more rounds, but a lucky “no longer fails” does not throw it off.",
   'diag.why.ModNotFound': "not installed",
@@ -1579,7 +1662,9 @@ const en: Record<Key, string> = {
   'bisect.title': "Finding the culprit mod",
   'bisect.round': "Round {n} · about {m} left",
   'bisect.left': "{n} suspects",
+  'bisect.left_one': '1 suspect',
   'bisect.testing': "This round enables {n} suspects (with their requirements), among them:",
+  'bisect.testing_one': 'This round enables 1 suspect (with its requirements):',
   'bisect.steps': "Play this round and, after closing the game, say whether the problem still happens.",
   'bisect.play': "Play this round",
   'bisect.answer.failed': "Still fails",
@@ -1599,6 +1684,7 @@ const en: Record<Key, string> = {
   'bisect.not_mods': "The game also fails without these mods: the problem is not in them.",
   'bisect.not_reproduced': "It did not fail again, not even with every suspect enabled. If the failure does not always show up, start again with “The failure does not always show up” ticked.",
   'bisect.control': "Control round: the {n} suspects are disabled. This shows whether the game fails the same without them.",
+  'bisect.control_one': 'Control round: the only suspect is disabled. This shows whether the game fails the same without it.',
   'bisect.disable_in': "Disable it in “{p}”",
   'bisect.disabled': "“{m}” disabled in “{p}”",
   'bisect.done': "Finish",
@@ -1613,6 +1699,7 @@ const en: Record<Key, string> = {
   'ws.add_a': 'Add to',
   'ws.add_a_p': 'Add to “{p}”',
   'ws.added_a': '{n} mods added to “{p}”.',
+  'ws.added_a_one': '1 mod added to “{p}”.',
   'ws.profile_target': 'Target profile',
   'ws.view': 'View',
   'ws.view_list': 'List',
@@ -1627,7 +1714,9 @@ const en: Record<Key, string> = {
   'home.open_folder': "Open folder",
   'share.ignored': "These launch arguments from the file weren’t copied, because they could run programs or move the profile’s saves: {a}",
   'share.missing_many': "This PC is missing {n} Workshop mods from this profile. Subscribe now? Steam will download them and they’ll be enabled in the profile when done.",
+  'share.missing_many_one': 'This PC is missing 1 Workshop mod from this profile. Subscribe now? Steam will download it and it’ll be enabled in the profile when done.',
   'share.subscribed': "Subscribed to {n} mods: they’ll be enabled in the profile once Steam finishes downloading them.",
+  'share.subscribed_one': 'Subscribed to 1 mod: it’ll be enabled in the profile once Steam finishes downloading it.',
   'profile.duplicate': "Duplicate profile",
   'profile.copy_of': "{n} (copy)",
   'profile.duplicated': "Created “{n}” with the same list, order and settings (without the saves).",
@@ -1642,6 +1731,7 @@ const en: Record<Key, string> = {
   'lib.unsubscribe_confirm': "Unsubscribe from “{n}”? Steam will uninstall it; profiles that use it will show it as not installed.",
   'home.play': 'Play',
   'home.not_will_load': '{n} blocking · See conflicts',
+  'home.not_will_load_one': '1 blocking · See conflicts',
   'home.system': 'Game status',
   'home.game': 'Project Zomboid',
   'home.mods': 'Library',
@@ -1652,6 +1742,7 @@ const en: Record<Key, string> = {
   'home.new_hello': 'Welcome to PZ Mod Manager',
   'home.zb_no': 'ZombieBuddy not installed',
   'home.n_installed': '{n} mods installed',
+  'home.n_installed_one': '1 mod installed',
   'home.name_profile': 'Profile name',
   'home.import': 'Start with the mods you have enabled in the game',
   'home.create': 'Create profile',
@@ -1719,6 +1810,7 @@ const en: Record<Key, string> = {
   'ws.subscribers': 'Subscribers',
   'ws.rating': 'Positive votes',
   'ws.n_mods': '{n} mods',
+  'ws.n_mods_one': '1 mod',
   'ws.show': 'View',
   'ws.subscribe': 'Subscribe',
   'ws.working': 'One moment…',
@@ -1744,7 +1836,9 @@ const en: Record<Key, string> = {
   'ws.subscribe_reqs': 'Subscribe to the missing ones',
   'ws.description': 'Description',
   'ws.already_subscribed': '{n} already subscribed',
+  'ws.already_subscribed_one': '1 already subscribed',
   'ws.missing_many': '{n} items no longer exist or are private.',
+  'ws.missing_many_one': '1 item no longer exists or is private.',
   'ws.all': 'Select all',
   'ws.none': 'None',
   'ws.subscribe_n': 'Subscribe to {n}',
@@ -1763,7 +1857,8 @@ const en: Record<Key, string> = {
   'nav.zombiebuddy': 'ZombieBuddy',
   'nav.install': 'Game installation',
   'nav.settings': 'Settings',
-  'profile.active': '{n} active',
+  'profile.active': '{n} enabled',
+  'profile.active_one': '1 enabled',
   'profile.of': 'of {n}',
   'profile.block': '{n} blocking',
   'profile.block_one': '1 blocking',
@@ -1775,6 +1870,8 @@ const en: Record<Key, string> = {
   'profile.play': 'Play',
   'profile.sort': 'Sort',
   'profile.tab.order': 'Load order',
+  'profile.tab.order_short': 'Order',
+  'profile.tab.settings_short': 'Settings',
   'profile.tab.conflicts': 'Conflicts',
   'profile.tab.export': 'Export',
   'profile.tab.sandbox': 'Server & sandbox',
@@ -1813,7 +1910,6 @@ const en: Record<Key, string> = {
   'sb.copy.mods': 'Mod list',
   'sb.copy.mods_help': 'Position, Mod ID, Workshop ID and name, tab-separated',
   'sb.copied': 'Copied: {q} ({n} lines).',
-  'sb.not_copied': 'Couldn’t copy to the clipboard.',
   'sb.saved': 'Saved “{name}” ({n} files in the profile folder; the previous ones are kept as .bak).',
   'sb.pages': 'Pages',
   'sb.section.server': 'Server',
@@ -1822,6 +1918,7 @@ const en: Record<Key, string> = {
   'sb.others_server': 'Other server options',
   'sb.others_sandbox': 'Other options',
   'sb.n_changed': '{n} changed from the default',
+  'sb.n_changed_one': '1 changed from the default',
   'sb.without_results': 'No option matches “{q}”.',
   'sb.nothing_changed': 'Every option has its default value.',
   'sb.note_server': 'Mods, WorkshopItems and Map aren’t edited here: they come from the profile’s enabled mods (Export tab).',
@@ -1833,9 +1930,10 @@ const en: Record<Key, string> = {
   'export.server_text': 'With the enabled mods in this profile’s order. Paste them into the server .ini (Zomboid\\Server\\<name>.ini), replacing the existing ones.',
   'export.server_text@linux': 'With the enabled mods in this profile’s order. Paste them into the server .ini (Zomboid/Server/<name>.ini), replacing the existing ones.',
   'export.not_installed': '{n} enabled mods aren’t installed: they go into Mods but not into WorkshopItems.',
+  'export.not_installed_one': '1 enabled mod isn’t installed: it goes into Mods but not into WorkshopItems.',
   'export.copy': 'Copy',
   'export.copied': 'Copied: {q}',
-  'export.not_copied': 'Couldn’t copy to the clipboard.',
+  'common.not_copied': 'Couldn’t copy to the clipboard.',
   'export.maps': 'Map order',
   'profile.tab.maps': 'Maps',
   'maps.loading': 'Reading the maps…',
@@ -1878,7 +1976,8 @@ const en: Record<Key, string> = {
   'maps.canvas': 'World map. Arrows: move between cells. Enter: pick one. Plus and minus: zoom. Zero: show all. Escape: clear the filter.',
   'maps.cell_base': 'Cell {x},{y}: base game map only.',
   'maps.cell_maps': 'Cell {x},{y}: {m}.',
-  'maps.cell_shared': 'they fill {n} of the same squares and the first one wins',
+  'maps.cell_shared': 'they share {n} squares and the first one wins',
+  'maps.cell_shared_one': 'they share 1 square and the first one wins',
   'maps.cell_unknown': 'couldn\'t measure whether they overlap',
   'maps.cell_touching': 'they share the cell without overlapping',
   'maps.cell_urban': 'fills squares of a base game town',
@@ -1957,6 +2056,8 @@ const en: Record<Key, string> = {
   'table.slot': 'Place of {n} (type another number and press Enter)',
   'table.moved': '{n} is now in place {p}.',
   'select.button': 'Selection',
+  'order.more': 'More',
+  'order.move_mod': 'Move “{m}” to',
   'select.all_on': 'Enable all',
   'select.all_off': 'Disable all',
   'select.cat.blocks': 'Blocking',
@@ -1968,8 +2069,11 @@ const en: Record<Key, string> = {
   'select.set_enabled': 'Enable',
   'select.disable': 'Disable',
   'select.filter': 'Only the {n} mods that match the search',
+  'select.filter_one': 'Only the mod that matches the search',
   'select.done_on': '{n} mods enabled.',
+  'select.done_on_one': '1 mod enabled.',
   'select.done_off': '{n} mods disabled.',
+  'select.done_off_one': '1 mod disabled.',
   'select.nothing': 'Nothing to change.',
   'kind.java': 'Java',
   'kind.map': 'Map',
@@ -1985,6 +2089,7 @@ const en: Record<Key, string> = {
   'sev.info': 'Info',
   'sev.detail': 'No effect',
   'conflict.only_detail': 'Nothing that changes the game. {n} overlaps with no effect (identical files, files the game does not read or appearance only): see “No effect”.',
+  'conflict.only_detail_one': 'Nothing that changes the game. 1 overlap with no effect (identical files, files the game does not read or appearance only): see “No effect”.',
   'empty.profile.title': 'This profile has no mods',
   'empty.profile.text': 'Add some from the Library, or press Play to play this profile without mods.',
   'empty.profile.action': 'Open the Library',
@@ -2008,18 +2113,21 @@ const en: Record<Key, string> = {
   'error.screen.text': 'The rest of the app keeps working. The details are in the log: if it happens again, attach it when you report the bug from Help.',
   'error.screen.retry': 'Try again',
   'detail.title': 'Details',
+  'detail.back': 'Back to the list',
   'conflict.see_all': 'See in Conflicts',
   'conflict.group.load': 'Requirements and versions',
   'conflict.group.java': 'ZombieBuddy and Java mods',
   'conflict.group.order': 'Order, cycles and duplicates',
   'conflict.group.lua': 'Lua code that gets cut off',
   'conflict.group.files': 'Files, scripts and maps',
-  'conflict.lua_more': 'and {n} more function(s)',
+  'conflict.lua_more': 'and {n} more functions',
+  'conflict.lua_more_one': 'and 1 more function',
   'conflict.group.game': 'Game installation',
   'conflict.summary': '{n} mods won’t load.',
   'conflict.summary_one': '1 mod won’t load.',
   'conflict.disable_all': 'Disable them all',
   'conflict.disable_all_confirm': '{n} mods get disabled in this profile. You can undo it with Ctrl+Z.',
+  'conflict.disable_all_confirm_one': '1 mod gets disabled in this profile. You can undo it with Ctrl+Z.',
   'conflict.only_blocks': 'Show only blocking',
   'conflict.disable_n': 'Disable the {n}',
   'conflict.show_n': 'Show the {n}',
@@ -2054,6 +2162,7 @@ const en: Record<Key, string> = {
   'summary.active': "{a} of {n} enabled",
   'summary.clean': "No conflicts",
   'summary.warnings': "{n} warnings",
+  'summary.warnings_one': '1 warning',
   'summary.infos': "{n} for information",
   'summary.mods': "Enabled mods",
   'summary.java': "Java",
@@ -2102,6 +2211,7 @@ const en: Record<Key, string> = {
   'detail.missing': 'not installed',
   'detail.loading': 'Loading details…',
   'order.proposal': '{n} mods move',
+  'order.proposal_one': '1 mod moves',
   'order.apply': 'Apply order',
   'order.discard': 'Discard',
   'order.already_fine': 'The order already follows every rule.',
@@ -2146,7 +2256,9 @@ const en: Record<Key, string> = {
   'conflict.empty': 'No conflicts in this profile.',
   'gamelist.title': 'The game changed the mod list during the session:',
   'gamelist.enabled': '{n} enabled',
+  'gamelist.enabled_one': '1 enabled',
   'gamelist.disabled': '{n} disabled',
+  'gamelist.disabled_one': '1 disabled',
   'gamelist.reordered': 'different order',
   'gamelist.maps': 'different maps',
   'gamelist.emptied': 'The game left the mod list empty during the session.',
@@ -2191,6 +2303,7 @@ const en: Record<Key, string> = {
   'settings.probe': 'Add it when playing',
   'settings.probe_help': 'Adds a Lua-only mod of the app at the end of the list that writes, in the profile folder, which file defined each contested function. It checks the “Lua code that gets cut off” analysis against the game.',
   'conflict.probe_ok': 'Probe of the last session: all {n} contested Lua functions as predicted.',
+  'conflict.probe_ok_one': 'Probe of the last session: the only disputed Lua function ended up as predicted.',
   'conflict.probe_bad': 'Probe of the last session: {b} of {n} Lua functions did not end up as predicted (for example {f}). The Lua analysis is not reliable for them.',
   'settings.save': 'Save',
   'settings.saved': 'Saved',
@@ -2206,6 +2319,7 @@ const en: Record<Key, string> = {
   'settings.scale_help': 'Makes the whole window bigger or smaller (text, tables and icons). It is remembered.',
   'settings.rescan': 'Re-read mods',
   'settings.rescan_done': '{n} mods found',
+  'settings.rescan_done_one': '1 mod found',
   'lib.title': 'Library',
   'lib.text': 'Every mod downloaded from the Workshop and in your mods folder.',
   'lib.search': 'Search mods',
@@ -2307,6 +2421,9 @@ const en: Record<Key, string> = {
   'update.notes_offline': 'The notes couldn’t be read. They’re on GitHub.',
   'update.notes_github': 'View on GitHub',
   'update.install_error': 'Couldn’t update: {e}',
+  'update.not_installed': 'Version {v} couldn’t be installed. You are still on {a}.',
+  'update.retry': 'Try again',
+  'update.download_it': 'Download it',
   'whatsnew.title': 'Updated from {a} to {b}',
   'whatsnew.ok': 'Got it',
   'whatsnew.loading': 'Reading the notes…',
@@ -2341,7 +2458,9 @@ const en: Record<Key, string> = {
   'install.restore': 'Restore',
   'install.restore_confirm': 'Return the game folder to the state of this backup?',
   'install.restored': '{n} files restored.',
+  'install.restored_one': '1 file restored.',
   'install.files': '{n} files',
+  'install.files_one': '1 file',
   'session.starting': 'Starting the game',
   'session.loading': 'loading mods {c} of {p}',
   'session.running': 'Playing',
@@ -2383,7 +2502,9 @@ const en: Record<Key, string> = {
   'sections.done.assign_one': '“{d}” moved to “{s}”.',
   'sections.done.categories': 'Sections created by category.',
   'sections.done.toggle_on': '{n} mods enabled in “{s}”.',
+  'sections.done.toggle_on_one': '1 mod enabled in “{s}”.',
   'sections.done.toggle_off': '{n} mods disabled in “{s}”.',
+  'sections.done.toggle_off_one': '1 mod disabled in “{s}”.',
   'sections.done.move_mod': 'Mod moved.',
   'conflict.fix.MoveToSection': 'Move {d} to “{s}”',
   'conflict.fix.MoveToSection_help': 'The game loads it earlier anyway: this way the list shows the real order',
@@ -2470,19 +2591,19 @@ export function pairText(p: Pair): string {
   const parts: string[] = [];
   if (en) {
     parts.push(
-      p.total ? `“${p.wins}” overrides “${p.loses}” in ${p.total} file(s)` : `“${p.wins}” and “${p.loses}” share files`,
+      p.total ? `“${p.wins}” overrides “${p.loses}” in ${count(p.total, 'file', 'files')}` : `“${p.wins}” and “${p.loses}” share files`,
     );
-    if (p.total_lost) parts.push(`“${p.loses}” loses ${p.total_lost} script object(s)`);
+    if (p.total_lost) parts.push(`“${p.loses}” loses ${count(p.total_lost, 'script object', 'script objects')}`);
     if (p.identical) parts.push(`${p.identical} identical`);
     if (p.total_not_load) parts.push(`${p.total_not_load} the game doesn’t load`);
     if (p.related) parts.push('one requires the other or both come from the same Workshop item, likely intended');
     else if (p.accepted) parts.push('you kept it this way');
   } else {
     parts.push(
-      p.total ? `«${p.wins}» pisa a «${p.loses}» en ${p.total} archivo(s)` : `«${p.wins}» y «${p.loses}» comparten archivos`,
+      p.total ? `«${p.wins}» pisa a «${p.loses}» en ${count(p.total, 'archivo', 'archivos')}` : `«${p.wins}» y «${p.loses}» comparten archivos`,
     );
-    if (p.total_lost) parts.push(`«${p.loses}» pierde ${p.total_lost} objeto(s) de script`);
-    if (p.identical) parts.push(`${p.identical} idénticos`);
+    if (p.total_lost) parts.push(`«${p.loses}» pierde ${count(p.total_lost, 'objeto de script', 'objetos de script')}`);
+    if (p.identical) parts.push(count(p.identical, 'idéntico', 'idénticos'));
     if (p.total_not_load) parts.push(`${p.total_not_load} que el juego no carga`);
     if (p.related) parts.push('uno requiere al otro o son del mismo elemento del Workshop: seguramente es a propósito');
     else if (p.accepted) parts.push('lo diste por bueno');
@@ -2525,26 +2646,26 @@ export function findingCause(h: Finding, id: string): string {
       return en ? `no folder for ${x.game}` : `sin carpeta para ${x.game}`;
     case 'OverriddenFiles': {
       const lost = x.pairs.filter((p) => p.loses === id).reduce((n, p) => n + p.total_lost, 0);
-      if (lost) return en ? `loses ${lost} script object(s)` : `pierde ${lost} objeto(s) de script`;
+      if (lost) return en ? `loses ${count(lost, 'script object', 'script objects')}` : `pierde ${count(lost, 'objeto de script', 'objetos de script')}`;
       const lose = x.pairs.filter((p) => p.loses === id).reduce((n, p) => n + p.total, 0);
       const win = x.pairs.filter((p) => p.wins === id).reduce((n, p) => n + p.total, 0);
-      if (lose) return en ? `loses ${lose} file(s)` : `pierde ${lose} archivo(s)`;
-      if (win) return en ? `wins ${win} file(s)` : `gana ${win} archivo(s)`;
+      if (lose) return en ? `loses ${count(lose, 'file', 'files')}` : `pierde ${count(lose, 'archivo', 'archivos')}`;
+      if (win) return en ? `wins ${count(win, 'file', 'files')}` : `gana ${count(win, 'archivo', 'archivos')}`;
       return en ? 'shares files' : 'comparte archivos';
     }
     case 'OverridesGame':
-      return en ? `replaces ${x.total} game file(s)` : `sustituye ${x.total} del juego`;
+      return en ? `replaces ${count(x.total, 'game file', 'game files')}` : `sustituye ${x.total} del juego`;
     case 'TiledefRepeated':
       return en ? `tiledef ${x.num} repeated` : `tiledef ${x.num} repetido`;
     case 'LuaGlobalReplaced':
-      return en ? `${x.total} Lua function(s) cut off` : `${x.total} función(es) Lua anuladas`;
+      return en ? `${count(x.total, 'Lua function', 'Lua functions')} cut off` : count(x.total, 'función Lua anulada', 'funciones Lua anuladas');
     case 'JavaLinkBroken':
       return en ? `Java for another game version` : `Java de otra versión del juego`;
     case 'ScriptRedefined':
       return x.total
         ? x.properties.length
           ? en ? `changes ${x.properties.slice(0, 2).join(', ')}` : `cambia ${x.properties.slice(0, 2).join(', ')}`
-          : en ? `${x.total} script object(s)` : `${x.total} objeto(s) de script`
+          : en ? count(x.total, 'script object', 'script objects') : count(x.total, 'objeto de script', 'objetos de script')
         : en ? 'identical scripts' : 'scripts idénticos';
     case 'MapCellsShared':
       return x.squares === 0 ? (en ? 'map cells, no overlap' : 'celdas sin pisarse') : en ? 'overlapping maps' : 'mapas que se pisan';
@@ -2738,8 +2859,8 @@ export function findingText(h: Finding): string {
       const lost = x.pairs.reduce((n, p) => n + p.total_lost, 0);
       if (h.severity === 'Warning' && lost)
         return inEnglish
-          ? `${m} bring script files with the same name: the game reads only the last one, and ${lost} script object(s) of the others are never defined. Changing the order doesn’t fix it.`
-          : `${m} traen archivos de script con el mismo nombre: el juego solo lee el del último y ${lost} objeto(s) de script de los demás no llegan a existir. Cambiar el orden no lo arregla.`;
+          ? `${m} bring script files with the same name: the game reads only the last one, and ${count(lost, 'script object of the others is', 'script objects of the others are')} never defined. Changing the order doesn’t fix it.`
+          : `${m} traen archivos de script con el mismo nombre: el juego solo lee el del último y ${count(lost, 'objeto de script de los demás no llega', 'objetos de script de los demás no llegan')} a existir. Cambiar el orden no lo arregla.`;
       if (h.severity === 'Warning')
         return inEnglish
           ? `${m} have different files in the same paths (${real}); the one that loads later wins.`
@@ -2765,17 +2886,17 @@ export function findingText(h: Finding): string {
     case 'OverridesGame':
       if (x.behavior > 0)
         return inEnglish
-          ? `“${m}” replaces ${x.total} game file(s), ${x.behavior} of them Lua or scripts: it changes how the game plays, and a game update to those files will not reach you while it is enabled.`
-          : `«${m}» sustituye ${x.total} archivo(s) del juego, ${x.behavior} de Lua o scripts: cambia cómo funciona el juego, y si una actualización del juego toca esos archivos no te llegará mientras esté activo.`;
+          ? `“${m}” replaces ${count(x.total, 'game file', 'game files')}, ${x.behavior} of them Lua or scripts: it changes how the game plays, and a game update to that part will not reach you while it is enabled.`
+          : `«${m}» sustituye ${count(x.total, 'archivo', 'archivos')} del juego, ${x.behavior} de Lua o scripts: cambia cómo funciona el juego, y si una actualización del juego toca esa parte no te llegará mientras esté activo.`;
       return inEnglish
-        ? `“${m}” replaces ${x.total} game file(s), none of them Lua or scripts: it changes how things look, sound or animate, not how the game plays.`
-        : `«${m}» sustituye ${x.total} archivo(s) del juego, ninguno de Lua ni de scripts: cambia cómo se ve, suena o se anima, no cómo funciona.`;
+        ? `“${m}” replaces ${count(x.total, 'game file', 'game files')}, no Lua or scripts: it changes how things look, sound or animate, not how the game plays.`
+        : `«${m}» sustituye ${count(x.total, 'archivo', 'archivos')} del juego, ninguno de Lua ni de scripts: cambia cómo se ve, suena o se anima, no cómo funciona.`;
     case 'TiledefRepeated':
       return inEnglish ? `${m} use the same tiledef number ${x.num}.` : `${m} usan el mismo número de tiledef ${x.num}.`;
     case 'JavaLinkBroken':
       return inEnglish
-        ? `“${m}” was built for another version of the game: its Java code uses ${x.total} thing(s) that ${x.game} does not have, so that part fails when it runs (NoSuchFieldError, NoSuchMethodError…). Look for an update of the mod.`
-        : `«${m}» está hecho para otra versión del juego: su código Java usa ${x.total} cosa(s) que ${x.game} no tiene, así que esa parte falla al ejecutarse (NoSuchFieldError, NoSuchMethodError…). Busca una actualización del mod.`;
+        ? `“${m}” was built for another version of the game: its Java code uses ${count(x.total, 'thing', 'things')} that ${x.game} does not have, so that part fails when it runs (NoSuchFieldError, NoSuchMethodError…). Look for an update of the mod.`
+        : `«${m}» está hecho para otra versión del juego: su código Java usa ${count(x.total, 'cosa', 'cosas')} que ${x.game} no tiene, así que esa parte falla al ejecutarse (NoSuchFieldError, NoSuchMethodError…). Busca una actualización del mod.`;
     case 'LuaGlobalReplaced': {
       const winner = x.wins ? `«${x.wins}»` : inEnglish ? 'a game file' : 'un archivo del juego';
       const losers = [...new Set(x.functions.flatMap((f) => f.lost.map((l) => `«${l.mod}»`)))].join(', ');
@@ -2786,43 +2907,43 @@ export function findingText(h: Finding): string {
           ? inEnglish ? ' Loading one of the others after it makes that one win instead.' : ' Si cargas otro después, mandará ese en su lugar.'
           : inEnglish ? ' One of these files replaces another’s, so it runs in that file’s place: changing the order does not change who wins.' : ' Uno de estos archivos sustituye a otro y se ejecuta en su sitio: cambiar el orden no cambia quién manda.';
       return inEnglish
-        ? `${x.total} global Lua function(s) are defined by several mods. ${winner.replace('«', '“').replace('»', '”')}’s definition runs last and replaces them whole, so the code of ${losers.replaceAll('«', '“').replaceAll('»', '”')} for them never runs.${how}`
-        : `${x.total} función(es) Lua globales las definen varios mods. La de ${winner} se ejecuta la última y las sustituye enteras, así que el código de ${losers} para ellas no se ejecuta.${how}`;
+        ? `Several mods define ${count(x.total, 'global Lua function', 'global Lua functions')}. ${winner.replace('«', '“').replace('»', '”')}’s definition runs last and replaces ${x.total === 1 ? 'it' : 'them'} whole, so the code of ${losers.replaceAll('«', '“').replaceAll('»', '”')} for ${x.total === 1 ? 'it' : 'them'} never runs.${how}`
+        : `Varios mods definen ${count(x.total, 'función Lua global', 'funciones Lua globales')}. La de ${winner} se ejecuta la última y ${x.total === 1 ? 'la sustituye entera' : 'las sustituye enteras'}, así que el código de ${losers} para ${x.total === 1 ? 'ella' : 'ellas'} no se ejecuta.${how}`;
     }
     case 'ScriptRedefined': {
       if (!x.total)
         return inEnglish
-          ? `${m} define ${x.identical} identical script object(s): it doesn’t matter which one wins.`
-          : `${m} definen ${x.identical} objeto(s) de script idénticos: da igual cuál mande.`;
-      const same = x.identical ? (inEnglish ? ` ${x.identical} more are identical.` : ` Otros ${x.identical} son idénticos.`) : '';
+          ? `${m} define ${count(x.identical, 'identical script object', 'identical script objects')}: it doesn’t matter which one wins.`
+          : `${m} definen ${count(x.identical, 'objeto de script idéntico', 'objetos de script idénticos')}: da igual cuál mande.`;
+      const same = x.identical ? (inEnglish ? ` ${count(x.identical, 'more is', 'more are')} identical.` : x.identical === 1 ? ' Otro es idéntico.' : ` Otros ${x.identical} son idénticos.`) : '';
       const props = x.properties.length ? (inEnglish ? ` Changes: ${x.properties.join(', ')}.` : ` Cambian: ${x.properties.join(', ')}.`) : '';
       const list = x.objects.join(', ') + (x.total > x.objects.length ? ', …' : '');
       const why = x.related
         ? inEnglish ? ' One requires the other: likely on purpose.' : ' Uno requiere al otro: seguramente es a propósito.'
         : x.accepted ? inEnglish ? ' You kept it this way.' : ' Lo diste por bueno.' : '';
       return inEnglish
-        ? `${m} define ${x.total} script object(s) with the same name and different content (${list}). “${x.wins}”’s properties win because its file comes later by name; the mod order doesn’t change it.${props}${same}${why}`
-        : `${m} definen ${x.total} objeto(s) de script con el mismo nombre y distinto contenido (${list}). Mandan las propiedades de «${x.wins}» porque su archivo va después por nombre; el orden de mods no lo cambia.${props}${same}${why}`;
+        ? `${m} define ${count(x.total, 'script object', 'script objects')} with the same name and different content (${list}). “${x.wins}”’s properties win because its file comes later by name; the mod order doesn’t change it.${props}${same}${why}`
+        : `${m} definen ${count(x.total, 'objeto de script', 'objetos de script')} con el mismo nombre y distinto contenido (${list}). Mandan las propiedades de «${x.wins}» porque su archivo va después por nombre; el orden de mods no lo cambia.${props}${same}${why}`;
     }
     case 'MapCellsShared': {
       const [a, b] = x.maps;
       const s = x.sample.join(', ');
       if (x.squares === 0)
         return inEnglish
-          ? `Maps “${a}” and “${b}” share ${x.cells} cell(s) (${s}) but fill different squares, so both show up whole.`
-          : `Los mapas «${a}» y «${b}» comparten ${x.cells} celda(s) (${s}) pero ocupan casillas distintas, así que los dos salen enteros.`;
+          ? `Maps “${a}” and “${b}” share ${count(x.cells, 'cell', 'cells')} (${s}) but fill different squares, so both show up whole.`
+          : `Los mapas «${a}» y «${b}» comparten ${count(x.cells, 'celda', 'celdas')} (${s}) pero ocupan casillas distintas, así que los dos salen enteros.`;
       if (x.squares === null)
         return inEnglish
-          ? `Maps “${a}” and “${b}” share ${x.cells} cell(s) (${s}) and their files couldn’t be measured. Where they overlap, “${a}” wins because it comes first in the map order (Maps tab).`
-          : `Los mapas «${a}» y «${b}» comparten ${x.cells} celda(s) (${s}) y no se pudieron medir sus archivos. Donde coincidan, manda «${a}» porque va antes en el orden de mapas (pestaña Mapas).`;
+          ? `Maps “${a}” and “${b}” share ${count(x.cells, 'cell', 'cells')} (${s}) and their files couldn’t be measured. Where they overlap, “${a}” wins because it comes first in the map order (Maps tab).`
+          : `Los mapas «${a}» y «${b}» comparten ${count(x.cells, 'celda', 'celdas')} (${s}) y no se pudieron medir sus archivos. Donde coincidan, manda «${a}» porque va antes en el orden de mapas (pestaña Mapas).`;
       return inEnglish
-        ? `Maps “${a}” and “${b}” fill the same ${x.squares} square(s) in ${x.cells} cell(s) (${s}). There “${a}” wins because it comes first in the map order (Maps tab).`
-        : `Los mapas «${a}» y «${b}» ocupan las mismas ${x.squares} casilla(s) en ${x.cells} celda(s) (${s}). Ahí manda «${a}» porque va antes en el orden de mapas (pestaña Mapas).`;
+        ? `Maps “${a}” and “${b}” fill the same ${x.squares === 1 ? 'square' : `${x.squares} squares`} in ${count(x.cells, 'cell', 'cells')} (${s}). There “${a}” wins because it comes first in the map order (Maps tab).`
+        : `Los mapas «${a}» y «${b}» ocupan ${x.squares === 1 ? 'la misma casilla' : `las mismas ${x.squares} casillas`} en ${count(x.cells, 'celda', 'celdas')} (${s}). Ahí manda «${a}» porque va antes en el orden de mapas (pestaña Mapas).`;
     }
     case 'MapOverTown':
       return inEnglish
-        ? `Map “${x.map}” covers ${x.cells} town cell(s) of the base game and replaces what was there on the squares it fills.`
-        : `El mapa «${x.map}» ocupa ${x.cells} celda(s) de pueblo del juego y cambia lo que había en las casillas que rellena.`;
+        ? `Map “${x.map}” covers ${count(x.cells, 'town cell', 'town cells')} of the base game and replaces what was there on the squares it fills.`
+        : `El mapa «${x.map}» ocupa ${count(x.cells, 'celda', 'celdas')} de pueblo del juego y cambia lo que había en las casillas que rellena.`;
     case 'ZbNotInstalled':
       return inEnglish ? `“${m}” is a Java mod and ZombieBuddy isn’t installed.` : `«${m}» es un mod Java y ZombieBuddy no está instalado.`;
     case 'ZbVersion':

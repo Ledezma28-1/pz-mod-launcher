@@ -34,6 +34,7 @@ pub mod steam;
 pub mod steam_profile;
 pub mod steamworks;
 pub mod system;
+pub mod trial;
 pub mod vdf;
 pub mod version;
 pub mod zb;

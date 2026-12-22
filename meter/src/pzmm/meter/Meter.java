@@ -56,6 +56,7 @@ public final class Meter {
 
     private static final ThreadLocal<SelfTimer> timers = ThreadLocal.withInitial(
             () -> new SelfTimer(System::nanoTime, () -> memory ? allocated() : 0L));
+    private static final ThreadLocal<KeyCache> keys = ThreadLocal.withInitial(KeyCache::new);
     private static final ThreadLocal<java.util.ArrayDeque<String>> event =
             ThreadLocal.withInitial(java.util.ArrayDeque::new);
     private static final ThreadLocal<SelfTimer> loads =
@@ -130,17 +131,15 @@ public final class Meter {
         long t0 = System.nanoTime();
         String ev = event.get().peek();
         String evName = ev == null ? "" : ev;
-        String key;
-        Closure c = Closure.of(fn);
-        if (c == null) {
-            key = key("?", evName, 0);
-            calls.computeIfAbsent(key, k -> new Stat("?", evName, null, null, 0));
-        } else {
-            key = key(c.file, evName, c.line);
-            calls.computeIfAbsent(key, k -> new Stat(c.file, evName, c.name, c.mod, c.line));
-        }
-        timers.get().enter(key);
+        timers.get().enter(fn == null ? register(null, evName) : keys.get().get(fn, evName, () -> register(fn, evName)));
         overheadNs += System.nanoTime() - t0;
+    }
+
+    private static String register(Object fn, String ev) {
+        Closure c = Closure.of(fn);
+        String key = c == null ? key("?", ev, 0) : key(c.file, ev, c.line);
+        calls.computeIfAbsent(key, k -> c == null ? new Stat("?", ev, null, null, 0) : new Stat(c.file, ev, c.name, c.mod, c.line));
+        return key;
     }
 
     public static void exit(boolean error) {
@@ -396,6 +395,7 @@ public final class Meter {
                     origin = p.getField("origin");
                     originFilename = origin.getType().getMethod("filename");
                     originMod = origin.getType().getMethod("modId");
+
                     prototype = proto;
                 }
                 Object proto = prototype.get(fn);

@@ -316,3 +316,19 @@ fn process_path(pid: u32) -> Option<std::path::PathBuf> {
         ok.then(|| std::path::PathBuf::from(String::from_utf16_lossy(&buf[..n as usize])))
     }
 }
+
+pub fn free_space(folder: &Path) -> Option<u64> {
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let path = width(&folder.to_string_lossy());
+    let mut free = 0u64;
+    // SAFETY: `path` ends in NUL and `free` lives through the call; the other two outputs are optional
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(free)
+}

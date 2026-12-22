@@ -14,6 +14,7 @@
   import WhatHappened from './WhatHappened.svelte';
   import BisectPanel from './BisectPanel.svelte';
   import { api, message } from '../api';
+  import { copyText } from '../clipboard';
   import { app } from '../state.svelte';
   import { t } from '../i18n.svelte';
   import type { Issue } from '../types';
@@ -120,12 +121,13 @@
   const inProfile = (id: string | null) => !!id && !file && !!app.view?.rows.some((f) => f.id === id);
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(filtered.map((x) => x.l).join('\n'));
-      app.notify(t('console.copied', { n: filtered.length }));
-    } catch {
-      app.notify(t('export.not_copied'), 'error');
-    }
+    if (await copyText(filtered.map((x) => x.l).join('\n'))) app.notify(t('console.copied', { n: filtered.length }));
+    else app.notify(t('common.not_copied'), 'error');
+  }
+  async function copyIssue(e: Issue) {
+    const lines = [message(e.message), ...e.trace.map((p) => `${p.func} -- ${p.file}:${p.line ?? ''} | ${p.from_mod ?? 'Vanilla'}`), ...e.java];
+    if (await copyText(lines.join('\n'))) app.notify(t('console.issue_copied'));
+    else app.notify(t('common.not_copied'), 'error');
   }
   async function displayFile() {
     if (!profile) return;
@@ -188,7 +190,7 @@
         <div class="issue-actions">
           <button class="btn" onclick={() => showInConsole(e)}>{t('console.show_in_console')}</button>
           {#if inProfile(e.mod_id)}<button class="btn" onclick={() => goToMod(e.mod_id!)}>{t('console.go_to_mod')}</button>{/if}
-          <button class="btn subtle" onclick={() => navigator.clipboard.writeText([message(e.message), ...e.trace.map((p) => `${p.func} -- ${p.file}:${p.line ?? ''} | ${p.from_mod ?? 'Vanilla'}`), ...e.java].join('\n'))}>
+          <button class="btn subtle" onclick={() => copyIssue(e)}>
             <Copy size={13} strokeWidth={1.75} />{t('export.copy')}
           </button>
         </div>
@@ -232,7 +234,7 @@
     {#if view === 'live'}
       <label class="search">
         <Search size={13} strokeWidth={1.75} />
-        <input class="field" type="search" bind:value={search} placeholder={t('console.search')} />
+        <input class="field" type="search" bind:value={search} placeholder={t('console.search')} aria-label={t('console.search')} />
       </label>
       <div class="levels">
         <label class="n-error"><input type="checkbox" bind:checked={levels.error} />ERROR</label>
@@ -259,7 +261,7 @@
       {#if close}
         <button class="btn subtle close" aria-label={t('console.close_panel')} title={t('console.close_panel')} onclick={close}><X size={14} strokeWidth={2} /></button>
       {/if}
-      <input bind:this={entry} class="hidden" type="file" accept=".txt,.log" tabindex="-1" aria-hidden="true" onchange={openLog} />
+      <input bind:this={entry} class="sr-only" type="file" accept=".txt,.log" tabindex="-1" aria-hidden="true" onchange={openLog} />
     </div>
   </div>
 

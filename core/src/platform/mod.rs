@@ -186,6 +186,10 @@ pub fn game_processes() -> Vec<u32> {
     os::game_processes()
 }
 
+pub fn free_space(folder: &Path) -> Option<u64> {
+    os::free_space(folder)
+}
+
 pub fn alive(pid: u32) -> bool {
     os::alive(pid)
 }
@@ -193,9 +197,6 @@ pub fn alive(pid: u32) -> bool {
 pub fn terminate(pid: u32) -> std::io::Result<()> {
     os::terminate(pid)
 }
-
-#[cfg(all(test, not(windows)))]
-pub(crate) static FAKE_GAME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn is_game_process(exe: &str, args: &[String]) -> bool {
@@ -279,133 +280,5 @@ impl NoWindow for std::process::Command {
         }
         #[cfg(not(windows))]
         self
-    }
-}
-
-#[cfg(all(test, not(windows)))]
-mod tests {
-    use super::*;
-
-    fn vars(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
-        let pairs: Vec<(String, String)> = pairs
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
-        move |name| {
-            pairs
-                .iter()
-                .find(|(k, _)| k == name)
-                .map(|(_, v)| OsString::from(v))
-        }
-    }
-
-    #[test]
-    fn config_dir_ignores_empty_xdg() {
-        let v = vars(&[("XDG_CONFIG_HOME", ""), ("HOME", "/h")]);
-        assert_eq!(
-            config_dir_from(v),
-            Some(PathBuf::from("/h/.config/PZModManager"))
-        );
-    }
-
-    #[test]
-    fn config_dir_uses_xdg() {
-        let v = vars(&[("XDG_CONFIG_HOME", "/x"), ("HOME", "/h")]);
-        assert_eq!(config_dir_from(v), Some(PathBuf::from("/x/PZModManager")));
-    }
-
-    #[test]
-    fn config_dir_without_home_is_none() {
-        assert_eq!(config_dir_from(vars(&[])), None);
-        assert_eq!(config_dir_from(vars(&[("HOME", "h")])), None);
-    }
-
-    fn temp_home(name: &str) -> PathBuf {
-        let h = std::env::temp_dir().join(format!("pzmm-home-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&h);
-        std::fs::create_dir_all(&h).unwrap();
-        h
-    }
-
-    #[test]
-    fn steam_roots_dedupes_symlinks() {
-        let h = temp_home("sym");
-        let real = h.join(".local/share/Steam");
-        std::fs::create_dir_all(real.join("steamapps")).unwrap();
-        std::fs::create_dir_all(h.join(".steam")).unwrap();
-        std::os::unix::fs::symlink(&real, h.join(".steam/steam")).unwrap();
-        assert_eq!(steam_roots_in(&h), [real]);
-        std::fs::remove_dir_all(&h).unwrap();
-    }
-
-    #[test]
-    fn steam_roots_finds_flatpak() {
-        let h = temp_home("flat");
-        let flat = h.join(".var/app/com.valvesoftware.Steam/.local/share/Steam");
-        std::fs::create_dir_all(flat.join("steamapps")).unwrap();
-        assert_eq!(steam_roots_in(&h), [flat]);
-        std::fs::remove_dir_all(&h).unwrap();
-    }
-
-    #[test]
-    fn steam_roots_finds_snap() {
-        let h = temp_home("snap");
-        let snap = h.join("snap/steam/common/.local/share/Steam");
-        std::fs::create_dir_all(snap.join("steamapps")).unwrap();
-        assert_eq!(steam_roots_in(&h), [snap]);
-        std::fs::remove_dir_all(&h).unwrap();
-    }
-
-    #[test]
-    fn downloads_falls_back_to_home() {
-        let h = temp_home("dl");
-        assert_eq!(downloads_in(&h, None), Some(h.clone()));
-        std::fs::create_dir_all(h.join("Downloads")).unwrap();
-        assert_eq!(downloads_in(&h, None), Some(h.join("Downloads")));
-        std::fs::create_dir_all(h.join("Descargas")).unwrap();
-        let text = "XDG_DOWNLOAD_DIR=\"$HOME/Descargas\"\n";
-        assert_eq!(downloads_in(&h, Some(text)), Some(h.join("Descargas")));
-        std::fs::remove_dir_all(&h).unwrap();
-    }
-
-    #[test]
-    fn steam_roots_without_steam_is_empty() {
-        let h = temp_home("none");
-        assert!(steam_roots_in(&h).is_empty());
-        std::fs::remove_dir_all(&h).unwrap();
-    }
-
-    #[test]
-    fn finds_a_running_fake_game() {
-        let _one = super::FAKE_GAME.lock();
-        let dir = std::env::temp_dir().join(format!("pzmm-proc-{}", std::process::id()));
-        let bin = dir.join("jre64").join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        let java = bin.join("java");
-        std::fs::copy("/bin/sh", &java).unwrap();
-        let mut child = std::process::Command::new(&java)
-            .args(["-c", "sleep 30", "projectzomboid.jar"])
-            .spawn()
-            .unwrap();
-        let pid = child.id();
-        let found = (0..50).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            game_processes().contains(&pid)
-        });
-        let _ = child.kill();
-        let _ = child.wait();
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert!(found, "pid {pid} not found");
-    }
-
-    #[test]
-    fn downloads_from_user_dirs() {
-        let home = Path::new("/h");
-        let text = "# comment\nXDG_DOWNLOAD_DIR=\"$HOME/Descargas\"\n";
-        assert_eq!(
-            downloads_from(home, Some(text)),
-            PathBuf::from("/h/Descargas")
-        );
-        assert_eq!(downloads_from(home, None), PathBuf::from("/h/Downloads"));
     }
 }

@@ -88,7 +88,7 @@
   </div>
   <label class="search">
     <Search size={14} strokeWidth={1.75} />
-    <input class="field" type="search" bind:this={field} bind:value={search} placeholder={t('lib.search')} />
+    <input class="field" type="search" bind:this={field} bind:value={search} placeholder={t('lib.search')} aria-label={t('lib.search')} />
   </label>
   <div class="list">
     {#if error}

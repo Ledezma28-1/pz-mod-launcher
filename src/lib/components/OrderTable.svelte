@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick, untrack } from 'svelte';
   import GripVertical from '@lucide/svelte/icons/grip-vertical';
   import Pin from '@lucide/svelte/icons/pin';
   import CircleX from '@lucide/svelte/icons/circle-x';
@@ -15,16 +16,16 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import Pencil from '@lucide/svelte/icons/pencil';
-  import FolderPlus from '@lucide/svelte/icons/folder-plus';
-  import Layers from '@lucide/svelte/icons/layers';
   import AddMods from './AddMods.svelte';
   import { api, inTauri } from '../api';
+  import OrderMenu from './OrderMenu.svelte';
+  import { HEAD, paintedRows, revealTop, ROW } from '../painted';
+  import { tableOwnsKey } from '../table-keys';
   import { app } from '../state.svelte';
   import { t, kindText, findingCause, findingText } from '../i18n.svelte';
   import { buildItems, checkState, foldedKey, type ViewItem } from '../sections';
   import type { Edge, Finding, Row } from '../types';
 
-  const ROW = 30;
   const MARGIN = 40;
 
   const v = $derived(app.view!);
@@ -115,15 +116,35 @@
 
   let up = $state(0);
   let viewHeight = $state(900);
-  let pending = false;
   function onScroll() {
-    if (pending || !container) return;
-    pending = true;
-    requestAnimationFrame(() => {
-      pending = false;
-      if (container) up = container.scrollTop;
-    });
+    if (container) up = container.scrollTop;
   }
+
+  const keyOf = (it: ViewItem) => (it.type === 'header' ? `#${it.name ?? ''}` : it.row.id);
+  let focused = $state<string | null>(null);
+  const STEP = 5 * ROW;
+  const upStep = $derived(Math.floor(up / STEP) * STEP);
+  const painted = $derived.by(() => {
+    const keep = [position.get(app.selection ?? '') ?? -1, drag?.from ?? -1];
+    if (focused !== null) keep.push(items.findIndex((it) => keyOf(it) === focused));
+    return paintedRows(upStep, viewHeight + STEP, items.length, keep);
+  });
+
+  function reveal(k: number | undefined) {
+    if (!container || k === undefined) return;
+    container.scrollTop = revealTop(k, container.scrollTop, container.clientHeight);
+    onScroll();
+  }
+
+  $effect(() => {
+    const id = app.selection;
+    untrack(() => {
+      const k = id === null ? undefined : position.get(id);
+      if (!container || k === undefined) return;
+      const y = HEAD + k * ROW - container.scrollTop;
+      if (y + ROW <= HEAD || y >= container.clientHeight) reveal(k);
+    });
+  });
   const SEGMENT = 600;
   const from = $derived(Math.floor((up - SEGMENT / 2) / SEGMENT) * SEGMENT);
   const to = $derived(Math.ceil((up + viewHeight + SEGMENT / 2) / SEGMENT) * SEGMENT);
@@ -188,6 +209,12 @@
     anchor = f.id;
   }
 
+  function rowClick(e: MouseEvent) {
+    const id = (e.target as Element).closest<HTMLElement>('.row[data-key]')?.dataset.key;
+    const f = id === undefined ? undefined : visible.find((x) => x.id === id);
+    if (f) select(f, e);
+  }
+
   async function remove(ids: string[]) {
     if (await app.removeMods(ids)) marked = new Set();
   }
@@ -211,14 +238,19 @@
       const target = k + dir;
       if (target < 0 || target > sections.length) return;
       await app.moveMod(f.index, f.index, sectionAt(target));
-      return;
+    } else if (next) {
+      await moveTo(f.index, f.index + dir);
     }
-    if (next) await moveTo(f.index, f.index + dir);
+    reveal(position.get(f.id));
   }
   const firstStep = (f: Row) => f.index === 0 && (!hasSections || secIdx(f.section) === 0);
   const lastStep = (f: Row) => f.index === v.rows.length - 1 && (!hasSections || secIdx(f.section) === sections.length);
 
   let editing = $state<string | null>(null);
+  function takeFocus(field: HTMLInputElement) {
+    field.focus({ preventScroll: true });
+    field.select();
+  }
   let headMenu = $state<string | null>(null);
   let headSelected = $state<string | null>(null);
   let nameError = $state('');
@@ -230,6 +262,8 @@
     if (await app.sectionCreate(name, app.selection)) {
       editing = name;
       nameError = '';
+      await tick();
+      reveal(items.findIndex((it) => keyOf(it) === '#' + name));
     }
   }
 
@@ -288,7 +322,7 @@
     if (!id) return;
     if (it.name !== null && folded.has(it.name)) fold(it.name);
     app.selection = id;
-    requestAnimationFrame(() => document.getElementById(`row-${v.rows.find((r) => r.id === id)?.index}`)?.scrollIntoView({ block: 'nearest' }));
+    requestAnimationFrame(() => reveal(position.get(id)));
   }
 
   async function assignTo(value: string) {
@@ -322,7 +356,7 @@
     }
     app.selection = f.id;
     await moveTo(f.index, to, t('table.moved', { n: f.name, p: to + 1 }));
-    document.getElementById(`row-${to}`)?.scrollIntoView({ block: 'nearest' });
+    reveal(position.get(f.id));
   }
 
   function keySlot(e: KeyboardEvent, f: Row) {
@@ -365,6 +399,7 @@
   }
 
   function keyboard(e: KeyboardEvent) {
+    if (!tableOwnsKey(e.target as Element | null)) return;
     if (e.target instanceof HTMLInputElement && e.target.type !== 'checkbox') return;
     if (filtering && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.altKey) return;
     const list = visible;
@@ -373,7 +408,7 @@
     const go = (k: number) => {
       const f = list[Math.max(0, Math.min(list.length - 1, k))];
       app.selection = f.id;
-      document.getElementById(`row-${f.index}`)?.scrollIntoView({ block: 'nearest' });
+      reveal(position.get(f.id));
     };
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -461,7 +496,7 @@
 
 {#snippet moveSelect()}
   <label class="move-to">
-    <span class="hidden">{t('sections.move_to')}</span>
+    <span class="sr-only">{t('sections.move_to')}</span>
     <select
       class="field"
       disabled={app.taken}
@@ -486,21 +521,12 @@
   </div>
   <label class="search">
     <Search size={14} strokeWidth={1.75} />
-    <input class="field" type="search" bind:value={search} placeholder={t('table.search')} />
+    <input class="field" type="search" bind:value={search} placeholder={t('table.search')} aria-label={t('table.search')} />
   </label>
-  <button class="btn" class:enabled-manual={manual} aria-pressed={manual} title={t('table.manual_help')} onclick={toggleManual}>
-    <ArrowUpDown size={14} strokeWidth={1.75} />{t('table.manual')}
-  </button>
-  <button class="btn" title={t('sections.new_help')} disabled={app.taken} onclick={newSection}>
-    <FolderPlus size={14} strokeWidth={1.75} />{t('sections.new')}
-  </button>
-  {#if !hasSections && v.rows.length > 0}
-    <button class="btn" title={t('sections.from_categories_help')} disabled={app.taken} onclick={() => app.sectionsFromCategories()}>
-      <Layers size={14} strokeWidth={1.75} />{t('sections.from_categories')}
+  {#if manual}
+    <button class="btn enabled-manual" aria-pressed="true" aria-label={t('table.manual')} title={t('table.manual_help')} onclick={toggleManual}>
+      <ArrowUpDown size={14} strokeWidth={1.75} /><span class="manual-text">{t('table.manual')}</span>
     </button>
-  {/if}
-  {#if hasSections && marked.size === 0 && app.selection}
-    {@render moveSelect()}
   {/if}
   <div class="sel" bind:this={boxMenu}>
     <button class="btn" aria-haspopup="menu" aria-expanded={menu} onclick={() => (menu = !menu)}>
@@ -533,6 +559,15 @@
       </div>
     {/if}
   </div>
+  <OrderMenu
+    {manual}
+    {toggleManual}
+    {newSection}
+    {sections}
+    selected={marked.size === 0 ? (app.row?.name ?? null) : null}
+    assign={assignTo}
+    startOpen={query?.get('more') === '1'}
+  />
 </div>
 
 {#if marked.size > 0}
@@ -558,15 +593,16 @@
   aria-activedescendant={app.row ? `row-${app.row.index}` : undefined}
   tabindex="0"
   onkeydown={keyboard}
+  onclick={rowClick}
   onscroll={onScroll}
   bind:clientHeight={viewHeight}
   bind:this={container}
 >
   <div class="header" role="row">
-    <span class="c-margin" role="columnheader"><span class="hidden">{t('table.move')}</span></span>
+    <span class="c-margin" role="columnheader"><span class="sr-only">{t('table.move')}</span></span>
     <span class="c-handle"></span>
     {#if manual}<span class="c-arrows"></span>{/if}
-    <span class="c-enabled" role="columnheader"><span class="hidden">{t('detail.enabled')}</span></span>
+    <span class="c-enabled" role="columnheader"><span class="sr-only">{t('detail.enabled')}</span></span>
     <span class="c-n" role="columnheader">{t('table.n')}</span>
     <span class="c-name" role="columnheader">{t('table.name')}</span>
     <span class="c-kind" role="columnheader">{t('table.kind')}</span>
@@ -579,7 +615,14 @@
   {#if items.length === 0}
     <p class="without-results">{t('table.without_results', { q: search })}</p>
   {:else}
-    <div class="body" bind:this={body} style:height="{items.length * ROW}px">
+    <div
+      class="body"
+      role="presentation"
+      bind:this={body}
+      style:height="{items.length * ROW}px"
+      onfocusin={(e) => (focused = (e.target as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key ?? null)}
+      onfocusout={() => (focused = null)}
+    >
       <svg class="threads" width={MARGIN} height={items.length * ROW} aria-hidden="true">
         {#each strokes.lines as h, k (k)}
           <path d={h.d} style:stroke-dashoffset={h.offset} class:broken={h.broken} class:dependent={h.dependent} />
@@ -592,13 +635,16 @@
         <div class="mark-unpin" style:top="{markY - 1}px"></div>
       {/if}
 
-      {#each items as it, k (it.type === 'header' ? `#${it.name ?? ''}` : it.row.id)}
+      {#each painted as k (keyOf(items[k]))}
+        {@const it = items[k]}
         {#if it.type === 'header'}
           {@const state = checkState(it.rows)}
           {@const problems = it.problems.blocks + it.problems.warning}
           <div
             class="section-row"
             role="row"
+            data-key={keyOf(it)}
+            style:top="{k * ROW}px"
             tabindex="-1"
             class:none={it.name === null}
             class:chosen={headSelected === it.name && it.name !== null}
@@ -655,16 +701,14 @@
               {#if editing !== null && editing === it.name}
                 {@const old = editing}
                 <span class="name-edit">
-                  <!-- svelte-ignore a11y_autofocus -->
                   <input
                     class="field head-name"
                     value={old}
                     maxlength="60"
-                    autofocus
+                    use:takeFocus
                     aria-label={t('sections.name')}
                     aria-invalid={nameError !== ''}
                     onclick={(e) => e.stopPropagation()}
-                    onfocus={(e) => e.currentTarget.select()}
                     onkeydown={(e) => keyName(e, old)}
                     onblur={(e) => saveName(old, e.currentTarget)}
                   />
@@ -781,6 +825,8 @@
           id="row-{f.index}"
           class="row"
           role="row"
+          data-key={f.id}
+          style:top="{k * ROW}px"
           tabindex="-1"
           aria-selected={app.selection === f.id}
           aria-rowindex={f.index + 1}
@@ -788,8 +834,6 @@
           class:marked={marked.has(f.id)}
           class:inactive={!f.enabled}
           class:dragged={drag?.from === k && !drag?.section}
-          onclick={(e) => select(f, e)}
-          onkeydown={() => {}}
         >
           <span class="c-margin">
             {#if unmet.has(f.id)}<span class="notch" title={t('sev.blocks')}></span>{/if}
@@ -907,10 +951,10 @@
 
 <style>
   .bar {
+    container-type: inline-size;
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 6px 8px;
+    gap: 8px;
     padding: 8px 16px;
     border-bottom: 1px solid var(--line);
     background: var(--ground);
@@ -919,8 +963,9 @@
     position: relative;
     display: flex;
     align-items: center;
-    flex: 0 1 260px;
-    min-width: 120px;
+    flex: 1 1 150px;
+    min-width: 150px;
+    max-width: 420px;
   }
   .search :global(svg) {
     position: absolute;
@@ -949,7 +994,7 @@
   }
   .manual .header,
   .manual .row {
-    grid-template-columns: 40px 18px 46px 28px 56px minmax(220px, 1fr) 72px 84px 88px 164px 32px;
+    grid-template-columns: 40px 18px 46px 28px 56px minmax(150px, 1fr) 72px 84px 88px 164px 32px;
   }
   @container (max-width: 780px) {
     .header,
@@ -958,7 +1003,7 @@
     }
     .manual .header,
     .manual .row {
-      grid-template-columns: 40px 18px 46px 28px 52px minmax(130px, 1fr) 56px 60px 0 132px 32px;
+      grid-template-columns: 40px 18px 46px 28px 52px minmax(120px, 1fr) 56px 60px 0 132px 32px;
     }
     .c-source {
       visibility: hidden;
@@ -975,7 +1020,7 @@
     }
     .manual .header,
     .manual .row {
-      grid-template-columns: 36px 18px 42px 28px 48px minmax(110px, 1fr) 52px 0 0 124px 28px;
+      grid-template-columns: 36px 18px 42px 28px 48px minmax(96px, 1fr) 52px 0 0 124px 28px;
     }
     .c-version {
       visibility: hidden;
@@ -997,10 +1042,11 @@
     position: relative;
   }
   .row {
-    position: relative;
+    position: absolute;
+    left: 0;
+    right: 0;
     height: 30px;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 30px;
+    contain: paint;
     border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
     cursor: default;
     transition: background var(--dur) var(--ease);
@@ -1056,6 +1102,7 @@
     flex: 1;
   }
   .batch strong {
+    white-space: nowrap;
     margin-right: 4px;
     font-weight: 600;
   }
@@ -1222,6 +1269,16 @@
     background: var(--accent);
     z-index: 3;
   }
+  @container (max-width: 700px) {
+    .manual-text {
+      display: none;
+    }
+  }
+  @container (max-width: 520px) {
+    .search {
+      min-width: 80px;
+    }
+  }
   .enabled-manual {
     border-color: var(--accent);
     color: var(--accent);
@@ -1343,7 +1400,9 @@
     color: var(--ink-2);
   }
   .section-row {
-    position: relative;
+    position: absolute;
+    left: 0;
+    right: 0;
     display: grid;
     grid-template-columns: 40px 18px 28px minmax(0, 1fr) auto;
     align-items: center;
@@ -1357,7 +1416,7 @@
     background: color-mix(in srgb, var(--surface-2) 50%, var(--surface));
   }
   .section-row.chosen {
-    box-shadow: inset 2px 0 0 var(--accent);
+    background: var(--accent-soft);
   }
   .section-row.dragged {
     background: var(--accent-soft-2);

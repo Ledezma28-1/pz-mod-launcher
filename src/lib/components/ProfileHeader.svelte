@@ -1,13 +1,14 @@
 <script lang="ts">
   import { arrows, overflow } from '../keys';
   import Play from '@lucide/svelte/icons/play';
+  import PanelRight from '@lucide/svelte/icons/panel-right';
   import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
   import CircleX from '@lucide/svelte/icons/circle-x';
   import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
   import Check from '@lucide/svelte/icons/check';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import StopButton from './StopButton.svelte';
-  import { message } from '../api';
+  import { api, message } from '../api';
   import { app, isProblem, type Tab } from '../state.svelte';
   import { t } from '../i18n.svelte';
   import { blockedMods } from '../conflict-groups';
@@ -23,20 +24,21 @@
     }
   }
 
-  const tabs: { id: Tab; key: Parameters<typeof t>[0] }[] = [
-    { id: 'order', key: 'profile.tab.order' },
+  const tabs: { id: Tab; key: Parameters<typeof t>[0]; short?: Parameters<typeof t>[0] }[] = [
+    { id: 'order', key: 'profile.tab.order', short: 'profile.tab.order_short' },
     { id: 'conflicts', key: 'profile.tab.conflicts' },
     { id: 'maps', key: 'profile.tab.maps' },
     { id: 'export', key: 'profile.tab.export' },
     { id: 'sandbox', key: 'profile.tab.sandbox' },
     { id: 'console', key: 'profile.tab.console' },
     { id: 'performance', key: 'profile.tab.performance' },
-    { id: 'settings', key: 'profile.tab.settings' },
+    { id: 'settings', key: 'profile.tab.settings', short: 'profile.tab.settings_short' },
   ];
 
   const consoleErrors = $derived(app.errors.profile === v.id ? app.errors.list.filter(isProblem).length : 0);
 
-  const playing = $derived(app.starting || (app.session && !app.session.finished && app.session.profile === v.id));
+  const playing = $derived(app.starting || (app.session && !app.session.finished && app.session.profile === v.id) || app.trial?.origin === v.id);
+  const copying = $derived(app.trial?.origin === v.id && app.trial.phase.kind === 'copying' ? app.trial.phase : null);
 </script>
 
 <header class="header">
@@ -62,12 +64,25 @@
     </div>
 
     <div class="actions">
+      {#if app.narrow && app.hasPanel}
+        <button class="btn" aria-pressed={app.showDetail} onclick={() => (app.showDetail = !app.showDetail)}>
+          <PanelRight size={15} strokeWidth={1.75} />{t('detail.title')}
+        </button>
+      {/if}
       <button class="btn" onclick={sort} disabled={app.taken || v.rows.length === 0}>
         <ArrowUpDown size={15} strokeWidth={1.75} />{t('profile.sort')}
       </button>
-      {#if playing}
+      {#if copying}
+        <div class="session num" role="status">
+          <LoaderCircle size={15} strokeWidth={2} class="rotates" />
+          <span>{t('perf.trial_copying', { n: copying.total ? Math.floor((copying.done / copying.total) * 100) : 0 })}</span>
+        </div>
+        <button class="btn" onclick={() => void api.trialCancel()}>{t('common.cancel')}</button>
+      {:else if playing}
         <div class="session" role="status">
-          {#if app.session && !app.session.loading}
+          {#if app.trial?.origin === v.id}
+            <span class="trial" title={app.trial.mod_id}>{t('perf.trial_playing', { m: app.trial.mod_id })}</span>
+          {:else if app.session && !app.session.loading}
             <span>{t('session.running')}</span>
           {:else}
             <LoaderCircle size={15} strokeWidth={2} class="rotates" />
@@ -85,8 +100,8 @@
 
   <div class="tabs" role="tablist" aria-label={t('profile.tabs')} use:arrows={'tab'} use:overflow>
     {#each tabs as p (p.id)}
-      <button role="tab" class="tab" aria-selected={app.tab === p.id} tabindex={app.tab === p.id ? 0 : -1} onclick={() => (app.tab = p.id)}>
-        {t(p.key)}
+      <button role="tab" class="tab" id="tab-{p.id}" aria-controls="profile-panel" title={p.short ? t(p.key) : undefined} aria-label={p.short ? t(p.key) : undefined} aria-selected={app.tab === p.id} tabindex={app.tab === p.id ? 0 : -1} onclick={() => (app.tab = p.id)}>
+        {t(p.short ?? p.key)}
         {#if p.id === 'console' && consoleErrors > 0}
           <span class="counter num red" title={t('console.n_errors', { n: consoleErrors })}>{consoleErrors}</span>
         {/if}
@@ -176,6 +191,12 @@
     color: var(--accent);
     font-size: var(--t-s);
     font-weight: 500;
+  }
+  .trial {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .session :global(.rotates) {
     animation: rotate 900ms linear infinite;

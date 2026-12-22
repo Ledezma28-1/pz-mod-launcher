@@ -628,11 +628,11 @@ function demoMaps() {
 
 const updateDemo = new URLSearchParams(location.search).get('update');
 function updateStatusDemo(): UpdateStatus {
-  if (!updateDemo) return { version: null, phase: { kind: 'none' }, important: false, reason: null };
+  if (!updateDemo) return { version: null, phase: { kind: 'none' }, important: false, reason: null, failed_install: null };
   const phase: UpdateStatus['phase'] =
     updateDemo === 'downloading' ? { kind: 'downloading', done: 6_300_000, total: 14_000_000 } : updateDemo === 'failed' ? { kind: 'failed' } : updateDemo === 'available' ? { kind: 'available' } : { kind: 'ready' };
   const reason = updateDemo === 'deb' ? 'not_appimage' : updateDemo === 'game' ? 'game_open' : null;
-  return { version: '0.7.1', phase, important: updateDemo === 'important', reason };
+  return { version: '0.7.1', phase, important: updateDemo === 'important', reason, failed_install: updateDemo === 'not_installed' ? '0.7.1' : null };
 }
 
 export const demoReleases: ReleaseNote[] = [
@@ -978,7 +978,7 @@ export async function demo<T>(cmd: string, args: Record<string, unknown>): Promi
       return r(
         ['off', 'none'].includes(meterParam())
           ? []
-          : demoMeasurements().map((m) => ({ at: m.at, meter: m.view.meter, precise: m.view.precise, elapsed_s: m.view.elapsed_s, played_s: m.view.played_s, fps: m.view.summary.fps, mods_loaded_s: m.mods_loaded_s, without: m.without, jfr: m.jfr })),
+          : demoMeasurements().map((m) => ({ at: m.at, meter: m.view.meter, precise: m.view.precise, elapsed_s: m.view.elapsed_s, played_s: m.view.played_s, fps: m.view.summary.fps, mods_loaded_s: m.mods_loaded_s, without: m.without, jfr: m.jfr && { heap_peak_mb: Math.max(...m.jfr.heap_used_mb.map((p) => p[1])), heap_max_mb: m.jfr.heap_max_mb, gc_count: m.jfr.gc_count, gc_pause_ms_total: m.jfr.gc_pause_ms_total, gc_pause_ms_max: m.jfr.gc_pause_ms_max, has_cpu: m.jfr.cpu_process.length > 0 } })),
       );
     case 'compare_measurements': {
       const [a, b] = demoMeasurements();
@@ -993,6 +993,10 @@ export async function demo<T>(cmd: string, args: Record<string, unknown>): Promi
     }
     case 'launch_without':
       return r(4243);
+    case 'library_count':
+      return r(library.length);
+    case 'trial_info':
+      return r({ save_bytes: 1_288_490_189, enough_space: new URLSearchParams(location.search).get('trial') !== 'nospace', baseline: 1 });
     case 'probe_report':
       return r(new URLSearchParams(location.search).get('probe') ? { phase: 'start', total: 182, mismatches: [] } : null);
     case 'workshop_waiting':
@@ -1284,13 +1288,17 @@ function demoMeter(seconds = 754): MeterView {
   };
 }
 
+const demoStart = Math.floor(Date.now() / 1000);
+
 function demoMeasurements(): Measurement[] {
-  const now = Math.floor(Date.now() / 1000);
+  const now = demoStart;
   const a = demoMeter();
+  const without = new URLSearchParams(location.search).get('trial') === 'ended' ? 'TrueActions' : null;
+  if (without) a.mods = a.mods.filter((m) => m.id !== without);
   const b = demoMeter(612);
   b.mods = b.mods.map((m) => (m.id === 'TrueActions' ? { ...m, ns: m.ns * 1.4 } : m));
   return [
-    { at: now - 3600, view: a, jfr: { heap_used_mb: [[0, 1800], [600, 3100]], heap_max_mb: 8192, gc_count: 312, gc_pause_ms_total: 2140, gc_pause_ms_max: 38, cpu_process: [], cpu_machine: [] }, mods_loaded_s: 48, without: null },
+    { at: now - 3600, view: a, jfr: { heap_used_mb: [[0, 1800], [600, 3100]], heap_max_mb: 8192, gc_count: 312, gc_pause_ms_total: 2140, gc_pause_ms_max: 38, cpu_process: [], cpu_machine: [] }, mods_loaded_s: 48, without },
     { at: now - 90_000, view: b, jfr: null, mods_loaded_s: 51, without: null },
   ];
 }

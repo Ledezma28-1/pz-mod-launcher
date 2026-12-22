@@ -7,7 +7,16 @@
     yes,
     onyes,
     button,
-  }: { text: string; yes: string; onyes: () => unknown; button: Snippet<[(e?: Event) => void]> } = $props();
+    danger = true,
+    blocked = false,
+  }: {
+    text: string;
+    yes: string;
+    onyes: () => unknown;
+    button: Snippet<[(e?: Event) => void]>;
+    danger?: boolean;
+    blocked?: boolean;
+  } = $props();
 
   let open = $state(false);
   let anchor: HTMLSpanElement | undefined = $state();
@@ -94,7 +103,7 @@
     <p>{text}</p>
     <div class="actions">
       <button class="btn" type="button" bind:this={cancel} onclick={close}>{t('common.cancel')}</button>
-      <button class="btn danger strong" type="button" onclick={accept}>{yes}</button>
+      <button class="btn" class:danger class:strong={danger} type="button" disabled={blocked} onclick={accept}>{yes}</button>
     </div>
   </div>
 {/if}

@@ -5,6 +5,7 @@
   import Share2 from '@lucide/svelte/icons/share-2';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import { api, message } from '../api';
+  import { copyText } from '../clipboard';
   import { app } from '../state.svelte';
   import { t } from '../i18n.svelte';
   import type { Export } from '../types';
@@ -49,12 +50,8 @@
   const folderOf = (r: string) => r.slice(0, Math.max(r.lastIndexOf('\\'), r.lastIndexOf('/')));
 
   async function copy(text: string, what: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      app.notify(t('export.copied', { q: what }));
-    } catch {
-      app.notify(t('export.not_copied'), 'error');
-    }
+    if (await copyText(text)) app.notify(t('export.copied', { q: what }));
+    else app.notify(t('common.not_copied'), 'error');
   }
 
   const table = () =>

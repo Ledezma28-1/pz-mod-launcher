@@ -15,6 +15,7 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import { onSandboxProgress, api, message } from '../api';
+  import { copyText } from '../clipboard';
   import { app } from '../state.svelte';
   import { i18n, t } from '../i18n.svelte';
   import { unsaved, withDefaults, type Values } from '../sandbox-draft';
@@ -44,10 +45,10 @@
     menuCopy = false;
     try {
       const x = await api.sandboxTexts(id, i18n.language, $state.snapshot(sandbox), $state.snapshot(server));
-      await navigator.clipboard.writeText(x[what]);
-      app.notify(t('sb.copied', { q: t(`sb.copy.${what}`), n: x[what].split('\n').length - 1 }));
+      if (await copyText(x[what])) app.notify(t('sb.copied', { q: t(`sb.copy.${what}`), n: x[what].split('\n').length - 1 }));
+      else app.notify(t('common.not_copied'), 'error');
     } catch (e) {
-      app.notify(e instanceof Error || typeof e === 'string' ? message(e) : t('sb.not_copied'), 'error');
+      app.notify(message(e), 'error');
     }
   }
 
@@ -323,7 +324,7 @@
       </label>
       <label class="search">
         <Search size={14} strokeWidth={1.75} />
-        <input class="field" type="search" bind:value={search} placeholder={t('sb.search')} />
+        <input class="field" type="search" bind:value={search} placeholder={t('sb.search')} aria-label={t('sb.search')} />
       </label>
       <label class="checkbox"><input type="checkbox" bind:checked={onlyChanged} />{t('sb.only_changed')}</label>
       <div class="copy" bind:this={boxCopy}>

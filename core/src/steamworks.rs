@@ -63,7 +63,6 @@ mod off {
     use super::Details;
     use std::mem::offset_of;
     pub const ID: usize = offset_of!(Details, id);
-    pub const RESULT: usize = offset_of!(Details, result);
     pub const KIND: usize = offset_of!(Details, kind);
     pub const TITLE: (usize, usize) = (offset_of!(Details, title), 129);
     pub const DESCRIPTION: (usize, usize) = (offset_of!(Details, description), 8000);
@@ -747,7 +746,6 @@ fn text(buf: &[u8], (from, len): (usize, usize)) -> String {
 
 fn read_details(b: &[u8]) -> Item {
     let u32_ = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().expect("4 bytes"));
-    let _ = i32::from_le_bytes(b[off::RESULT..off::RESULT + 4].try_into().expect("4"));
     Item {
         id: u64::from_le_bytes(b[off::ID..off::ID + 8].try_into().expect("8 bytes")),
         title: text(b, off::TITLE),

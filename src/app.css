@@ -223,6 +223,7 @@
   --shell-ink-2: #a9ad96;
   --shell-line: #40463a;
   --shell-ok: #9cc28f;
+  --shell-danger: #f5a59c;
   --ground: #e6e6d6;
   --surface: #f6f6ec;
   --surface-2: #dfdfcc;
@@ -448,15 +449,6 @@ code,
 
 .num {
   font-variant-numeric: tabular-nums;
-}
-
-.hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 
 .btn {

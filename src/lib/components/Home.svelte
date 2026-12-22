@@ -17,7 +17,8 @@
   import StopButton from './StopButton.svelte';
   import UpdateNotices from './UpdateNotices.svelte';
   import { api, message } from '../api';
-  import { app, readText } from '../state.svelte';
+  import { app } from '../state.svelte';
+  import { readText } from '../stored';
   import { i18n, t } from '../i18n.svelte';
   import { detailsCache, image, steam } from '../steam.svelte';
   import { still } from '../still';
@@ -28,7 +29,7 @@
   let nMods = $state<number | null>(null);
   $effect(() => {
     void app.versionMods;
-    api.library().then((l) => (nMods = l.length)).catch(() => {});
+    api.libraryCount().then((n) => (nMods = n)).catch(() => {});
   });
 
   const firstTime = $derived(app.profiles.length === 0);

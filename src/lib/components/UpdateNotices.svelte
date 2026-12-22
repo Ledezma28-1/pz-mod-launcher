@@ -35,6 +35,18 @@
     void app.installUpdate();
   }
 
+  let retrying = $state(false);
+  async function retry() {
+    if (app.unsavedSandbox && !unsavedAsk) {
+      unsavedAsk = true;
+      return;
+    }
+    unsavedAsk = false;
+    retrying = true;
+    await app.retryUpdate();
+    retrying = false;
+  }
+
   const lang = $derived(i18n.language === 'en' ? 'en' : 'es');
 
   function lines(body: string): { item: boolean; text: string }[] {
@@ -77,7 +89,21 @@
   {/if}
 {/snippet}
 
-{#if app.updatePanel && app.updateStatus?.version}
+{#if app.failedUpdate && !app.updatePanel}
+  {@const v = app.failedUpdate}
+  <section class="notice failed" aria-labelledby="failed-t">
+    <div class="head">
+      <TriangleAlert size={16} strokeWidth={2} />
+      <h2 id="failed-t">{t('update.not_installed', { v, a: __VERSION__ })}</h2>
+    </div>
+    {#if unsavedAsk}<p class="warn">{t('update.panel.unsaved')}</p>{/if}
+    <div class="actions">
+      <button class="btn" disabled={retrying || app.updateStatus?.reason === 'game_open'} onclick={retry}>{unsavedAsk ? t('update.panel.unsaved_go') : t('update.retry')}</button>
+      <button class="btn subtle" onclick={() => open(releaseUrl(v))}>{t('update.download_it')}<ExternalLink size={13} strokeWidth={1.75} /></button>
+      {#if app.updateStatus?.reason === 'game_open'}<span class="muted">{t('update.panel.reason.game_open')}</span>{/if}
+    </div>
+  </section>
+{:else if app.updatePanel && app.updateStatus?.version}
   {@const s = app.updateStatus}
   {@const important = app.updateImportant}
   {@const v = s.version!}
@@ -158,6 +184,9 @@
   }
   .notice.important {
     border-color: var(--danger);
+  }
+  .notice.failed .head :global(svg) {
+    color: var(--warn);
   }
   .notice.important .head :global(svg),
   .strong {

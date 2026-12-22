@@ -122,7 +122,7 @@
         <span>{t(s.key)}</span>
         {#if s.id === 'zb' && app.environment?.zb.warning}
           <span class="warning" title={message(app.environment.zb.warning)}><TriangleAlert size={14} strokeWidth={2} /></span>
-          <span class="hidden">{t('nav.zb_warning', { a: message(app.environment.zb.warning) })}</span>
+          <span class="sr-only">{t('nav.zb_warning', { a: message(app.environment.zb.warning) })}</span>
         {/if}
       </button>
     {/each}

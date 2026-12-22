@@ -41,6 +41,13 @@ export type ReleaseNote = { version: string; date: string | null; body: string }
 
 const HEADINGS = { en: 'English', es: 'Español' } as const;
 
+export const needsRefetch = (releases: ReleaseNote[] | null, version: string) => !releases?.some((r) => r.version === version);
+
+type Moment = { profile: string; finished: boolean };
+
+export const updateMoment = (prev: Moment | null, next: Moment) =>
+  !prev || prev.profile !== next.profile || prev.finished !== next.finished;
+
 function section(body: string, heading: string): string {
   const lines = body.replace(/\r\n/g, '\n').split('\n');
   const at = lines.findIndex((l) => l.trim() === `## ${heading}`);

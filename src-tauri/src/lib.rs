@@ -1,9 +1,14 @@
+mod commands_sandbox;
+mod commands_update;
+mod commands_workshop;
 mod dto;
 mod logging;
 mod maps_view;
+mod update_store;
 mod updater;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -130,33 +135,6 @@ fn settings_set(app: AppHandle, s: AppSettings) -> R<()> {
     app_settings::write(&settings_file()?, &s).map_err(err)?;
     *current = s;
     Ok(())
-}
-
-#[tauri::command]
-async fn update_check(app: AppHandle, manual: bool) -> R<updater::UpdateStatus> {
-    let (mode, open) = {
-        let e = app.state::<AppState>();
-        let mode = lock(&e.settings).update_mode;
-        (mode, game_open(&e))
-    };
-    updater::check(app, mode, manual, open).await
-}
-
-#[tauri::command]
-async fn update_install(app: AppHandle) -> R<()> {
-    let open = game_open(&app.state::<AppState>());
-    updater::install(app, open).await
-}
-
-#[tauri::command]
-fn update_status(app: AppHandle) -> updater::UpdateStatus {
-    let open = game_open(&app.state::<AppState>());
-    updater::status(&app, open)
-}
-
-#[tauri::command]
-fn update_unsaved(app: AppHandle, unsaved: bool) {
-    updater::set_unsaved(&app, unsaved);
 }
 
 fn backups_folder() -> R<PathBuf> {
@@ -1343,22 +1321,8 @@ async fn library(app: AppHandle) -> R<Vec<LibraryMod>> {
 }
 
 #[tauri::command]
-async fn workshop_waiting(app: AppHandle) -> R<Vec<u64>> {
-    in_thread(move || {
-        let e = app.state::<AppState>();
-        let j = game(&e)?;
-        let Some(b) = j.library.as_ref() else {
-            return Ok(Vec::new());
-        };
-        let content = steam::workshop_content_folder(b, PZ_APP_ID);
-        Ok(steam::read_workshop_state(b, PZ_APP_ID)
-            .map(|w| w.pending_ids())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|id| !content.join(id.to_string()).is_dir())
-            .collect())
-    })
-    .await
+async fn library_count(app: AppHandle) -> R<usize> {
+    in_thread(move || Ok(visible_mods(&app.state::<AppState>(), false)?.len())).await
 }
 
 fn changed_mods(app: &AppHandle) {
@@ -1523,45 +1487,173 @@ fn compare_measurements(
 }
 
 #[tauri::command]
-async fn launch_without(app: AppHandle, id: String, mod_id: String, name: String) -> R<u32> {
-    let temp = in_thread(move || {
-        let a = store()?;
-        let origin = a.load(&id).map_err(err)?;
-        if origin.launch.meter.is_none() {
-            return Err("este perfil no tiene el medidor encendido".to_string());
+async fn launch_without(
+    app: AppHandle,
+    id: String,
+    mod_id: String,
+    name: String,
+) -> R<Option<u32>> {
+    if TRYING.swap(true, Ordering::SeqCst) {
+        return Err("ya hay una prueba en marcha".into());
+    }
+    TRIAL_CANCEL.store(false, Ordering::SeqCst);
+    let tell = {
+        let (app, origin, mod_id) = (app.clone(), id.clone(), mod_id.clone());
+        move |phase| emit_trial(&app, &origin, &mod_id, phase)
+    };
+    let started = {
+        let (app, copying) = (app.clone(), tell.clone());
+        let handle = app.clone();
+        match in_thread(move || copy_without(&handle, &id, &mod_id, &name, &copying)).await {
+            Ok(Some(temp)) => {
+                tell(TrialPhase::Playing);
+                let r = launch(app, temp.clone()).await;
+                if r.is_err()
+                    && let Ok(a) = store()
+                {
+                    let _ = trash::delete(a.folder(&temp));
+                }
+                r.map(Some)
+            }
+            Ok(None) => Ok(None),
+            Err(e) => Err(e),
         }
-        let temp = duplicate_profile(&id, &name)?;
-        let undo = |e: String| {
-            let _ = trash::delete(a.folder(&temp.id));
-            e
-        };
-        let mut q = pzmm_core::measurements::without_mod(&origin, &mod_id);
-        q.id = temp.id.clone();
-        q.name = temp.name.clone();
-        a.save(&q).map_err(err).map_err(undo)?;
-        let marker = serde_json::to_string(&(id.clone(), mod_id.clone())).map_err(err)?;
-        profiles::write_atomic(&a.folder(&temp.id).join(WITHOUT_FILE), &marker)
-            .map_err(err)
-            .map_err(undo)?;
-        if let Some(save) = newest_save(&a.cache(&id)) {
-            let rel = save.strip_prefix(a.cache(&id)).map_err(err).map_err(undo)?;
-            copy_folder(&save, &a.cache(&temp.id).join(rel))
-                .map_err(err)
-                .map_err(undo)?;
-            pzmm_core::saves::remove_everywhere(&a.cache(&temp.id), &mod_id)
-                .map_err(err)
-                .map_err(undo)?;
-        }
-        Ok(temp.id)
-    })
-    .await?;
-    let started = launch(app, temp.clone()).await;
-    if started.is_err()
-        && let Ok(a) = store()
-    {
-        let _ = trash::delete(a.folder(&temp));
+    };
+    TRYING.store(false, Ordering::SeqCst);
+    if !matches!(started, Ok(Some(_))) {
+        tell(TrialPhase::Ended {
+            at: None,
+            baseline: None,
+        });
     }
     started
+}
+
+static TRYING: AtomicBool = AtomicBool::new(false);
+static TRIAL_CANCEL: AtomicBool = AtomicBool::new(false);
+const TRIAL_MARGIN: u64 = 200 * 1024 * 1024;
+
+#[derive(Clone, serde::Serialize)]
+struct Trial {
+    origin: String,
+    mod_id: String,
+    phase: TrialPhase,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum TrialPhase {
+    Copying {
+        done: u64,
+        total: u64,
+    },
+    Playing,
+    Ended {
+        at: Option<u64>,
+        baseline: Option<u64>,
+    },
+}
+
+fn emit_trial(app: &AppHandle, origin: &str, mod_id: &str, phase: TrialPhase) {
+    let _ = app.emit(
+        "trial",
+        &Trial {
+            origin: origin.to_string(),
+            mod_id: mod_id.to_string(),
+            phase,
+        },
+    );
+}
+
+#[derive(serde::Serialize)]
+struct TrialInfo {
+    save_bytes: u64,
+    enough_space: bool,
+    baseline: Option<u64>,
+}
+
+fn enough_space(folder: &std::path::Path, bytes: u64) -> bool {
+    pzmm_core::platform::free_space(folder).is_none_or(|free| free >= bytes + TRIAL_MARGIN)
+}
+
+#[tauri::command]
+async fn trial_info(id: String) -> R<TrialInfo> {
+    in_thread(move || {
+        let a = store()?;
+        let cache = a.cache(&id);
+        let save_bytes = newest_save(&cache).map_or(0, |s| pzmm_core::trial::folder_size(&s));
+        Ok(TrialInfo {
+            save_bytes,
+            enough_space: save_bytes == 0 || enough_space(&cache, save_bytes),
+            baseline: pzmm_core::measurements::baseline(&a.folder(&id)),
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+fn trial_cancel() {
+    TRIAL_CANCEL.store(true, Ordering::SeqCst);
+}
+
+fn copy_without(
+    app: &AppHandle,
+    id: &str,
+    mod_id: &str,
+    name: &str,
+    tell: &dyn Fn(TrialPhase),
+) -> R<Option<String>> {
+    let a = store()?;
+    let origin = a.load(id).map_err(err)?;
+    if origin.launch.meter.is_none() {
+        return Err("este perfil no tiene el medidor encendido".to_string());
+    }
+    if lock(&app.state::<AppState>().session).is_some()
+        || starting_profile().is_some()
+        || !pzmm_core::platform::game_processes().is_empty()
+    {
+        return Err("el juego ya está abierto".into());
+    }
+    let cache = a.cache(id);
+    let save = newest_save(&cache);
+    let total = save.as_deref().map_or(0, pzmm_core::trial::folder_size);
+    if save.is_some() && !enough_space(&cache, total) {
+        return Err("no hay sitio en el disco para copiar la partida".into());
+    }
+    tell(TrialPhase::Copying { done: 0, total });
+    let temp = duplicate_profile(id, name)?;
+    let fill = || -> R<bool> {
+        let mut q = pzmm_core::measurements::without_mod(&origin, mod_id);
+        q.id = temp.id.clone();
+        q.name = temp.name.clone();
+        a.save(&q).map_err(err)?;
+        let marker = serde_json::to_string(&(id, mod_id)).map_err(err)?;
+        profiles::write_atomic(&a.folder(&temp.id).join(WITHOUT_FILE), &marker).map_err(err)?;
+        if let Some(save) = &save {
+            let to = a
+                .cache(&temp.id)
+                .join(save.strip_prefix(&cache).map_err(err)?);
+            let mut told = Instant::now();
+            let whole = pzmm_core::trial::copy_with(save, &to, &mut |done| {
+                if told.elapsed() >= Duration::from_millis(100) {
+                    told = Instant::now();
+                    tell(TrialPhase::Copying { done, total });
+                }
+                !TRIAL_CANCEL.load(Ordering::SeqCst)
+            })
+            .map_err(err)?;
+            if !whole {
+                return Ok(false);
+            }
+            pzmm_core::saves::remove_everywhere(&a.cache(&temp.id), mod_id).map_err(err)?;
+        }
+        Ok(!TRIAL_CANCEL.load(Ordering::SeqCst))
+    };
+    let filled = fill();
+    if !matches!(filled, Ok(true)) {
+        let _ = trash::delete(a.folder(&temp.id));
+    }
+    Ok(filled?.then_some(temp.id))
 }
 
 fn newest_save(cache: &std::path::Path) -> Option<PathBuf> {
@@ -1938,13 +2030,25 @@ fn watch(
                     .map_err(|e| logging::error(&format!("diagnosis: {e}")))
                     .ok();
             }
+            let trial = measure.as_ref().and_then(|(_, _, without)| without.clone());
             if let Some((id, cache, without)) = measure
-                && let Err(e) = finish_measurement(&app, &id, &cache, without, mods_loaded)
+                && let Err(e) = finish_measurement(&app, &id, &cache, &without, mods_loaded)
             {
                 logging::error(&format!("meter: {e}"));
             }
             window_on_play(&app, false);
             let _ = app.emit("session", &state);
+            if let Some((origin, mod_id)) = trial {
+                let since = unix_now().saturating_sub(state.seconds);
+                let dir = store().ok().map(|a| a.folder(&origin));
+                let phase = TrialPhase::Ended {
+                    at: dir
+                        .as_deref()
+                        .and_then(|d| pzmm_core::measurements::newest_without(d, &mod_id, since)),
+                    baseline: dir.as_deref().and_then(pzmm_core::measurements::baseline),
+                };
+                emit_trial(&app, &origin, &mod_id, phase);
+            }
             return;
         }
     });
@@ -1990,6 +2094,16 @@ const WITHOUT_FILE: &str = "sin-mod.json";
 fn read_without(profile_dir: &std::path::Path) -> Option<(String, String)> {
     let t = std::fs::read_to_string(profile_dir.join(WITHOUT_FILE)).ok()?;
     serde_json::from_str(&t).ok()
+}
+
+fn cut_trials(profiles: &std::path::Path) -> Vec<PathBuf> {
+    std::fs::read_dir(profiles)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.join(WITHOUT_FILE).is_file())
+        .collect()
 }
 
 fn meter_view(
@@ -2040,6 +2154,12 @@ fn live_meter(
     Some(view)
 }
 
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 fn save_measurement(
     app: &AppHandle,
     id: &str,
@@ -2057,9 +2177,7 @@ fn save_measurement(
         None => (id.to_string(), None),
     };
     let m = pzmm_core::measurements::Measurement {
-        at: SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs()),
+        at: unix_now(),
         view,
         jfr,
         mods_loaded_s: mods_loaded,
@@ -2074,7 +2192,7 @@ fn finish_measurement(
     app: &AppHandle,
     id: &str,
     cache: &std::path::Path,
-    without: Option<(String, String)>,
+    without: &Option<(String, String)>,
     mods_loaded: Option<f64>,
 ) -> R<()> {
     struct Temporary(Option<PathBuf>);
@@ -2101,7 +2219,7 @@ fn finish_measurement(
         logging::info("meter: no report in this session");
         return Ok(());
     };
-    save_measurement(app, id, view, jfr, mods_loaded, &without)
+    save_measurement(app, id, view, jfr, mods_loaded, without)
 }
 
 struct Ended {
@@ -2239,7 +2357,6 @@ fn finish_attribution(
     mut issues: Vec<pzmm_core::console::Issue>,
 ) {
     use pzmm_core::console::Kind;
-    use std::sync::atomic::{AtomicBool, Ordering};
     static RUNNING: AtomicBool = AtomicBool::new(false);
     let pending = issues
         .iter()
@@ -2988,204 +3105,10 @@ async fn backup_restore(app: AppHandle, name: String) -> R<usize> {
             .map_err(err)?;
         let n = backups::restore(&copy, &j.folder, None).map_err(err)?;
         *lock(&e.game) = None;
+        lock(&e.counts).clear();
         Ok(n)
     })
     .await
-}
-
-const STEAM_IDLE: Duration = Duration::from_secs(60);
-
-fn steam_idle(e: &AppState) -> Duration {
-    match e.steam_idle.load(std::sync::atomic::Ordering::Relaxed) {
-        0 => STEAM_IDLE,
-        s => Duration::from_secs(s),
-    }
-}
-
-#[tauri::command]
-fn workshop_idle(state: State<AppState>, seconds: u64) {
-    state.steam_idle.store(
-        seconds.clamp(10, 1800),
-        std::sync::atomic::Ordering::Relaxed,
-    );
-}
-
-fn with_steam<T>(app: &AppHandle, f: impl FnOnce(&mut Steamworks) -> R<T>) -> R<T> {
-    let e = app.state::<AppState>();
-    if game_open(&e) {
-        return Err("cierra el juego para usar el Workshop desde aquí".into());
-    }
-    let j = game(&e)?;
-    let mut g = lock(&e.steam);
-    if g.is_none() {
-        *g = Some((Steamworks::start(&j).map_err(err)?, Instant::now()));
-    }
-    let (s, last_used) = g.as_mut().expect("just opened");
-    *last_used = Instant::now();
-    f(s)
-}
-
-fn watch_steam(app: &AppHandle) {
-    loop {
-        std::thread::sleep(Duration::from_secs(3));
-        let e = app.state::<AppState>();
-        let mut g = lock(&e.steam);
-        match g.as_ref() {
-            Some((_, last_used)) if last_used.elapsed() > steam_idle(&e) => *g = None,
-            Some((s, _)) => s.pump(),
-            None => {}
-        }
-    }
-}
-
-#[tauri::command]
-fn workshop_tags() -> Vec<&'static str> {
-    steamworks::TAGS.to_vec()
-}
-
-#[tauri::command]
-async fn workshop_search(app: AppHandle, query: steamworks::Query) -> R<WorkshopPage> {
-    in_thread(move || {
-        with_steam(&app, |s| {
-            let p = s.search(&query).map_err(err)?;
-            Ok(WorkshopPage::of(p, |id| s.state(id)))
-        })
-    })
-    .await
-}
-
-#[tauri::command]
-async fn workshop_details(
-    app: AppHandle,
-    ids: Vec<u64>,
-    complete: bool,
-) -> R<Vec<WorkshopDetails>> {
-    in_thread(move || {
-        with_steam(&app, |s| {
-            let o = steamworks::Options {
-                long: complete,
-                names: false,
-            };
-            let v = s.details(&ids, o).map_err(err)?;
-            Ok(v.into_iter()
-                .map(|e| {
-                    let est = s.state(e.id);
-                    WorkshopDetails::of(e, est)
-                })
-                .collect())
-        })
-    })
-    .await
-}
-
-#[tauri::command]
-async fn workshop_collection(app: AppHandle, id: u64) -> R<WorkshopCollection> {
-    in_thread(move || {
-        with_steam(&app, |s| {
-            let c = s
-                .details(
-                    &[id],
-                    steamworks::Options {
-                        long: true,
-                        names: true,
-                    },
-                )
-                .map_err(err)?
-                .into_iter()
-                .find(|e| e.id == id && e.collection)
-                .ok_or("esa colección no existe o es privada")?;
-            let children = s
-                .details(
-                    &c.children,
-                    steamworks::Options {
-                        long: false,
-                        names: false,
-                    },
-                )
-                .map_err(err)?;
-            let missing: Vec<u64> = c
-                .children
-                .iter()
-                .filter(|h| !children.iter().any(|x| x.id == **h && !x.title.is_empty()))
-                .copied()
-                .collect();
-            let est = s.state(c.id);
-            let mut card = WorkshopDetails::of(c, est);
-            if card.item.preview_view.is_empty()
-                && let Some(h) = children.iter().find(|h| !h.preview_view.is_empty())
-            {
-                card.item.preview_view = h.preview_view.clone();
-            }
-            Ok(WorkshopCollection {
-                collection: card,
-                items: children
-                    .into_iter()
-                    .filter(|e| !e.title.is_empty())
-                    .map(|e| {
-                        let est = s.state(e.id);
-                        WorkshopItem::of(e, est)
-                    })
-                    .collect(),
-                missing,
-            })
-        })
-    })
-    .await
-}
-
-#[tauri::command]
-async fn workshop_check(app: AppHandle, ids: Vec<u64>) -> R<Vec<(u64, u32)>> {
-    in_thread(move || with_steam(&app, |s| s.check(&ids).map_err(err))).await
-}
-
-#[tauri::command(async)]
-fn workshop_cache_read() -> R<Option<String>> {
-    Ok(std::fs::read_to_string(app_data("workshop.json")?).ok())
-}
-
-#[tauri::command]
-async fn workshop_cache_write(data: String) -> R<()> {
-    in_thread(move || {
-        let f = app_data("workshop.json")?;
-        if let Some(d) = f.parent() {
-            std::fs::create_dir_all(d).map_err(err)?;
-        }
-        pzmm_core::profiles::write_atomic(&f, &data).map_err(err)
-    })
-    .await
-}
-
-#[tauri::command]
-async fn workshop_states(app: AppHandle, ids: Vec<u64>) -> R<Vec<steamworks::LocalState>> {
-    in_thread(move || with_steam(&app, |s| Ok(ids.iter().map(|id| s.state(*id)).collect()))).await
-}
-
-#[tauri::command]
-async fn workshop_download(app: AppHandle, ids: Vec<u64>) -> R<Vec<u64>> {
-    in_thread(move || {
-        with_steam(&app, |s| {
-            Ok(ids.iter().copied().filter(|id| !s.download(*id)).collect())
-        })
-    })
-    .await
-}
-
-#[tauri::command]
-async fn workshop_subscribe(app: AppHandle, ids: Vec<u64>) -> R<Vec<(u64, String)>> {
-    in_thread(move || {
-        with_steam(&app, |s| {
-            Ok(ids
-                .iter()
-                .filter_map(|id| s.subscribe(*id).err().map(|e| (*id, e.to_string())))
-                .collect())
-        })
-    })
-    .await
-}
-
-#[tauri::command]
-async fn workshop_unsubscribe(app: AppHandle, id: u64) -> R<()> {
-    in_thread(move || with_steam(&app, |s| s.unsubscribe(id).map_err(err))).await
 }
 
 #[tauri::command]
@@ -3195,63 +3118,6 @@ async fn profile_touch(id: String) -> R<()> {
             p.last_use = Some(pzmm_core::system::now());
             Ok(())
         })
-    })
-    .await
-}
-
-#[tauri::command(async)]
-fn featured_read() -> R<Option<Featured>> {
-    let f = app_data("destacados.json")?;
-    match std::fs::read_to_string(&f) {
-        Ok(t) => Ok(serde_json::from_str(&t).ok()),
-        Err(_) => Ok(None),
-    }
-}
-
-#[tauri::command]
-async fn featured_refresh(app: AppHandle) -> R<Featured> {
-    in_thread(move || {
-        let read = |collections: bool| -> R<Vec<FeaturedItem>> {
-            with_steam(&app, |s| {
-                let c = steamworks::Query {
-                    text: String::new(),
-                    order: steamworks::Order::Trend,
-                    tags: if collections {
-                        Vec::new()
-                    } else {
-                        vec!["Build 42".into()]
-                    },
-                    page: 1,
-                    collections,
-                };
-                let p = s.search(&c).map_err(err)?;
-                Ok(WorkshopPage::of(p, |id| s.state(id))
-                    .items
-                    .into_iter()
-                    .take(12)
-                    .map(|e| FeaturedItem {
-                        id: e.id,
-                        title: e.title,
-                        author: e.author,
-                        subscribers: e.subscribers,
-                        preview_view: e.preview_view,
-                        collection: e.collection,
-                        children: e.children.len(),
-                    })
-                    .collect())
-            })
-        };
-        let d = Featured {
-            parsed: pzmm_core::system::now(),
-            mods: read(false)?,
-            collections: read(true)?,
-        };
-        let f = app_data("destacados.json")?;
-        if let Some(dir) = f.parent() {
-            std::fs::create_dir_all(dir).map_err(err)?;
-        }
-        profiles::write_atomic(&f, &serde_json::to_string(&d).map_err(err)?).map_err(err)?;
-        Ok(d)
     })
     .await
 }
@@ -3312,17 +3178,8 @@ fn copy_own_mods(of: &std::path::Path, a: &std::path::Path) -> std::io::Result<(
 }
 
 fn copy_folder(of: &std::path::Path, a: &std::path::Path) -> std::io::Result<()> {
-    if !of.is_dir() {
-        return Ok(());
-    }
-    std::fs::create_dir_all(a)?;
-    for e in std::fs::read_dir(of)?.flatten() {
-        let path = e.path();
-        if path.is_dir() {
-            copy_folder(&path, &a.join(e.file_name()))?;
-        } else {
-            std::fs::copy(&path, a.join(e.file_name()))?;
-        }
+    if of.is_dir() {
+        pzmm_core::trial::copy_with(of, a, &mut |_| true)?;
     }
     Ok(())
 }
@@ -3534,280 +3391,6 @@ async fn profile_count(app: AppHandle, id: String) -> R<Count> {
     .await
 }
 
-#[derive(Clone, serde::Serialize)]
-struct SandboxProgress {
-    stage: &'static str,
-    done: usize,
-    total: usize,
-}
-
-fn definition_sandbox(
-    app: &AppHandle,
-    id: &str,
-    language: &str,
-) -> R<(Arc<pzmm_core::sandbox::Definition>, Profile)> {
-    let e = app.state::<AppState>();
-    let j = game(&e)?;
-    let vis = profile_mods(&e, id)?;
-    let p = store()?.load(id).map_err(err)?;
-    let resolved = conflicts::profile_entries(&p, &vis);
-    let mods: Vec<&ScannedMod> = resolved
-        .iter()
-        .filter(|x| x.enabled)
-        .filter_map(|x| x.found)
-        .collect();
-    let key = format!(
-        "{id}|{language}|{}",
-        mods.iter()
-            .map(|m| m.key.as_str())
-            .collect::<Vec<_>>()
-            .join(";")
-    );
-    let mut g = lock(&e.sandbox);
-    if let Some((k, d)) = g.as_ref()
-        && *k == key
-    {
-        return Ok((d.clone(), p));
-    }
-    let d = Arc::new(
-        pzmm_core::sandbox::definition_with_progress(
-            &j.folder,
-            &mods,
-            language,
-            &mut |stage, done, total| {
-                let _ = app.emit("sandbox-progress", SandboxProgress { stage, done, total });
-            },
-        )
-        .map_err(err)?,
-    );
-    *g = Some((key, d.clone()));
-    Ok((d, p))
-}
-
-fn language_tr(language: &str) -> &'static str {
-    if language == "en" { "EN" } else { "ES" }
-}
-
-#[tauri::command]
-async fn sandbox_schema(app: AppHandle, id: String, language: String) -> R<SandboxSchema> {
-    in_thread(move || {
-        let (def, _) = definition_sandbox(&app, &id, language_tr(&language))?;
-        let e = app.state::<AppState>();
-        let j = game(&e)?;
-        let cache = store()?.cache(&id);
-        let user_presets = j.user_folder().map(|z| z.join("Sandbox Presets"));
-        Ok(SandboxSchema {
-            schema: def.schema(),
-            game_presets: pzmm_core::sandbox::game_presets(&j.folder),
-            profile_presets: pzmm_core::sandbox::names_with(&cache.join("Sandbox Presets"), ".cfg"),
-            user_presets: user_presets
-                .map(|d| pzmm_core::sandbox::names_with(&d, ".cfg"))
-                .unwrap_or_default(),
-            servers: pzmm_core::sandbox::names_with(&cache.join("Server"), ".ini"),
-        })
-    })
-    .await
-}
-
-#[tauri::command]
-async fn sandbox_values(
-    app: AppHandle,
-    id: String,
-    language: String,
-    origin: String,
-) -> R<SandboxValues> {
-    use pzmm_core::sandbox::{self as sb, Definition};
-    in_thread(move || {
-        let (def, _) = definition_sandbox(&app, &id, language_tr(&language))?;
-        let e = app.state::<AppState>();
-        let j = game(&e)?;
-        let cache = store()?.cache(&id);
-        let read =
-            |p: PathBuf| std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()));
-        let valid = |n: &str| -> R<String> {
-            if sb::is_valid_name(n) {
-                Ok(n.trim().to_string())
-            } else {
-                Err("nombre no válido".into())
-            }
-        };
-        let (sandbox, server) = match origin.split_once(':') {
-            None if origin == "default" => (Default::default(), Default::default()),
-            Some(("game", n)) => (
-                sb::read_lua(&read(
-                    j.folder
-                        .join("media/lua/shared/Sandbox")
-                        .join(format!("{}.lua", valid(n)?)),
-                )?),
-                Default::default(),
-            ),
-            Some(("profile", n)) => (
-                sb::read_ini(&read(
-                    cache
-                        .join("Sandbox Presets")
-                        .join(format!("{}.cfg", valid(n)?)),
-                )?),
-                Default::default(),
-            ),
-            Some(("user", n)) => {
-                let z = j.user_folder().ok_or("sin carpeta de usuario")?;
-                (
-                    sb::read_ini(&read(
-                        z.join("Sandbox Presets").join(format!("{}.cfg", valid(n)?)),
-                    )?),
-                    Default::default(),
-                )
-            }
-            Some(("server", n)) => {
-                let n = valid(n)?;
-                let srv = cache.join("Server");
-                let lua = read(srv.join(format!("{n}_SandboxVars.lua"))).unwrap_or_default();
-                (
-                    sb::read_lua(&lua),
-                    sb::read_ini(&read(srv.join(format!("{n}.ini")))?),
-                )
-            }
-            _ => return Err("origen desconocido".into()),
-        };
-        Ok(SandboxValues {
-            sandbox: Definition::complete(&def.sandbox, &sandbox),
-            server: Definition::complete(&def.server, &server),
-        })
-    })
-    .await
-}
-
-fn server_with_profile(
-    app: &AppHandle,
-    p: &Profile,
-    server: &std::collections::BTreeMap<String, pzmm_core::sandbox::Value>,
-) -> R<(
-    std::collections::BTreeMap<String, pzmm_core::sandbox::Value>,
-    String,
-)> {
-    use pzmm_core::sandbox::Value;
-    let e = app.state::<AppState>();
-    let vis = profile_mods(&e, &p.id)?;
-    let resolved = conflicts::profile_entries(p, &vis);
-    let x = Export::of(p, &resolved);
-    let active: Vec<&ExportRow> = x.mods.iter().filter(|m| m.enabled).collect();
-    let mut ws: Vec<u64> = Vec::new();
-    for m in &active {
-        if let Some(w) = m.workshop_id
-            && !ws.contains(&w)
-        {
-            ws.push(w);
-        }
-    }
-    let join = |v: Vec<String>| v.join(";");
-    let mut srv = server.clone();
-    srv.insert(
-        "Mods".into(),
-        Value::Text(join(active.iter().map(|m| m.id.clone()).collect())),
-    );
-    srv.insert(
-        "WorkshopItems".into(),
-        Value::Text(join(ws.iter().map(|w| w.to_string()).collect())),
-    );
-    srv.insert(
-        "Map".into(),
-        Value::Text(join(
-            x.maps
-                .iter()
-                .filter(|m| m.server)
-                .map(|m| m.folder.clone())
-                .collect(),
-        )),
-    );
-    let mut list = String::from("# Puesto\tMod ID\tWorkshop ID\tNombre\r\n");
-    for (i, m) in active.iter().enumerate() {
-        let w = m.workshop_id.map(|w| w.to_string()).unwrap_or_default();
-        list.push_str(&format!("{}\t{}\t{w}\t{}\r\n", i + 1, m.id, m.name));
-    }
-    Ok((srv, list))
-}
-
-#[tauri::command]
-async fn sandbox_texts(
-    app: AppHandle,
-    id: String,
-    language: String,
-    sandbox: std::collections::BTreeMap<String, pzmm_core::sandbox::Value>,
-    server: std::collections::BTreeMap<String, pzmm_core::sandbox::Value>,
-) -> R<SandboxTexts> {
-    in_thread(move || {
-        let (def, p) = definition_sandbox(&app, &id, language_tr(&language))?;
-        let (srv, mods) = server_with_profile(&app, &p, &server)?;
-        Ok(SandboxTexts {
-            ini: def.ini_text(&srv),
-            lua: def.lua_text(&sandbox),
-            cfg: def.cfg_text(&sandbox),
-            mods,
-        })
-    })
-    .await
-}
-
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-async fn sandbox_save(
-    app: AppHandle,
-    id: String,
-    language: String,
-    name: String,
-    sandbox: std::collections::BTreeMap<String, pzmm_core::sandbox::Value>,
-    server: std::collections::BTreeMap<String, pzmm_core::sandbox::Value>,
-    as_server: bool,
-    as_preset: bool,
-) -> R<Vec<String>> {
-    use pzmm_core::sandbox as sb;
-    in_thread(move || {
-        if !sb::is_valid_name(&name) {
-            return Err(r#"el nombre no puede estar vacío ni llevar / \ : ; . " < > | ? *"#.into());
-        }
-        let name = name.trim().to_string();
-        let (def, p) = definition_sandbox(&app, &id, language_tr(&language))?;
-        let cache = store()?.cache(&id);
-        let mut written = Vec::new();
-        let write = |path: PathBuf, text: String, written: &mut Vec<String>| -> R<()> {
-            if let Some(d) = path.parent() {
-                std::fs::create_dir_all(d).map_err(err)?;
-            }
-            if path.is_file() {
-                let mut bak = path.clone().into_os_string();
-                bak.push(".bak");
-                std::fs::copy(&path, PathBuf::from(bak)).map_err(err)?;
-            }
-            profiles::write_atomic(&path, &text).map_err(err)?;
-            written.push(path.display().to_string());
-            Ok(())
-        };
-        if as_server {
-            let (srv, _) = server_with_profile(&app, &p, &server)?;
-            let dir = cache.join("Server");
-            write(
-                dir.join(format!("{name}.ini")),
-                def.ini_text(&srv),
-                &mut written,
-            )?;
-            write(
-                dir.join(format!("{name}_SandboxVars.lua")),
-                def.lua_text(&sandbox),
-                &mut written,
-            )?;
-        }
-        if as_preset {
-            write(
-                cache.join("Sandbox Presets").join(format!("{name}.cfg")),
-                def.cfg_text(&sandbox),
-                &mut written,
-            )?;
-        }
-        Ok(written)
-    })
-    .await
-}
-
 #[tauri::command]
 fn open_workshop(app: AppHandle, id: u64) -> R<()> {
     app.opener()
@@ -3842,7 +3425,6 @@ fn open_folder(app: AppHandle, path: String) -> R<()> {
 static FOCUS_TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn focus_window(app: &AppHandle, focused: bool) {
-    use std::sync::atomic::{AtomicBool, Ordering};
     static WAITING: AtomicBool = AtomicBool::new(false);
     static FOCUSED: AtomicBool = AtomicBool::new(true);
     FOCUS_TURN.fetch_add(1, Ordering::SeqCst);
@@ -4054,16 +3636,22 @@ pub fn run() {
             });
         })
         .setup(|app| {
+            for left in store().map(|a| cut_trials(&a.root)).unwrap_or_default() {
+                if let Err(e) = trash::delete(&left) {
+                    logging::error(&format!("trial left behind {}: {e}", left.display()));
+                }
+            }
+            updater::start(app.handle());
             spawn_watcher(app.handle(), watch_mods);
-            spawn_watcher(app.handle(), watch_steam);
+            spawn_watcher(app.handle(), commands_workshop::watch_steam);
             watch_webview(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            update_check,
-            update_install,
-            update_status,
-            update_unsaved,
+            commands_update::update_check,
+            commands_update::update_install,
+            commands_update::update_status,
+            commands_update::update_unsaved,
             environment,
             os_name,
             choose_game,
@@ -4104,19 +3692,19 @@ pub fn run() {
             profile_put_back,
             profile_win,
             profile_change_id,
-            workshop_check,
-            workshop_cache_read,
-            workshop_cache_write,
+            commands_workshop::workshop_check,
+            commands_workshop::workshop_cache_read,
+            commands_workshop::workshop_cache_write,
             profile_accept,
             profile_settings,
             probe_report,
             profile_view,
             profile_sort,
             profile_export,
-            sandbox_schema,
-            sandbox_values,
-            sandbox_save,
-            sandbox_texts,
+            commands_sandbox::sandbox_schema,
+            commands_sandbox::sandbox_values,
+            commands_sandbox::sandbox_save,
+            commands_sandbox::sandbox_texts,
             profile_touch,
             profile_duplicate,
             profile_share,
@@ -4128,14 +3716,17 @@ pub fn run() {
             console_issues,
             console_analyze,
             console_path,
-            featured_read,
-            featured_refresh,
+            commands_workshop::featured_read,
+            commands_workshop::featured_refresh,
             profile_maps,
             profile_maps_view,
             library,
             mod_details,
             launch,
             launch_without,
+            trial_info,
+            library_count,
+            trial_cancel,
             profile_meter,
             profile_measurements,
             compare_measurements,
@@ -4151,16 +3742,16 @@ pub fn run() {
             zb_uninstall,
             backups_list,
             backup_restore,
-            workshop_tags,
-            workshop_search,
-            workshop_details,
-            workshop_collection,
-            workshop_states,
-            workshop_waiting,
-            workshop_download,
-            workshop_subscribe,
-            workshop_unsubscribe,
-            workshop_idle,
+            commands_workshop::workshop_tags,
+            commands_workshop::workshop_search,
+            commands_workshop::workshop_details,
+            commands_workshop::workshop_collection,
+            commands_workshop::workshop_states,
+            commands_workshop::workshop_waiting,
+            commands_workshop::workshop_download,
+            commands_workshop::workshop_subscribe,
+            commands_workshop::workshop_unsubscribe,
+            commands_workshop::workshop_idle,
             open_workshop,
             open_workshop_web,
             open_url,
