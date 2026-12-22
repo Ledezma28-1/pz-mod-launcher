@@ -192,6 +192,10 @@ pub struct Frames {
     #[serde(default)]
     pub count: u64,
     #[serde(default)]
+    pub sum_ms: Option<f64>,
+    #[serde(default)]
+    pub max_ms: Option<f64>,
+    #[serde(default)]
     pub histogram_ms: Vec<u64>,
     #[serde(default)]
     pub slow: Vec<SlowFrame>,
@@ -202,7 +206,15 @@ pub struct SlowFrame {
     pub at_s: f64,
     pub ms: f64,
     #[serde(default)]
-    pub top: Vec<String>,
+    pub lua_ms: Option<f64>,
+    #[serde(default)]
+    pub costs: Vec<SlowCost>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SlowCost {
+    pub key: String,
+    pub ms: f64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -280,6 +292,12 @@ pub fn read(cache: &Path) -> ReadResult {
 pub const GAME: &str = "game";
 const FEW_CALLS: u64 = 30;
 pub const SLOW_FRAME_MS: usize = 20;
+fn slow_before() -> u64 {
+    SLOW_FRAME_MS as u64
+}
+
+const SLOW_TIMES_USUAL: f64 = 1.5;
+const SPIKE_COSTS: usize = 3;
 pub const MAX_ROWS: usize = 300;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -306,8 +324,12 @@ pub struct Summary {
     pub fps: f64,
     pub frame_ms_avg: f64,
     pub frame_ms_p99: f64,
+    #[serde(default)]
+    pub frame_ms_max: f64,
     pub frames: u64,
     pub slow_frames: u64,
+    #[serde(default = "slow_before")]
+    pub slow_from_ms: u64,
     pub top: Option<String>,
 }
 
@@ -315,7 +337,16 @@ pub struct Summary {
 pub struct SlowFrameView {
     pub at_s: f64,
     pub ms: f64,
-    pub top: Vec<String>,
+    #[serde(default)]
+    pub lua_ms: Option<f64>,
+    #[serde(default)]
+    pub costs: Vec<SpikeCost>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SpikeCost {
+    pub name: String,
+    pub ms: f64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -448,18 +479,37 @@ fn summary(f: &Frames) -> Summary {
         .enumerate()
         .map(|(i, n)| (i as f64 + 0.5) * *n as f64)
         .sum();
-    s.frame_ms_avg = sum / count as f64;
-    s.fps = 1000.0 / s.frame_ms_avg;
+    s.frame_ms_avg = f.sum_ms.unwrap_or(sum) / count as f64;
+    s.fps = if s.frame_ms_avg > 0.0 {
+        1000.0 / s.frame_ms_avg
+    } else {
+        0.0
+    };
+    let bucket = |n: u64| {
+        let mut seen = 0;
+        f.histogram_ms
+            .iter()
+            .position(|c| {
+                seen += c;
+                seen >= n
+            })
+            .unwrap_or(0)
+    };
     let want = (count as f64 * 0.99).ceil() as u64;
-    let mut seen = 0;
-    for (i, n) in f.histogram_ms.iter().enumerate() {
-        seen += n;
-        if seen >= want {
-            s.frame_ms_p99 = i as f64 + 1.0;
-            break;
+    let p99 = bucket(want);
+    s.frame_ms_p99 = p99 as f64 + 1.0;
+    if p99 + 1 == f.histogram_ms.len() {
+        let mut slow: Vec<f64> = f.slow.iter().map(|x| x.ms).collect();
+        slow.sort_by(|a, b| b.total_cmp(a));
+        if let Some(ms) = slow.get((count - want) as usize) {
+            s.frame_ms_p99 = *ms;
         }
     }
-    s.slow_frames = f.histogram_ms.iter().skip(SLOW_FRAME_MS).sum();
+    s.frame_ms_max = f.max_ms.unwrap_or(0.0);
+    let usual = bucket(count.div_ceil(2)) as f64 + 0.5;
+    let from = ((usual * SLOW_TIMES_USUAL) as usize).max(SLOW_FRAME_MS);
+    s.slow_from_ms = from as u64;
+    s.slow_frames = f.histogram_ms.iter().skip(from).sum();
     s
 }
 
@@ -504,17 +554,31 @@ pub fn attribute(
             _ => file.rsplit(['/', '\\']).next().unwrap_or(file).to_string(),
         }
     };
+    let mut summary = summary(&report.frames);
     let spikes = report
         .frames
         .slow
         .iter()
-        .map(|f| SlowFrameView {
-            at_s: f.at_s,
-            ms: f.ms,
-            top: f.top.iter().map(|k| name(k)).collect(),
+        .filter(|f| f.ms >= summary.slow_from_ms as f64)
+        .map(|f| {
+            let mut costs: Vec<SpikeCost> = Vec::new();
+            for c in &f.costs {
+                let name = name(&c.key);
+                match costs.iter_mut().find(|x| x.name == name) {
+                    Some(x) => x.ms += c.ms,
+                    None => costs.push(SpikeCost { name, ms: c.ms }),
+                }
+            }
+            costs.sort_by(|a, b| b.ms.total_cmp(&a.ms));
+            costs.truncate(SPIKE_COSTS);
+            SlowFrameView {
+                at_s: f.at_s,
+                ms: f.ms,
+                lua_ms: f.lua_ms,
+                costs,
+            }
         })
         .collect();
-    let mut summary = summary(&report.frames);
     summary.top = by_mod
         .iter()
         .find(|m| m.key.is_some() && m.ns > 0)

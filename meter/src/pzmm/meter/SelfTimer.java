@@ -37,6 +37,8 @@ final class SelfTimer {
         if (depth == 0) return;
         depth--;
         if (pass[depth]) {
+            child[depth - 1] += child[depth];
+            childBytes[depth - 1] += childBytes[depth];
             keys[depth] = null;
             return;
         }

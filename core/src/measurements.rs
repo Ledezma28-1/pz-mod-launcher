@@ -39,6 +39,19 @@ pub fn save(profile_dir: &Path, m: &Measurement) -> CoreResult<()> {
     Ok(())
 }
 
+pub fn add_recording(profile_dir: &Path, since: u64, jfr: &JfrSummary) -> CoreResult<bool> {
+    let Some(mut m) = list(profile_dir)
+        .into_iter()
+        .next()
+        .filter(|m| m.at >= since && m.jfr.is_none())
+    else {
+        return Ok(false);
+    };
+    m.jfr = Some(jfr.clone());
+    save(profile_dir, &m)?;
+    Ok(true)
+}
+
 fn names(dir: &Path) -> Vec<String> {
     let mut v: Vec<(u64, String)> = std::fs::read_dir(dir)
         .into_iter()
@@ -75,6 +88,11 @@ pub struct JfrFigures {
     pub gc_pause_ms_total: f64,
     pub gc_pause_ms_max: f64,
     pub has_cpu: bool,
+    pub stall_count: u64,
+    pub stall_game_count: u64,
+    pub stall_ms_max: f64,
+    pub samples: u64,
+    pub java_mods: Vec<crate::jfr::JavaModCost>,
 }
 
 impl From<JfrSummary> for JfrFigures {
@@ -86,6 +104,11 @@ impl From<JfrSummary> for JfrFigures {
             gc_pause_ms_total: j.gc_pause_ms_total,
             gc_pause_ms_max: j.gc_pause_ms_max,
             has_cpu: !j.cpu_process.is_empty(),
+            stall_count: j.stall_count,
+            stall_game_count: j.stall_game_count,
+            stall_ms_max: j.stall_ms_max,
+            samples: j.samples,
+            java_mods: j.java_mods,
         }
     }
 }
@@ -155,10 +178,31 @@ pub struct Row {
 pub enum CompareWarning {
     DifferentMeters,
     TooShort,
+    SmallDifference,
+}
+
+const SAME_FRAME: f64 = 0.05;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FramesSide {
+    pub fps: f64,
+    pub frame_ms_p99: f64,
+    pub slow_per_min: f64,
+}
+
+fn frames_side(m: &Measurement) -> Option<FramesSide> {
+    let s = &m.view.summary;
+    (s.frames > 0).then(|| FramesSide {
+        fps: s.fps,
+        frame_ms_p99: s.frame_ms_p99,
+        slow_per_min: s.slow_frames as f64 / (m.view.played_s / 60.0).max(1.0 / 60.0),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Comparison {
+    pub before: Option<FramesSide>,
+    pub after: Option<FramesSide>,
     pub rows: Vec<Row>,
     pub warnings: Vec<CompareWarning>,
 }
@@ -212,7 +256,17 @@ pub fn compare(a: &Measurement, b: &Measurement) -> Comparison {
     if a.view.played_s < SHORT_S || b.view.played_s < SHORT_S {
         warnings.push(CompareWarning::TooShort);
     }
-    Comparison { rows, warnings }
+    let (before, after) = (frames_side(a), frames_side(b));
+    let (x, y) = (a.view.summary.frame_ms_avg, b.view.summary.frame_ms_avg);
+    if before.is_some() && after.is_some() && (x - y).abs() < x * SAME_FRAME {
+        warnings.push(CompareWarning::SmallDifference);
+    }
+    Comparison {
+        before,
+        after,
+        rows,
+        warnings,
+    }
 }
 
 pub fn without_mod(profile: &Profile, mod_id: &str) -> Profile {

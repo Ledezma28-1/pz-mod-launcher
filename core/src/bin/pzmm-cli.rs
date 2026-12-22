@@ -397,7 +397,10 @@ fn prepare(args: &[String]) -> pzmm_core::CoreResult<Prepared> {
     let id = args.first().ok_or_else(|| missing("the profile id"))?;
     let a = store(args)?;
     let p = a.load(id)?;
-    let j = game::detect()?;
+    let j = match option(args, "--game") {
+        Some(folder) => game::from_folder(Path::new(folder))?,
+        None => game::detect()?,
+    };
     let options = j.user_folder().map(|z| z.join("options.ini"));
     profiles::prepare_cache(&a.cache(&p.id), &p, options.as_deref())?;
     let seen = scan_for(&j, &a.cache(&p.id));

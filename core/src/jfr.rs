@@ -1,8 +1,14 @@
 use crate::{CoreResult, Error};
 use serde::{Deserialize, Serialize};
+use std::io::BufRead;
 use std::path::Path;
+use std::time::Duration;
+
+const GAME_THREAD: &str = "MainThread";
+const LIMIT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct JfrSummary {
     pub heap_used_mb: Vec<(f64, f64)>,
     pub heap_max_mb: f64,
@@ -11,6 +17,56 @@ pub struct JfrSummary {
     pub gc_pause_ms_max: f64,
     pub cpu_process: Vec<(f64, f64)>,
     pub cpu_machine: Vec<(f64, f64)>,
+    pub stall_count: u64,
+    pub stall_game_count: u64,
+    pub stall_ms_max: f64,
+    pub samples: u64,
+    pub java_mods: Vec<JavaModCost>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct JavaModCost {
+    pub id: String,
+    pub samples: u64,
+}
+
+struct Samples {
+    packages: Vec<String>,
+    counts: Vec<u64>,
+    total: u64,
+    open: bool,
+}
+
+impl Samples {
+    fn new(packages: &[String]) -> Self {
+        Samples {
+            packages: packages.iter().map(|p| format!("{p}.")).collect(),
+            counts: vec![0; packages.len()],
+            total: 0,
+            open: false,
+        }
+    }
+
+    fn line(&mut self, line: &str) {
+        let l = line.trim_start();
+        if let Some(thread) = l.strip_prefix("sampledThread = \"") {
+            self.open = thread
+                .strip_prefix(GAME_THREAD)
+                .is_some_and(|r| r.starts_with('"'));
+            self.total += u64::from(self.open);
+        } else if self.open {
+            let found = self
+                .packages
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| l.starts_with(p.as_str()))
+                .max_by_key(|(_, p)| p.len());
+            if let Some((i, _)) = found {
+                self.counts[i] += 1;
+                self.open = false;
+            }
+        }
+    }
 }
 
 pub fn summarize_json(text: &str) -> CoreResult<JfrSummary> {
@@ -56,6 +112,19 @@ pub fn summarize_json(text: &str) -> CoreResult<JfrSummary> {
                 s.gc_pause_ms_total += ms("sumOfPauses");
                 s.gc_pause_ms_max = s.gc_pause_ms_max.max(ms("longestPause"));
             }
+            Some("jdk.ZAllocationStall") => {
+                s.stall_count += 1;
+                let game = values
+                    .pointer("/eventThread/javaName")
+                    .and_then(|n| n.as_str());
+                s.stall_game_count += u64::from(game == Some(GAME_THREAD));
+                let ms = values["duration"]
+                    .as_str()
+                    .and_then(iso_seconds)
+                    .unwrap_or(0.0)
+                    * 1000.0;
+                s.stall_ms_max = s.stall_ms_max.max(ms);
+            }
             Some("jdk.CPULoad") => {
                 let f = |k: &str| values[k].as_f64().unwrap_or(0.0);
                 s.cpu_process.push((at(e), f("jvmUser") + f("jvmSystem")));
@@ -68,6 +137,49 @@ pub fn summarize_json(text: &str) -> CoreResult<JfrSummary> {
 }
 
 pub fn print(game: &Path, recording: &Path) -> CoreResult<String> {
+    let mut out = String::new();
+    run(
+        game,
+        &[
+            "--json",
+            "--events",
+            "jdk.GCHeapSummary,jdk.GarbageCollection,jdk.CPULoad,jdk.ZAllocationStall",
+        ],
+        recording,
+        |l| {
+            out.push_str(l);
+            out.push('\n');
+        },
+    )?;
+    Ok(out)
+}
+
+pub fn java_mods(
+    game: &Path,
+    recording: &Path,
+    mods: &[(String, String)],
+) -> CoreResult<(u64, Vec<JavaModCost>)> {
+    let packages: Vec<String> = mods.iter().map(|(_, p)| p.clone()).collect();
+    let mut s = Samples::new(&packages);
+    run(
+        game,
+        &["--stack-depth", "64", "--events", "jdk.ExecutionSample"],
+        recording,
+        |l| s.line(l),
+    )?;
+    let mut out: Vec<JavaModCost> = mods
+        .iter()
+        .zip(s.counts)
+        .map(|((id, _), samples)| JavaModCost {
+            id: id.clone(),
+            samples,
+        })
+        .collect();
+    out.sort_by_key(|m| std::cmp::Reverse(m.samples));
+    Ok((s.total, out))
+}
+
+fn run(game: &Path, args: &[&str], recording: &Path, mut line: impl FnMut(&str)) -> CoreResult<()> {
     let tool = game
         .join("jre64")
         .join("bin")
@@ -76,18 +188,41 @@ pub fn print(game: &Path, recording: &Path) -> CoreResult<String> {
         return Err(Error::NotFound(tool.display().to_string()));
     }
     use crate::platform::NoWindow;
-    let out = std::process::Command::new(&tool)
-        .args([
-            "print",
-            "--json",
-            "--events",
-            "jdk.GCHeapSummary,jdk.GarbageCollection,jdk.CPULoad",
-        ])
+    let mut child = std::process::Command::new(&tool)
+        .arg("print")
+        .args(args)
         .arg(recording)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
         .no_window()
-        .output()
+        .spawn()
         .map_err(Error::io(&tool))?;
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    let out = child.stdout.take().expect("piped above");
+    let (done, ended) = std::sync::mpsc::channel::<()>();
+    let guard = std::thread::spawn(move || {
+        let late = ended.recv_timeout(LIMIT) == Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+        if late {
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+        late
+    });
+    let mut out = std::io::BufReader::new(out);
+    let mut buffer = Vec::new();
+    let read = loop {
+        buffer.clear();
+        match out.read_until(b'\n', &mut buffer) {
+            Ok(0) => break Ok(()),
+            Ok(_) => line(String::from_utf8_lossy(&buffer).trim_end()),
+            Err(e) => break Err(Error::io(&tool)(e)),
+        }
+    };
+    drop(out);
+    drop(done);
+    if guard.join().unwrap_or(true) {
+        return Err(Error::io(&tool)(std::io::ErrorKind::TimedOut.into()));
+    }
+    read
 }
 
 fn iso_seconds(d: &str) -> Option<f64> {

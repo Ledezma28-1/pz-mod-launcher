@@ -702,10 +702,10 @@ export interface MeterView {
   played_s: number;
   overhead_ns: number;
   other_list: boolean;
-  summary: { fps: number; frame_ms_avg: number; frame_ms_p99: number; frames: number; slow_frames: number; top: string | null };
+  summary: { fps: number; frame_ms_avg: number; frame_ms_p99: number; frame_ms_max: number; frames: number; slow_frames: number; slow_from_ms: number; top: string | null };
   mods: ModCost[];
   calls: { id: string | null; call: MeterCall }[];
-  spikes: { at_s: number; ms: number; top: string[] }[];
+  spikes: { at_s: number; ms: number; lua_ms: number | null; costs: { name: string; ms: number }[] }[];
   load: ModCost[];
   system: SystemPoint[];
   before: string[];
@@ -720,6 +720,11 @@ export interface JfrSummary {
   gc_pause_ms_max: number;
   cpu_process: [number, number][];
   cpu_machine: [number, number][];
+  stall_count: number;
+  stall_game_count: number;
+  stall_ms_max: number;
+  samples: number;
+  java_mods: { id: string; samples: number }[];
 }
 
 export interface Measurement {
@@ -749,6 +754,11 @@ export interface JfrFigures {
   gc_pause_ms_total: number;
   gc_pause_ms_max: number;
   has_cpu: boolean;
+  stall_count: number;
+  stall_game_count: number;
+  stall_ms_max: number;
+  samples: number;
+  java_mods: { id: string; samples: number }[];
 }
 
 export interface MeasurementSide {
@@ -757,9 +767,17 @@ export interface MeasurementSide {
   calls: number;
 }
 
+export interface FramesSide {
+  fps: number;
+  frame_ms_p99: number;
+  slow_per_min: number;
+}
+
 export interface Comparison {
+  before: FramesSide | null;
+  after: FramesSide | null;
   rows: { id: string; before: MeasurementSide | null; after: MeasurementSide | null }[];
-  warnings: ('different_meters' | 'too_short')[];
+  warnings: ('different_meters' | 'too_short' | 'small_difference')[];
 }
 
 export interface Trial {

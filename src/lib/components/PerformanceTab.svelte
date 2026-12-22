@@ -69,8 +69,10 @@
 
   const nf = (d = 0) => numberFormat(i18n.language, d);
   const ms = (ns: number) => nf(ns >= 10_000_000 ? 0 : 1).format(ns / 1e6);
+  const perFrame = (ns: number) => nf(2).format(ns / 1e6 / Math.max(m?.summary.frames ?? 1, 1));
   const perMin = (ns: number) => nf(1).format(ns / 1e6 / Math.max(m?.played_s ?? 60, 1) * 60);
   const pct = (x: number) => `${nf(x < 0.1 ? 1 : 0).format(x * 100)} %`;
+  const change = (a: number, b: number, d: number) => `${b >= a ? '+' : '−'}${nf(d).format(Math.abs(b - a))}`;
   const mb = (b: number) => `${nf(b >= 10 * 1048576 ? 0 : 1).format(b / 1048576)} MB`;
   const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const length = (s: number) => (s >= 60 ? t('perf.minutes', { m: Math.floor(s / 60), s: Math.floor(s % 60) }) : t('perf.seconds', { s: Math.floor(s) }));
@@ -82,6 +84,8 @@
   }
 
   const mods = $derived(m?.mods ?? []);
+  const javaMods = $derived(live || !last?.jfr?.samples ? [] : last.jfr.java_mods);
+  const spikeName = (n: string) => (n === 'game' ? t('perf.game') : n);
   const withBytes = $derived([...mods.filter((x) => x.bytes > 0)].sort((a, b) => b.bytes - a.bytes));
   const errorsByMod = $derived.by(() => {
     if (app.errors.profile !== v.id) return [];
@@ -131,7 +135,7 @@
     if (!m) return;
     const lines = [
       t('perf.copy_head', { p: v.name, m: m.precise ? t('perf.meter_zb_short') : t('perf.meter_lua_short'), t: length(m.elapsed_s) }),
-      `${t('perf.fps')}: ${nf(0).format(m.summary.fps)} · ${t('perf.frame_p99')}: ${nf(0).format(m.summary.frame_ms_p99)} ms · ${t('perf.slow_frames')}: ${m.summary.slow_frames}`,
+      `${t('perf.fps')}: ${nf(0).format(m.summary.fps)} · ${t('perf.frame_p99')}: ${nf(0).format(m.summary.frame_ms_p99)} ms · ${t('perf.slow_frames', { ms: m.summary.slow_from_ms })}: ${m.summary.slow_frames}`,
       ...mods.filter((x) => x.key).slice(0, 5).map((x, i) => `${i + 1}. ${name(x)}: ${perMin(x.ns)} ${t('perf.col.ms_min')} (${pct(x.share)})`),
     ];
     if (await copyText(lines.join('\n'))) app.notify(t('perf.copied'));
@@ -147,8 +151,9 @@
       <tr>
         <th class="name">{t('perf.col.mod')}</th>
         <th class="n">{once ? t('perf.col.ms_total') : t('perf.col.ms_min')}</th>
+        {#if !once}<th class="n">{t('perf.col.ms_frame')}</th>{/if}
         <th class="n">{t('perf.col.share')}</th>
-        <th class="n">{once ? t('perf.col.files') : t('perf.col.calls')}</th>
+        <th class="n wide">{once ? t('perf.col.files') : t('perf.col.calls')}</th>
         <th class="n">{t('perf.col.peak')}</th>
         {#if errors}<th class="n">{t('perf.col.errors')}</th>{/if}
       </tr>
@@ -168,8 +173,9 @@
         >
           <td class="name"><span class:mono={!!c.key}>{name(c)}</span>{#if c.few_data && !once}<span class="few" title={t('perf.few_help')}>{t('perf.few')}</span>{/if}</td>
           <td class="n num">{once ? ms(c.ns) : perMin(c.ns)}</td>
+          {#if !once}<td class="n num">{perFrame(c.ns)}</td>{/if}
           <td class="n num">{pct(c.share)}</td>
-          <td class="n num">{nf(0).format(c.calls)}</td>
+          <td class="n num wide">{nf(0).format(c.calls)}</td>
           <td class="n num">{ms(c.max_ns)} ms</td>
           {#if errors}<td class="n num">{c.errors || ''}</td>{/if}
         </tr>
@@ -242,8 +248,20 @@
             {#each comparison.warnings as w (w)}
               <p class="note severity-warning"><TriangleAlert size={13} strokeWidth={2} class="inline-icon" />{t(`perf.warn.${w}`)}</p>
             {/each}
+            {#if comparison.before && comparison.after}
+              {@const x = comparison.before}
+              {@const y = comparison.after}
+              <table class="apart">
+                <thead><tr><th class="name">{t('perf.col.metric')}</th><th class="n">{t('perf.before')}</th><th class="n">{t('perf.after')}</th><th class="n">{t('perf.col.change')}</th></tr></thead>
+                <tbody>
+                  {#each [['perf.fps', x.fps, y.fps, 0], ['perf.frame_p99', x.frame_ms_p99, y.frame_ms_p99, 0], ['perf.slow_per_min', x.slow_per_min, y.slow_per_min, 1]] as const as [label, a, b, d] (label)}
+                    <tr><td class="name">{t(label)}</td><td class="n num">{nf(d).format(a)}</td><td class="n num">{nf(d).format(b)}</td><td class="n num">{change(a, b, d)}</td></tr>
+                  {/each}
+                </tbody>
+              </table>
+            {/if}
             <table>
-              <thead><tr><th class="name">{t('perf.col.mod')}</th><th class="n">{t('perf.before')}</th><th class="n">{t('perf.after')}</th><th class="n">{t('perf.col.change')}</th></tr></thead>
+              <thead><tr><th class="name">{t('perf.col.ms_mod')}</th><th class="n">{t('perf.before')}</th><th class="n">{t('perf.after')}</th><th class="n">{t('perf.col.change')}</th></tr></thead>
               <tbody>
                 {#each comparison.rows as r (r.id)}
                   {@const a = r.before?.ms_per_min ?? 0}
@@ -252,7 +270,7 @@
                     <td class="name mono">{r.id === 'game' ? t('perf.game') : r.id}</td>
                     <td class="n num">{r.before ? nf(1).format(a) : '·'}</td>
                     <td class="n num">{r.after ? nf(1).format(b) : '·'}</td>
-                    <td class="n num">{r.before && r.after ? `${b >= a ? '+' : '−'}${nf(1).format(Math.abs(b - a))}` : ''}</td>
+                    <td class="n num">{r.before && r.after ? change(a, b, 1) : ''}</td>
                   </tr>
                 {/each}
               </tbody>
@@ -268,7 +286,7 @@
           <div><dt>{t('perf.fps')}</dt><dd class="num">{nf(0).format(m.summary.fps)}</dd></div>
           <div><dt>{t('perf.frame_avg')}</dt><dd class="num">{nf(1).format(m.summary.frame_ms_avg)} ms</dd></div>
           <div><dt>{t('perf.frame_p99')}</dt><dd class="num">{nf(0).format(m.summary.frame_ms_p99)} ms</dd></div>
-          <div><dt>{t('perf.slow_frames')}</dt><dd class="num">{nf(0).format(m.summary.slow_frames)}</dd></div>
+          <div><dt>{t('perf.slow_frames', { ms: m.summary.slow_from_ms })}</dt><dd class="num">{nf(0).format(m.summary.slow_frames)}</dd></div>
           <div><dt>{t('perf.suspect')}</dt><dd class="mono">{m.summary.top ?? '·'}</dd></div>
         </dl>
         {#if !m.summary.frames}<p class="hint">{t('perf.no_frames')}</p>{/if}
@@ -276,6 +294,18 @@
         {#if !m.precise}<p class="hint">{t('perf.lua_limits')}</p>{/if}
       {:else if view === 'mods'}
         {@render modsTable(mods)}
+        {#if javaMods.length && last?.jfr}
+          <h3 class="sub">{t('perf.java')}</h3>
+          <table>
+            <thead><tr><th class="name">{t('perf.col.mod')}</th><th class="n">{t('perf.col.java')}</th></tr></thead>
+            <tbody>
+              {#each javaMods as j (j.id)}
+                <tr><td class="name mono">{j.id}</td><td class="n num">{pct(j.samples / last.jfr.samples)}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+          <p class="hint">{t('perf.java_help')}</p>
+        {/if}
       {:else if view === 'calls'}
         <table>
           <thead><tr><th class="mod">{t('perf.col.mod')}</th><th class="name">{t('perf.col.function')}</th><th>{t('perf.col.event')}</th><th class="n">{t('perf.col.ms_min')}</th><th class="n wide">{t('perf.col.calls')}</th><th class="n wide">{t('perf.col.peak')}</th></tr></thead>
@@ -294,16 +324,17 @@
         </table>
       {:else if view === 'spikes'}
         {#if !m.spikes.length}
-          <p class="empty">{t('perf.spikes_none')}</p>
+          <p class="empty">{t('perf.spikes_none', { ms: m.summary.slow_from_ms })}</p>
         {:else}
           <table>
-            <thead><tr><th class="n">{t('perf.col.at')}</th><th class="n">{t('perf.col.frame')}</th><th class="name">{t('perf.col.top')}</th></tr></thead>
+            <thead><tr><th class="n">{t('perf.col.at')}</th><th class="n">{t('perf.col.frame')}</th><th class="n">{t('perf.col.lua')}</th><th class="name">{t('perf.col.top')}</th></tr></thead>
             <tbody>
               {#each m.spikes as s, i (i)}
-                <tr><td class="n num">{clock(s.at_s)}</td><td class="n num">{nf(0).format(s.ms)} ms</td><td class="name mono">{s.top.join(', ') || '·'}</td></tr>
+                <tr><td class="n num">{clock(s.at_s)}</td><td class="n num">{nf(0).format(s.ms)} ms</td><td class="n num">{s.lua_ms === null ? '·' : `${nf(0).format(s.lua_ms)} ms`}</td><td class="name">{#each s.costs as c, k (c.name)}{k ? ' · ' : ''}<span class:mono={c.name !== 'game'}>{spikeName(c.name)}</span> <span class="num">{nf(c.ms < 10 ? 1 : 0).format(c.ms)} ms</span>{:else}{s.lua_ms === null ? '·' : t('perf.spikes_game')}{/each}</td></tr>
               {/each}
             </tbody>
           </table>
+          <p class="hint">{t('perf.spikes_help')}</p>
         {/if}
       {:else if view === 'errors'}
         {#if !errorsByMod.length}
@@ -360,6 +391,7 @@
           <dl class="figures">
             <div><dt>{t('perf.sys.heap_peak')}</dt><dd class="num">{nf(0).format(last.jfr.heap_peak_mb)} / {nf(0).format(last.jfr.heap_max_mb)} MB</dd></div>
             <div><dt>{t('perf.sys.gc')}</dt><dd class="num">{nf(0).format(last.jfr.gc_count)}</dd></div>
+            <div><dt>{t('perf.sys.stalls')}</dt><dd class="num">{last.jfr.stall_count ? [nf(0).format(last.jfr.stall_count), t('perf.sys.gc_max', { m: nf(0).format(last.jfr.stall_ms_max) }), t('perf.sys.stalls_game', { n: nf(0).format(last.jfr.stall_game_count) })].join(' · ') : 0}</dd></div>
             <div><dt>{t('perf.sys.gc_pause')}</dt><dd class="num">{nf(0).format(last.jfr.gc_pause_ms_total)} ms · {t('perf.sys.gc_max', { m: nf(0).format(last.jfr.gc_pause_ms_max) })}</dd></div>
           </dl>
           {#if !last.jfr.has_cpu && !sys.cpu}<p class="hint">{t('perf.sys.cpu_none')}</p>{/if}
@@ -564,6 +596,9 @@
     margin: 2px 0 0;
     font-size: var(--t-l);
     font-weight: 600;
+  }
+  .apart {
+    margin-bottom: 16px;
   }
   .sub {
     margin: 18px 12px 6px;

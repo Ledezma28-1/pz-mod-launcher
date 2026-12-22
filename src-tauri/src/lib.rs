@@ -2031,15 +2031,15 @@ fn watch(
                     .ok();
             }
             let trial = measure.as_ref().and_then(|(_, _, without)| without.clone());
+            let since = unix_now().saturating_sub(state.seconds);
             if let Some((id, cache, without)) = measure
-                && let Err(e) = finish_measurement(&app, &id, &cache, &without, mods_loaded)
+                && let Err(e) = finish_measurement(&app, &id, &cache, &without, mods_loaded, since)
             {
                 logging::error(&format!("meter: {e}"));
             }
             window_on_play(&app, false);
             let _ = app.emit("session", &state);
             if let Some((origin, mod_id)) = trial {
-                let since = unix_now().saturating_sub(state.seconds);
                 let dir = store().ok().map(|a| a.folder(&origin));
                 let phase = TrialPhase::Ended {
                     at: dir
@@ -2194,6 +2194,7 @@ fn finish_measurement(
     cache: &std::path::Path,
     without: &Option<(String, String)>,
     mods_loaded: Option<f64>,
+    since: u64,
 ) -> R<()> {
     struct Temporary(Option<PathBuf>);
     impl Drop for Temporary {
@@ -2211,11 +2212,36 @@ fn finish_measurement(
     let e = app.state::<AppState>();
     let j = game(&e)?;
     let jfr_file = cache.join(pzmm_core::meter::JFR);
-    let jfr = pzmm_core::jfr::print(&j.folder, &jfr_file)
-        .ok()
-        .and_then(|t| pzmm_core::jfr::summarize_json(&t).ok());
+    let mut jfr = pzmm_core::jfr::print(&j.folder, &jfr_file)
+        .and_then(|t| pzmm_core::jfr::summarize_json(&t))
+        .inspect_err(|e| logging::error(&format!("meter: recording: {e}")))
+        .ok();
+    if let Some(s) = jfr.as_mut() {
+        let java: Vec<(String, String)> = profile_mods(&e, id)?
+            .iter()
+            .filter_map(|m| {
+                let package = m.info.as_ref()?.java.as_ref()?.pkg.clone()?;
+                Some((m.id()?.to_string(), package))
+            })
+            .collect();
+        if !java.is_empty() {
+            match pzmm_core::jfr::java_mods(&j.folder, &jfr_file, &java) {
+                Ok((samples, mods)) => (s.samples, s.java_mods) = (samples, mods),
+                Err(e) => logging::error(&format!("meter: Java mods: {e}")),
+            }
+        }
+    }
     let _ = std::fs::remove_file(&jfr_file);
-    let Some(view) = meter_view(app, id, cache)? else {
+    let view = meter_view(app, id, cache)?;
+    if view.as_ref().is_none_or(|v| v.game_start_s.is_none())
+        && let Some(s) = &jfr
+    {
+        let owner = without.as_ref().map_or(id, |(origin, _)| origin.as_str());
+        if pzmm_core::measurements::add_recording(&store()?.folder(owner), since, s).map_err(err)? {
+            let _ = app.emit("measurement", owner);
+        }
+    }
+    let Some(view) = view else {
         logging::info("meter: no report in this session");
         return Ok(());
     };

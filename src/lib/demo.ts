@@ -978,7 +978,7 @@ export async function demo<T>(cmd: string, args: Record<string, unknown>): Promi
       return r(
         ['off', 'none'].includes(meterParam())
           ? []
-          : demoMeasurements().map((m) => ({ at: m.at, meter: m.view.meter, precise: m.view.precise, elapsed_s: m.view.elapsed_s, played_s: m.view.played_s, fps: m.view.summary.fps, mods_loaded_s: m.mods_loaded_s, without: m.without, jfr: m.jfr && { heap_peak_mb: Math.max(...m.jfr.heap_used_mb.map((p) => p[1])), heap_max_mb: m.jfr.heap_max_mb, gc_count: m.jfr.gc_count, gc_pause_ms_total: m.jfr.gc_pause_ms_total, gc_pause_ms_max: m.jfr.gc_pause_ms_max, has_cpu: m.jfr.cpu_process.length > 0 } })),
+          : demoMeasurements().map((m) => ({ at: m.at, meter: m.view.meter, precise: m.view.precise, elapsed_s: m.view.elapsed_s, played_s: m.view.played_s, fps: m.view.summary.fps, mods_loaded_s: m.mods_loaded_s, without: m.without, jfr: m.jfr && { heap_peak_mb: Math.max(...m.jfr.heap_used_mb.map((p) => p[1])), heap_max_mb: m.jfr.heap_max_mb, gc_count: m.jfr.gc_count, gc_pause_ms_total: m.jfr.gc_pause_ms_total, gc_pause_ms_max: m.jfr.gc_pause_ms_max, has_cpu: m.jfr.cpu_process.length > 0, stall_count: m.jfr.stall_count, stall_game_count: m.jfr.stall_game_count, stall_ms_max: m.jfr.stall_ms_max, samples: m.jfr.samples, java_mods: m.jfr.java_mods } })),
       );
     case 'compare_measurements': {
       const [a, b] = demoMeasurements();
@@ -988,7 +988,9 @@ export async function demo<T>(cmd: string, args: Record<string, unknown>): Promi
           const old = a.view.mods.find((x) => x.id === m.id);
           return { id: m.id!, before: side(m.ns, b.view.elapsed_s), after: old ? side(old.ns, a.view.elapsed_s) : null };
         }),
-        warnings: [],
+        before: { fps: 57.9, frame_ms_p99: 31, slow_per_min: 18.2 },
+        after: { fps: 59.3, frame_ms_p99: 23, slow_per_min: 13.1 },
+        warnings: ['small_difference'],
       });
     }
     case 'launch_without':
@@ -1270,7 +1272,7 @@ function demoMeter(seconds = 754): MeterView {
     played_s: seconds - 71,
     overhead_ns: java ? 610_000_000 : 1_900_000_000,
     other_list: meterParam() === 'other',
-    summary: { fps: 59.3, frame_ms_avg: 16.9, frame_ms_p99: 23, frames: 45_349, slow_frames: 149, top: 'TrueActions' },
+    summary: { fps: 59.3, frame_ms_avg: 16.9, frame_ms_p99: 23, frame_ms_max: 276, frames: 45_349, slow_frames: 149, slow_from_ms: 24, top: 'TrueActions' },
     mods,
     calls: [
       { id: 'TrueActions', call: { file: '/ws/TrueActions/42/media/lua/client/TrueActions_Main.lua', mod: 'TrueActions', event: 'OnTick', fn: java ? 'onTick' : null, line: 214, ns: 14_000_000_000, calls: 45_000, max_ns: 41_000_000, errors: 0, bytes: 0 } },
@@ -1278,8 +1280,9 @@ function demoMeter(seconds = 754): MeterView {
       { id: 'game', call: { file: 'media/lua/client/ISUI/ISInventoryPane.lua', mod: null, event: '', fn: 'render', line: 1201, ns: 4_200_000_000, calls: 45_000, max_ns: 12_000_000, errors: 0, bytes: 0 } },
     ],
     spikes: [
-      { at_s: 64.2, ms: 41, top: ['TrueActions', 'RVInteriorExpansion'] },
-      { at_s: 391.7, ms: 22, top: ['ModOptions'] },
+      { at_s: 64.2, ms: 41, lua_ms: 31, costs: [{ name: 'TrueActions', ms: 24 }, { name: 'RVInteriorExpansion', ms: 5.2 }, { name: 'game', ms: 1.4 }] },
+      { at_s: 391.7, ms: 276, lua_ms: 6, costs: [{ name: 'ModOptions', ms: 4.1 }] },
+      { at_s: 512.3, ms: 38, lua_ms: 0, costs: [] },
     ],
     load: java ? costs.slice(0, 4).map(([id], i) => ({ key: `ws:1/${id}`, id, ns: [820, 340, 120, 60][i] * 1_000_000, calls: 14, max_ns: 90_000_000, errors: 0, bytes: 0, share: [0.61, 0.25, 0.09, 0.05][i], few_data: true })) : [],
     system: Array.from({ length: 12 }, (_, i) => ({ at_s: i * 60, heap_mb: 2100 + i * 85, cpu_ms: java ? null : 9 + (i % 3), gpu_ms: java ? null : 6 + (i % 2), zombies: 40 + i * 6, gc_count: java ? i * 4 : null, gc_ms: java ? i * 30 : null, cpu_process: java ? 0.31 + (i % 4) * 0.02 : null })),
@@ -1298,7 +1301,7 @@ function demoMeasurements(): Measurement[] {
   const b = demoMeter(612);
   b.mods = b.mods.map((m) => (m.id === 'TrueActions' ? { ...m, ns: m.ns * 1.4 } : m));
   return [
-    { at: now - 3600, view: a, jfr: { heap_used_mb: [[0, 1800], [600, 3100]], heap_max_mb: 8192, gc_count: 312, gc_pause_ms_total: 2140, gc_pause_ms_max: 38, cpu_process: [], cpu_machine: [] }, mods_loaded_s: 48, without },
+    { at: now - 3600, view: a, jfr: { heap_used_mb: [[0, 1800], [600, 3100]], heap_max_mb: 8192, gc_count: 312, gc_pause_ms_total: 2, gc_pause_ms_max: 0.1, cpu_process: [], cpu_machine: [], stall_count: 31, stall_game_count: 2, stall_ms_max: 542, samples: 41_200, java_mods: [{ id: 'ZBBetterFPS', samples: 940 }] }, mods_loaded_s: 48, without },
     { at: now - 90_000, view: b, jfr: null, mods_loaded_s: 51, without: null },
   ];
 }
