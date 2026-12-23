@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct ScriptObject {
     pub kind: String,
     pub module: String,
@@ -187,38 +189,10 @@ pub fn cosmetic(key: &str) -> bool {
     )
 }
 
-pub fn objects_of(path: &Path) -> Vec<ScriptObject> {
-    read_cached(path).0
-}
-
-pub fn refs_of(path: &Path) -> Vec<String> {
-    read_cached(path).1
-}
-
-fn read_cached(path: &Path) -> (Vec<ScriptObject>, Vec<String>) {
-    type Read = (Vec<ScriptObject>, Vec<String>);
-    type Cache = Mutex<HashMap<PathBuf, (u64, SystemTime, Read)>>;
-    static CACHE: OnceLock<Cache> = OnceLock::new();
-    let Ok(md) = std::fs::metadata(crate::paths::long(path)) else {
-        return Default::default();
-    };
-    let Ok(date) = md.modified() else {
-        return Default::default();
-    };
-    let cache = CACHE.get_or_init(Default::default);
-    if let Ok(g) = cache.lock()
-        && let Some((size, d, v)) = g.get(path)
-        && (*size, *d) == (md.len(), date)
-    {
-        return v.clone();
-    }
+pub(crate) fn read(path: &Path) -> (Vec<ScriptObject>, Vec<String>) {
     let bytes = std::fs::read(crate::paths::long(path)).unwrap_or_default();
     let text = String::from_utf8_lossy(&bytes);
-    let v = (parse(&text), template_refs(&text));
-    if let Ok(mut g) = cache.lock() {
-        g.insert(path.to_path_buf(), (md.len(), date, v.clone()));
-    }
-    v
+    (parse(&text), template_refs(&text))
 }
 
 pub fn template_refs(text: &str) -> Vec<String> {

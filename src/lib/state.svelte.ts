@@ -10,7 +10,7 @@ import { applyMotion, readMotion, type Motion } from './motion';
 import { readText, writeText } from './stored';
 import { DISCLAIMER_VERSION, shouldShow } from './disclaimer';
 import { updateMoment } from './update';
-import type { ServerItems, SaveCopyProgress, Trial, Layout, Removed, SaveGap, SteamProfile, AppSettingsData, BisectAnswer, BisectView, Fix, Environment, GameListChange, Issue, SessionState, OrderProposal, ProfileSummary, ProfileView, ViewProgress, WorkshopState, MeterView, MeterEvent } from './types';
+import type { ServerItems, SaveCopyProgress, Trial, Layout, Removed, SaveGap, SteamProfile, AppSettingsData, BisectAnswer, BisectView, Fix, Environment, GameListChange, Issue, SessionState, OrderProposal, ProfileSummary, ProfilesRead, ProfileView, ViewProgress, WorkshopState, MeterView, MeterEvent } from './types';
 
 export const ZB_IDS: Record<Channel, number> = { estable: 3619862853, beta: 3812624292 };
 
@@ -192,12 +192,8 @@ class State extends UpdateState {
     }
   }
 
-  async loadProfiles(read?: ProfileSummary[]) {
-    this.profiles = read ?? (await api.profiles());
-    api
-      .profilesUnreadable()
-      .then((v) => (this.unreadable = v))
-      .catch(() => {});
+  async loadProfiles(read?: ProfilesRead) {
+    [this.profiles, this.unreadable] = read ?? (await api.profiles());
     if (!this.profileId || !this.profiles.some((p) => p.id === this.profileId)) {
       const recent = [...this.profiles].sort((a, b) => (b.last_use ?? 0) - (a.last_use ?? 0))[0];
       this.profileId = recent?.id ?? null;
@@ -580,7 +576,7 @@ class State extends UpdateState {
           this.notify(t('ws.added_auto', { m: mods[0].name, p: name }));
           if (profile === this.profileId) await this.loadView();
         } catch (e) {
-          if ((await api.profiles()).some((p) => p.id === profile)) this.notify(message(e), 'error');
+          if ((await api.profiles())[0].some((p) => p.id === profile)) this.notify(message(e), 'error');
           else {
             this.toAdd.delete(ws);
             this.saveToAdd();

@@ -19,6 +19,7 @@ use pzmm_core::app_settings::{self, AppSettings};
 use pzmm_core::conflicts::{self, Context};
 use pzmm_core::game::{self, Game};
 use pzmm_core::maintenance;
+use pzmm_core::mod_cache;
 use pzmm_core::mods::{self, ScannedMod};
 use pzmm_core::profiles::{self, ModEntry, Profile, ProfileStore};
 use pzmm_core::sections::Layout;
@@ -405,6 +406,65 @@ fn profile_mods(e: &AppState, id: &str) -> R<Arc<Vec<ScannedMod>>> {
     Ok(Arc::new(all))
 }
 
+fn analysis_folder() -> R<PathBuf> {
+    app_data("analisis")
+}
+
+fn manifests(e: &AppState) -> std::collections::BTreeMap<u64, String> {
+    lock(&e.last_scan)
+        .as_ref()
+        .map(|l| l.manifests.clone())
+        .unwrap_or_default()
+}
+
+fn entries_to_analyze<'a>(
+    e: &AppState,
+    p: &Profile,
+    vis: &'a [ScannedMod],
+) -> Vec<conflicts::ProfileEntry<'a>> {
+    let entries = conflicts::profile_entries(p, vis);
+    if let Ok(dir) = analysis_folder() {
+        let enabled: Vec<&ScannedMod> = entries
+            .iter()
+            .filter(|x| x.enabled)
+            .filter_map(|x| x.found)
+            .collect();
+        let known = manifests(e);
+        mod_cache::fill(&dir, &enabled, &|id| known.get(&id).cloned());
+    }
+    entries
+}
+
+fn keep_analysis(app: &AppHandle, vis: Arc<Vec<ScannedMod>>) {
+    static ONE: Mutex<()> = Mutex::new(());
+    static CLEANED: AtomicBool = AtomicBool::new(false);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _one = lock(&ONE);
+        let e = app.state::<AppState>();
+        let Ok(dir) = analysis_folder() else { return };
+        let known = manifests(&e);
+        let mods: Vec<&ScannedMod> = vis.iter().collect();
+        mod_cache::save(&dir, &mods, &|id| known.get(&id).cloned());
+        if !CLEANED.swap(true, Ordering::SeqCst) {
+            mod_cache::clean(&dir, &vis);
+        }
+        let changed = mod_cache::verify(&dir, &vis);
+        if changed.is_empty() {
+            return;
+        }
+        logging::info(&format!("changed outside Steam: {}", changed.join(", ")));
+        if let Some(l) = lock(&e.last_scan).as_mut() {
+            for m in vis.iter().filter(|m| changed.contains(&m.key)) {
+                if let mods::Source::Workshop { id } = m.source {
+                    l.manifests.remove(&id);
+                }
+            }
+        }
+        changed_mods(&app);
+    });
+}
+
 fn visible_mods(e: &AppState, force: bool) -> R<Arc<Vec<ScannedMod>>> {
     let j = game(e)?;
     let mut g = lock(&e.mods);
@@ -512,27 +572,29 @@ async fn rescan(app: AppHandle) -> R<usize> {
         let e = app.state::<AppState>();
         *lock(&e.game) = None;
         *lock(&e.media) = None;
+        if let Ok(dir) = analysis_folder() {
+            mod_cache::clear(&dir);
+        }
         forget_mods(&e);
         Ok(visible_mods(&e, true)?.len())
     })
     .await
 }
 
-#[tauri::command(async)]
-fn profiles() -> R<Vec<ProfileSummary>> {
-    Ok(store()?.list().iter().map(ProfileSummary::of).collect())
-}
+type Unreadable = (String, String, String);
 
 #[tauri::command(async)]
-fn profiles_unreadable() -> R<Vec<(String, String, String)>> {
+fn profiles() -> R<(Vec<ProfileSummary>, Vec<Unreadable>)> {
     let a = store()?;
-    Ok(a.unreadable()
+    let (good, bad) = a.read_all();
+    let bad = bad
         .into_iter()
         .map(|(id, reason)| {
             let path = a.folder(&id).join(profiles::FILE).display().to_string();
             (id, path, reason)
         })
-        .collect())
+        .collect();
+    Ok((good.iter().map(ProfileSummary::of).collect(), bad))
 }
 
 #[tauri::command]
@@ -1069,7 +1131,7 @@ fn probe_report(app: AppHandle, id: String) -> R<Option<dto::ProbeReport>> {
     let media = game_media(&e)?;
     let asked = pzmm_core::probe::asked(&a.cache(&p.id));
     let predicted: Vec<(String, String)> = conflicts::lua_predictions(
-        &conflicts::profile_entries(&p, &vis),
+        &entries_to_analyze(&e, &p, &vis),
         &vis,
         &context(&j, &p, &media),
         if phase == "start" {
@@ -1155,15 +1217,15 @@ fn view_of(app: &AppHandle, id: &str) -> R<ProfileView> {
         tell("mods", 0, 0);
         let vis = profile_mods(&e, &id)?;
         let p = store()?.load(&id).map_err(err)?;
-        let resolved = conflicts::profile_entries(&p, &vis);
         tell("game", 0, 0);
         let media = game_media(&e)?;
+        let start = Instant::now();
+        let resolved = entries_to_analyze(&e, &p, &vis);
         let enabled: Vec<&ScannedMod> = resolved
             .iter()
             .filter(|x| x.enabled)
             .filter_map(|x| x.found)
             .collect();
-        let start = Instant::now();
         logging::info(&format!("analysis of {id}: {} enabled", enabled.len()));
         ScannedMod::index_all_with(&enabled, &counted("files"));
         let with_scripts: Vec<&ScannedMod> = enabled
@@ -1196,7 +1258,8 @@ fn view_of(app: &AppHandle, id: &str) -> R<ProfileView> {
         e.counts
             .lock()
             .map_err(err)?
-            .insert(id, (signature, v.counts.clone()));
+            .insert(id.clone(), (signature, v.counts.clone()));
+        keep_analysis(app, vis.clone());
         Ok(v)
     }
 }
@@ -1221,7 +1284,7 @@ async fn profile_maps_view(app: AppHandle, id: String, language: String) -> R<ma
         let media = game_media(&e)?;
         let vis = profile_mods(&e, &id)?;
         let p = store()?.load(&id).map_err(err)?;
-        let resolved = conflicts::profile_entries(&p, &vis);
+        let resolved = entries_to_analyze(&e, &p, &vis);
         Ok(maps_view::build(
             &j.folder,
             &media,
@@ -1266,7 +1329,7 @@ async fn profile_sort(
         let vis = profile_mods(&e, &id)?;
         let a = store()?;
         let mut p = a.load(&id).map_err(err)?;
-        let resolved = conflicts::profile_entries(&p, &vis);
+        let resolved = entries_to_analyze(&e, &p, &vis);
         let entries: Vec<order::Entry> = resolved.iter().map(|x| x.order_entry()).collect();
         let rules = pzmm_core::categories::user_rules(
             pzmm_core::game::user_folder_of(game(&e).ok().as_ref()).as_deref(),
@@ -1344,21 +1407,51 @@ fn spawn_watcher(app: &AppHandle, watcher: fn(&AppHandle)) {
     });
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+struct SteamMark {
+    game: Option<String>,
+    workshop: Option<String>,
+}
+
+#[derive(Default)]
+struct SteamFiles {
+    dates: [Option<SystemTime>; 2],
+    mark: SteamMark,
+}
+
+impl SteamFiles {
+    fn mark(&mut self, library: Option<&std::path::Path>) -> SteamMark {
+        let Some(apps) = library.map(|b| b.join("steamapps")) else {
+            return SteamMark::default();
+        };
+        let game = apps.join(format!("appmanifest_{PZ_APP_ID}.acf"));
+        let workshop = apps
+            .join("workshop")
+            .join(format!("appworkshop_{PZ_APP_ID}.acf"));
+        let date = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let dates = [date(&game), date(&workshop)];
+        if dates != self.dates {
+            self.dates = dates;
+            self.mark = SteamMark {
+                game: steam::read_app_manifest(&game)
+                    .ok()
+                    .map(|m| format!("{m:?}")),
+                workshop: library
+                    .and_then(|b| steam::read_workshop_state(b, PZ_APP_ID).ok())
+                    .map(|w| format!("{w:?}")),
+            };
+        }
+        self.mark.clone()
+    }
+}
+
 fn watch_mods(app: &AppHandle) {
     let mut lib: Option<PathBuf> = None;
-    let signature = |lib: &Option<PathBuf>| -> Vec<Option<std::time::SystemTime>> {
+    let mut steam_files = SteamFiles::default();
+    let mut signature = |lib: &Option<PathBuf>| -> (SteamMark, Vec<Option<SystemTime>>) {
         let mut paths: Vec<PathBuf> = Vec::new();
         if let Some(b) = lib {
-            paths.push(
-                b.join("steamapps")
-                    .join(format!("appmanifest_{PZ_APP_ID}.acf")),
-            );
             paths.push(steam::workshop_content_folder(b, PZ_APP_ID));
-            paths.push(
-                b.join("steamapps")
-                    .join("workshop")
-                    .join(format!("appworkshop_{PZ_APP_ID}.acf")),
-            );
         }
         let j = app
             .try_state::<AppState>()
@@ -1376,10 +1469,11 @@ fn watch_mods(app: &AppHandle) {
                 paths.push(dir);
             }
         }
-        paths
+        let dates = paths
             .iter()
             .map(|r| std::fs::metadata(r).and_then(|m| m.modified()).ok())
-            .collect()
+            .collect();
+        (steam_files.mark(lib.as_deref()), dates)
     };
     let mut previous = signature(&lib);
     loop {
@@ -1411,7 +1505,7 @@ fn watch_mods(app: &AppHandle) {
         }
         let now = signature(&lib);
         if now != previous {
-            if now.first() != previous.first() {
+            if now.0.game != previous.0.game {
                 let e = app.state::<AppState>();
                 let _ = e.game.lock().map(|mut g| *g = None);
                 let _ = e.media.lock().map(|mut g| *g = None);
@@ -1700,7 +1794,7 @@ async fn launch(app: AppHandle, id: String) -> R<u32> {
         let cache = a.cache(&p.id);
         let options = j.user_folder().map(|z| z.join("options.ini"));
         profiles::prepare_cache(&cache, &p, options.as_deref()).map_err(err)?;
-        let entries = conflicts::profile_entries(&p, &vis);
+        let entries = entries_to_analyze(&e, &p, &vis);
         if p.launch.probe {
             let media = game_media(&e)?;
             let ctx = context(&j, &p, &media);
@@ -2510,7 +2604,7 @@ fn diagnose(app: &AppHandle, id: &str, cache: &std::path::Path, ended: &Ended) -
     let vis = profile_mods(&e, id)?;
     let j = game(&e)?;
     let media = game_media(&e)?;
-    let resolved = conflicts::profile_entries(&p, &vis);
+    let resolved = entries_to_analyze(&e, &p, &vis);
     let findings = conflicts::analyze(&resolved, &vis, &context(&j, &p, &media));
     let blocked: Vec<String> = resolved
         .iter()
@@ -3410,14 +3504,15 @@ async fn profile_count(app: AppHandle, id: String) -> R<Count> {
         {
             return Ok(r.clone());
         }
-        let resolved = conflicts::profile_entries(&p, &vis);
+        let start = Instant::now();
+        let resolved = entries_to_analyze(&e, &p, &vis);
         let media = game_media(&e)?;
         let ctx = context(&j, &p, &media);
-        let start = Instant::now();
         let active = resolved.iter().filter(|x| x.enabled).count();
         logging::info(&format!("count of {id}: {active} enabled"));
         let r = Count::of(&p, &conflicts::analyze(&resolved, &vis, &ctx));
         logging::info(&format!("count of {id}: done in {:?}", start.elapsed()));
+        keep_analysis(&app, vis.clone());
         e.counts
             .lock()
             .map_err(err)?
@@ -3716,7 +3811,6 @@ pub fn run() {
             maintenance_webview,
             rescan,
             profiles,
-            profiles_unreadable,
             log_ui_error,
             profile_create,
             profile_rename,

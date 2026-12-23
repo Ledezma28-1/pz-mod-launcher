@@ -669,15 +669,13 @@ export async function demo<T>(cmd: string, args: Record<string, unknown>): Promi
       return r(new URLSearchParams(location.search).get('os') === 'linux' ? 'linux' : 'windows');
     case 'steam_profile':
       return r(state === 'nosteam' ? null : { steamid: '76561199808685238', name: 'Superviviente', minutes: 18_760, last_played: Math.floor(Date.now() / 1000) - 86_400 * 2, avatar: null });
-    case 'profiles':
-      if (state === 'empty') return r([profiles[1], profiles[0], profiles[2]]);
-      return r(state === 'noprofiles' ? [] : profiles.map((p) => (p.id === 'mi-partida' ? { ...p, sections: [...sections] } : p)));
-    case 'profiles_unreadable':
-      return r(
-        new URLSearchParams(location.search).get('unreadable')
-          ? [['partida-vieja', 'C:\\Users\\demo\\PZModManager\\perfiles\\partida-vieja\\perfil.toml', 'TOML parse error at line 3, column 9: invalid string']]
-          : [],
-      );
+    case 'profiles': {
+      const broken = new URLSearchParams(location.search).get('unreadable')
+        ? [['partida-vieja', 'C:\\Users\\demo\\PZModManager\\perfiles\\partida-vieja\\perfil.toml', 'TOML parse error at line 3, column 9: invalid string']]
+        : [];
+      if (state === 'empty') return r([[profiles[1], profiles[0], profiles[2]], broken]);
+      return r([state === 'noprofiles' ? [] : profiles.map((p) => (p.id === 'mi-partida' ? { ...p, sections: [...sections] } : p)), broken]);
+    }
     case 'choose_game':
       return r(undefined);
     case 'profile_rename': {

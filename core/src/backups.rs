@@ -37,7 +37,7 @@ pub struct Manifest {
 pub fn sha256(path: &Path) -> CoreResult<String> {
     let mut f = File::open(paths::long(path)).map_err(Error::io(path))?;
     let mut h = Sha256::new();
-    let mut buf = vec![0u8; 1 << 20];
+    let mut buf = vec![0u8; 1 << 16];
     loop {
         let n = f.read(&mut buf).map_err(Error::io(path))?;
         if n == 0 {

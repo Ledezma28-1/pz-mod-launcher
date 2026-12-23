@@ -267,7 +267,7 @@ pub fn attribute(issues: &mut [Issue], mods: &[ModSource], budget: std::time::Du
         }
     }
     let scanned: Vec<&crate::mods::ScannedMod> = mods.iter().map(|m| m.scanned).collect();
-    crate::mods::ScannedMod::script_refs_all(&scanned);
+    crate::mods::ScannedMod::scripts_all(&scanned);
     for i in issues
         .iter_mut()
         .filter(|i| i.mod_id.is_none() && i.kind == Kind::Script)

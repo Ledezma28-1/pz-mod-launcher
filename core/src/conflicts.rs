@@ -1853,10 +1853,7 @@ pub fn analyze_with(
     type Defined<'a> = BTreeMap<(&'a str, &'a str, &'a str), Vec<(usize, u64, &'a str)>>;
     let mut defined: Defined = BTreeMap::new();
     for (rel, i) in &script_files {
-        let objects = loaded[*i].1.script_objects();
-        let Some((_, objects)) = objects.iter().find(|(r, _)| r == rel) else {
-            continue;
-        };
+        let objects = loaded[*i].1.objects_in(rel);
         for o in objects.iter().filter(|o| scripts::compared(&o.kind)) {
             let v = defined
                 .entry((o.kind.as_str(), o.module.as_str(), o.name.as_str()))
@@ -2050,11 +2047,6 @@ pub fn analyze_with(
             }
         }
         let reads = read(rel) == Load::Reads;
-        let path_wins = if reads && !before.is_empty() {
-            loaded[wins].1.path_of(rel)
-        } else {
-            None
-        };
         for &p in before {
             let c = by_pair.entry((p, wins)).or_default();
             if !reads {
@@ -2066,13 +2058,12 @@ pub fn analyze_with(
                 if !is_appearance(rel) {
                     c.behavior += 1;
                 }
-                if rel.starts_with("media/scripts/")
-                    && rel.ends_with(".txt")
-                    && let (Some(a), Some(b)) = (loaded[p].1.path_of(rel), path_wins.as_ref())
-                {
-                    let kept = scripts::objects_of(b);
+                if rel.starts_with("media/scripts/") && rel.ends_with(".txt") {
+                    let kept = loaded[wins].1.objects_in(rel);
                     c.lost.extend(
-                        scripts::objects_of(&a)
+                        loaded[p]
+                            .1
+                            .objects_in(rel)
                             .iter()
                             .filter(|o| !kept.iter().any(|k| k.same_name(o)))
                             .map(scripts::ScriptObject::label),

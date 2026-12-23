@@ -28,6 +28,8 @@ export interface Environment {
   modifications: string[];
 }
 
+export type ProfilesRead = [ProfileSummary[], [string, string, string][]];
+
 export interface ProfileSummary {
   id: string;
   name: string;

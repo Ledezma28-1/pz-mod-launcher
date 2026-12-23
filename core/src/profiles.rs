@@ -644,29 +644,21 @@ impl ProfileStore {
     }
 
     pub fn list(&self) -> Vec<Profile> {
-        let mut v: Vec<Profile> = fs::read_dir(&self.root)
-            .map(|it| {
-                it.flatten()
-                    .filter_map(|e| self.load(&e.file_name().to_string_lossy()).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
-        v.sort_by_key(|p| p.created);
-        v
+        self.read_all().0
     }
 
-    pub fn unreadable(&self) -> Vec<(String, String)> {
-        fs::read_dir(&self.root)
-            .map(|it| {
-                it.flatten()
-                    .filter(|e| e.path().join(FILE).is_file())
-                    .filter_map(|e| {
-                        let id = e.file_name().to_string_lossy().into_owned();
-                        self.load(&id).err().map(|err| (id, err.to_string()))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+    pub fn read_all(&self) -> (Vec<Profile>, Vec<(String, String)>) {
+        let (mut good, mut bad) = (Vec::new(), Vec::new());
+        for e in fs::read_dir(&self.root).into_iter().flatten().flatten() {
+            let id = e.file_name().to_string_lossy().into_owned();
+            match self.load(&id) {
+                Ok(p) => good.push(p),
+                Err(why) if e.path().join(FILE).is_file() => bad.push((id, why.to_string())),
+                Err(_) => {}
+            }
+        }
+        good.sort_by_key(|p: &Profile| p.created);
+        (good, bad)
     }
 
     pub fn load(&self, id: &str) -> CoreResult<Profile> {

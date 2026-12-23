@@ -62,6 +62,7 @@
     (async () => {
       for (const id of ids) {
         if (cancelled) return;
+        if (app.profileId === id && app.loadingView) continue;
         if (app.view?.id === id) {
           counts[id] = app.view.counts;
           continue;

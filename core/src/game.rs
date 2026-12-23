@@ -427,8 +427,8 @@ pub fn modifications(folder: &Path) -> Vec<Modification> {
 pub fn media_index(folder: &Path) -> std::collections::BTreeSet<String> {
     crate::conflicts::forget_game_files();
     crate::maps::forget_game();
-    crate::mods::files_under(&folder.join("media"))
-        .into_keys()
-        .map(|r| format!("media/{}", r.to_lowercase()))
+    crate::mods::walk(&folder.join("media"), false)
+        .into_iter()
+        .map(|f| format!("media/{}", f.rel.to_lowercase()))
         .collect()
 }

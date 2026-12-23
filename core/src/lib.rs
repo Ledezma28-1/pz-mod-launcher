@@ -18,6 +18,7 @@ pub mod maintenance;
 pub mod maps;
 pub mod measurements;
 pub mod meter;
+pub mod mod_cache;
 pub mod mod_list;
 pub mod modinfo;
 pub mod mods;

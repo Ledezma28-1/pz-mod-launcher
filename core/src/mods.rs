@@ -1,8 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::modinfo::ModInfo;
 use crate::paths;
@@ -36,31 +38,35 @@ pub struct ScannedMod {
     pub info: Option<ModInfo>,
     pub error: Option<String>,
     #[serde(skip)]
-    index: std::sync::OnceLock<FileIndex>,
-    #[serde(skip)]
-    maps: std::sync::OnceLock<Vec<String>>,
-    #[serde(skip)]
-    scripts: std::sync::OnceLock<Vec<(String, Vec<crate::scripts::ScriptObject>)>>,
-    #[serde(skip)]
-    script_refs: std::sync::OnceLock<std::collections::BTreeSet<String>>,
-    #[serde(skip)]
-    lua_defs: std::sync::OnceLock<std::collections::HashMap<String, Vec<crate::lua::Def>>>,
-    #[serde(skip)]
-    contents: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Content>>>,
+    pub(crate) data: std::sync::Arc<ModData>,
 }
 
-#[derive(Debug, Clone, Default)]
-struct Content {
-    size: Option<Option<u64>>,
-    hash: Option<Option<String>>,
+#[derive(Debug, Default)]
+pub(crate) struct ModData {
+    pub(crate) index: OnceLock<FileIndex>,
+    maps: OnceLock<Vec<String>>,
+    pub(crate) scripts: OnceLock<Scripts>,
+    pub(crate) lua_defs: OnceLock<LuaDefs>,
+    pub(crate) hashes: Mutex<HashMap<String, Option<String>>>,
+    pub(crate) kept: Mutex<crate::mod_cache::Kept>,
 }
 
-#[derive(Debug, Clone, Default)]
-struct FileIndex {
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Scripts {
+    objects: Vec<(String, Vec<crate::scripts::ScriptObject>)>,
+    refs: BTreeSet<String>,
+}
+
+pub(crate) type LuaDefs = HashMap<String, Vec<crate::lua::Def>>;
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct FileIndex {
     paths: Vec<String>,
     roots: Vec<u8>,
     shadows: Vec<bool>,
     disk: Vec<String>,
+    sizes: Vec<u64>,
+    pub(crate) stamp: u64,
 }
 
 impl ScannedMod {
@@ -90,29 +96,14 @@ impl ScannedMod {
     }
 
     pub fn files(&self) -> BTreeMap<String, PathBuf> {
-        self.files_by_root()
-            .into_iter()
-            .map(|(rel, (path, ..))| (rel, path))
+        self.relative_paths()
+            .iter()
+            .filter_map(|r| Some((r.clone(), self.path_of(r)?)))
             .collect()
     }
 
-    fn files_by_root(&self) -> BTreeMap<String, (PathBuf, usize, bool, String)> {
-        let mut out = BTreeMap::new();
-        for (n, root) in self.roots().into_iter().enumerate() {
-            for (rel, path) in files_under(&paths::long(&root)) {
-                if rel.eq_ignore_ascii_case("mod.info") {
-                    continue;
-                }
-                let key = rel.to_lowercase();
-                let shadows = out.contains_key(&key);
-                out.insert(key, (path, n, shadows, rel));
-            }
-        }
-        out
-    }
-
     pub fn maps(&self) -> Vec<String> {
-        self.maps.get_or_init(|| self.read_maps()).clone()
+        self.data.maps.get_or_init(|| self.read_maps()).clone()
     }
 
     fn read_maps(&self) -> Vec<String> {
@@ -149,78 +140,102 @@ impl ScannedMod {
     }
 
     fn index(&self) -> &FileIndex {
-        self.index.get_or_init(|| {
-            let mut ix = FileIndex::default();
-            for (rel, (_, n, shadows, disk)) in self.files_by_root() {
-                ix.disk.push(if disk == rel { String::new() } else { disk });
-                ix.paths.push(rel);
-                ix.roots.push(n as u8);
-                ix.shadows.push(shadows);
+        self.data.index.get_or_init(|| self.read_index())
+    }
+
+    pub(crate) fn read_index(&self) -> FileIndex {
+        let mut all: Vec<(String, u8, Walked)> = Vec::new();
+        for (n, root) in self.roots().iter().enumerate() {
+            all.extend(
+                walk(&paths::long(root), true)
+                    .into_iter()
+                    .filter(|f| !f.rel.eq_ignore_ascii_case("mod.info"))
+                    .map(|f| (f.rel.to_lowercase(), n as u8, f)),
+            );
+        }
+        all.sort_unstable_by(|a, b| (&a.0, a.1, &a.2.rel).cmp(&(&b.0, b.1, &b.2.rel)));
+        let mut ix = FileIndex::default();
+        let mut stamp = std::hash::DefaultHasher::new();
+        for (key, root, f) in all {
+            (root, &f.rel, f.size, f.date).hash(&mut stamp);
+            let shadows = ix.paths.last() == Some(&key);
+            if shadows {
+                ix.paths.pop();
+                ix.roots.pop();
+                ix.shadows.pop();
+                ix.disk.pop();
+                ix.sizes.pop();
             }
-            ix
-        })
+            ix.disk
+                .push(if f.rel == key { String::new() } else { f.rel });
+            ix.paths.push(key);
+            ix.roots.push(root);
+            ix.shadows.push(shadows);
+            ix.sizes.push(f.size);
+        }
+        ix.stamp = stamp.finish();
+        ix
     }
 
     pub fn size_of(&self, rel: &str) -> Option<u64> {
-        if let Some(s) = self
-            .contents
-            .lock()
-            .ok()
-            .and_then(|g| g.get(rel).and_then(|c| c.size))
-        {
-            return s;
-        }
-        let s = self
-            .path_of(rel)
-            .and_then(|p| fs::metadata(p).ok())
-            .map(|m| m.len());
-        if let Ok(mut g) = self.contents.lock() {
-            g.entry(rel.to_string()).or_default().size = Some(s);
-        }
-        s
+        let ix = self.index();
+        ix.find(rel).map(|i| ix.sizes[i])
     }
 
     pub fn hash_of(&self, rel: &str) -> Option<String> {
         if let Some(h) = self
-            .contents
+            .data
+            .hashes
             .lock()
             .ok()
-            .and_then(|g| g.get(rel).and_then(|c| c.hash.clone()))
+            .and_then(|g| g.get(rel).cloned())
         {
             return h;
         }
         let h = self
             .path_of(rel)
             .and_then(|p| crate::backups::sha256(&p).ok());
-        if let Ok(mut g) = self.contents.lock() {
-            g.entry(rel.to_string()).or_default().hash = Some(h.clone());
+        if let Ok(mut g) = self.data.hashes.lock() {
+            g.insert(rel.to_string(), h.clone());
         }
         h
     }
 
-    pub fn script_objects(&self) -> &[(String, Vec<crate::scripts::ScriptObject>)] {
-        self.scripts.get_or_init(|| {
-            self.relative_paths()
+    fn scripts(&self) -> &Scripts {
+        self.data.scripts.get_or_init(|| {
+            let mut out = Scripts::default();
+            for r in self
+                .relative_paths()
                 .iter()
                 .filter(|r| r.starts_with("media/scripts/") && r.ends_with(".txt"))
-                .filter_map(|r| Some((r.clone(), crate::scripts::objects_of(&self.path_of(r)?))))
-                .collect()
+            {
+                let Some(path) = self.path_of(r) else {
+                    continue;
+                };
+                let (objects, refs) = crate::scripts::read(&path);
+                out.objects.push((r.clone(), objects));
+                out.refs.extend(refs);
+            }
+            out
         })
     }
 
-    pub fn script_refs(&self) -> &std::collections::BTreeSet<String> {
-        self.script_refs.get_or_init(|| {
-            self.relative_paths()
-                .iter()
-                .filter(|r| r.starts_with("media/scripts/") && r.ends_with(".txt"))
-                .filter_map(|r| self.path_of(r))
-                .flat_map(|p| crate::scripts::refs_of(&p))
-                .collect()
-        })
+    pub fn script_objects(&self) -> &[(String, Vec<crate::scripts::ScriptObject>)] {
+        &self.scripts().objects
+    }
+
+    pub fn objects_in(&self, rel: &str) -> &[crate::scripts::ScriptObject] {
+        let all = self.script_objects();
+        all.binary_search_by(|(r, _)| r.as_str().cmp(rel))
+            .map_or(&[], |i| &all[i].1)
+    }
+
+    pub fn script_refs(&self) -> &BTreeSet<String> {
+        &self.scripts().refs
     }
 
     pub fn lua_definitions(&self) -> &std::collections::HashMap<String, Vec<crate::lua::Def>> {
-        self.lua_defs.get_or_init(|| {
+        self.data.lua_defs.get_or_init(|| {
             self.relative_paths()
                 .iter()
                 .filter(|r| crate::lua::is_code(r))
@@ -240,16 +255,6 @@ impl ScannedMod {
                 m.lua_definitions();
             },
             progress,
-        );
-    }
-
-    pub fn script_refs_all(mods: &[&ScannedMod]) {
-        in_threads(
-            mods,
-            |m| {
-                m.script_refs();
-            },
-            &|_, _| {},
         );
     }
 
@@ -283,7 +288,7 @@ impl ScannedMod {
 
     pub fn path_of(&self, rel: &str) -> Option<PathBuf> {
         let ix = self.index();
-        let i = ix.paths.binary_search_by(|p| p.as_str().cmp(rel)).ok()?;
+        let i = ix.find(rel)?;
         let root = self.roots().into_iter().nth(ix.roots[i] as usize)?;
         let disk = ix.disk[i].as_str();
         Some(paths::long(&root.join(if disk.is_empty() {
@@ -294,34 +299,92 @@ impl ScannedMod {
     }
 }
 
-pub(crate) fn files_under(root: &Path) -> BTreeMap<String, PathBuf> {
-    let files = std::sync::Mutex::new(BTreeMap::new());
-    let mut level = vec![root.to_path_buf()];
-    while !level.is_empty() {
-        let next = std::sync::Mutex::new(Vec::new());
-        let list = |dir: &PathBuf| {
-            let (mut here, mut below) = (Vec::new(), Vec::new());
-            for e in fs::read_dir(dir).into_iter().flatten().flatten() {
-                let path = e.path();
-                match e.file_type() {
-                    Ok(t) if t.is_dir() => below.push(path),
-                    Ok(t) if t.is_file() => {
-                        here.extend(paths::relative(root, &path).map(|r| (r, path)))
-                    }
-                    _ => {}
-                }
-            }
-            files.lock().unwrap_or_else(|e| e.into_inner()).extend(here);
-            next.lock().unwrap_or_else(|e| e.into_inner()).extend(below);
-        };
-        if level.len() < 64 {
-            level.iter().for_each(list);
-        } else {
-            in_threads(&level, list, &|_, _| {});
-        }
-        level = next.into_inner().unwrap_or_else(|e| e.into_inner());
+impl FileIndex {
+    fn find(&self, rel: &str) -> Option<usize> {
+        self.paths.binary_search_by(|p| p.as_str().cmp(rel)).ok()
     }
-    files.into_inner().unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Debug)]
+pub(crate) struct Walked {
+    pub(crate) rel: String,
+    pub(crate) size: u64,
+    pub(crate) date: u64,
+}
+
+pub(crate) fn walk(root: &Path, stat: bool) -> Vec<Walked> {
+    type Dir = (PathBuf, String);
+    let list = |(dir, start): &Dir, files: &mut Vec<Walked>, below: &mut Vec<Dir>| {
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let rel = format!("{start}{}", e.file_name().to_string_lossy());
+            match e.file_type() {
+                Ok(t) if t.is_dir() => below.push((e.path(), rel + "/")),
+                Ok(t) if t.is_file() => {
+                    let md = stat.then(|| e.metadata().ok()).flatten();
+                    files.push(Walked {
+                        rel,
+                        size: md.as_ref().map_or(0, fs::Metadata::len),
+                        date: md
+                            .and_then(|m| m.modified().ok())
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map_or(0, |d| d.as_nanos() as u64),
+                    });
+                }
+                _ => {}
+            }
+        }
+    };
+    let mut files = Vec::new();
+    let mut pending = vec![(root.to_path_buf(), String::new())];
+    while pending.len() < 32 {
+        let Some(dir) = pending.pop() else {
+            return files;
+        };
+        list(&dir, &mut files, &mut pending);
+    }
+    let queue = Mutex::new((pending, 0usize));
+    let more = std::sync::Condvar::new();
+    let all = Mutex::new(files);
+    std::thread::scope(|s| {
+        for _ in 0..threads() {
+            s.spawn(|| {
+                let (mut files, mut below) = (Vec::new(), Vec::new());
+                loop {
+                    let dir = {
+                        let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+                        loop {
+                            if let Some(dir) = q.0.pop() {
+                                q.1 += 1;
+                                break dir;
+                            }
+                            if q.1 == 0 {
+                                drop(q);
+                                more.notify_all();
+                                all.lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .append(&mut files);
+                                return;
+                            }
+                            q = more.wait(q).unwrap_or_else(|e| e.into_inner());
+                        }
+                    };
+                    list(&dir, &mut files, &mut below);
+                    let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+                    q.0.append(&mut below);
+                    q.1 -= 1;
+                    drop(q);
+                    more.notify_all();
+                }
+            });
+        }
+    });
+    all.into_inner().unwrap_or_else(|e| e.into_inner())
+}
+
+fn threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(2, 8)
 }
 
 pub(crate) fn in_threads<T: Sync>(
@@ -329,10 +392,7 @@ pub(crate) fn in_threads<T: Sync>(
     f: impl Fn(&T) + Sync,
     progress: &(dyn Fn(usize, usize) + Sync),
 ) {
-    let threads = std::thread::available_parallelism()
-        .map_or(4, |n| n.get())
-        .clamp(2, 8)
-        .min(items.len());
+    let threads = threads().min(items.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let done = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|s| {
@@ -423,12 +483,7 @@ pub fn resolve(folder: &Path, source: Source, key: String, game: Version) -> Sca
         path_info,
         info,
         error,
-        index: std::sync::OnceLock::new(),
-        maps: std::sync::OnceLock::new(),
-        scripts: std::sync::OnceLock::new(),
-        script_refs: std::sync::OnceLock::new(),
-        lua_defs: std::sync::OnceLock::new(),
-        contents: Default::default(),
+        data: Default::default(),
     }
 }
 
@@ -486,12 +541,8 @@ pub fn scan_workshop_reusing(
         .collect();
     let read: std::sync::Mutex<BTreeMap<u64, Vec<ScannedMod>>> = Default::default();
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4)
-        .clamp(2, 8);
     std::thread::scope(|sc| {
-        for _ in 0..threads {
+        for _ in 0..threads() {
             sc.spawn(|| {
                 loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
