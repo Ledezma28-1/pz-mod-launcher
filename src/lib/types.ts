@@ -313,9 +313,49 @@ export interface NewProfile {
 export interface AppSettingsData {
   window_on_play: WindowOnPlay;
   update_mode: UpdateMode;
+  save_copies: boolean;
+  save_copies_keep: number;
   integrity_check: boolean;
   new_profile: NewProfile;
   clear_webview_cache: boolean;
+}
+
+export interface PlaceView {
+  place: string;
+  name: string | null;
+  gone: boolean;
+  saves: SaveInfo[];
+}
+
+export interface SaveInfo {
+  key: string;
+  mode: string;
+  name: string;
+  changed: number | null;
+  copies: SaveCopy[];
+}
+
+export interface SaveCopy {
+  id: string;
+  made: number;
+  bytes: number;
+  game: string | null;
+  mods: number | null;
+  pinned: boolean;
+  damaged: boolean;
+}
+
+export interface RestoreInfo {
+  folder: string | null;
+  writes_game_folder: boolean;
+  enough_space: boolean;
+  updated: string[];
+  missing: string[];
+}
+
+export interface SaveCopyProgress {
+  key: string;
+  phase: { kind: 'copying' | 'restoring'; done: number; total: number } | { kind: 'ended'; error: string | null };
 }
 
 export interface FoldersInfo {

@@ -23,6 +23,7 @@
   import Terminal from '@lucide/svelte/icons/square-terminal';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import DetailPanel from './lib/components/DetailPanel.svelte';
+  import Saves from './lib/components/Saves.svelte';
   import Library from './lib/components/Library.svelte';
   import Workshop from './lib/components/Workshop.svelte';
   import Home from './lib/components/Home.svelte';
@@ -135,7 +136,7 @@
       if (q.get('zb') === 'ask') app.zbAskUninstall = 'estable';
       if (q.get('zb') === 'downloading') app.zbPending = { channel: 'beta', since: Date.now(), from: null };
       const screen = q.get('screen');
-      if (screen === 'home' || screen === 'help' || screen === 'profile' || screen === 'library' || screen === 'workshop' || screen === 'zb' || screen === 'install' || screen === 'settings') app.screen = screen;
+      if (screen === 'home' || screen === 'help' || screen === 'profile' || screen === 'library' || screen === 'saves' || screen === 'workshop' || screen === 'zb' || screen === 'install' || screen === 'settings') app.screen = screen;
     }
   });
 
@@ -311,6 +312,8 @@
           {/if}
         {:else if app.screen === 'library'}
           <Library />
+        {:else if app.screen === 'saves'}
+          <Saves />
         {:else if app.screen === 'workshop'}
           <Workshop />
         {:else if app.screen === 'zb'}
@@ -351,6 +354,13 @@
           <Terminal size={13} strokeWidth={1.75} />{t('console.console')}
           {#if consoleErrors > 0}<span class="count-err num">{consoleErrors}</span>{/if}
         </button>
+        {#if app.saveCopy}
+          <span class="msg">
+            {t(app.saveCopy.restoring ? 'savecopy.restoring' : 'savecopy.copying', { n: app.saveCopy.name })}
+            <span class="num" aria-hidden="true">{app.saveCopy.percent} %</span>
+          </span>
+          <button class="btn subtle undo" onclick={() => api.saveCopyCancel()}>{t('common.cancel')}</button>
+        {/if}
         {#if app.state}
           <span class:severity-blocks={app.state.kind === 'error'} class="msg">
             {#if app.state.kind === 'error'}<CircleX size={13} strokeWidth={2} />{:else}<Check size={13} strokeWidth={2} />{/if}

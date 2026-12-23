@@ -2,6 +2,7 @@
   import Plus from '@lucide/svelte/icons/plus';
   import House from '@lucide/svelte/icons/house';
   import Library from '@lucide/svelte/icons/library';
+  import Save from '@lucide/svelte/icons/save';
   import Compass from '@lucide/svelte/icons/compass';
   import Puzzle from '@lucide/svelte/icons/puzzle';
   import HardDrive from '@lucide/svelte/icons/hard-drive';
@@ -31,6 +32,7 @@
 
   const sections: { id: Screen; icon: typeof Library; key: Parameters<typeof t>[0] }[] = [
     { id: 'library', icon: Library, key: 'nav.library' },
+    { id: 'saves', icon: Save, key: 'nav.saves' },
     { id: 'workshop', icon: Compass, key: 'nav.workshop' },
     { id: 'zb', icon: Puzzle, key: 'nav.zombiebuddy' },
     { id: 'install', icon: HardDrive, key: 'nav.install' },

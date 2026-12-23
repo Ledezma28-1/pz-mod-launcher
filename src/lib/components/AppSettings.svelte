@@ -271,6 +271,22 @@
           <p class="help">{t('settings.integrity_help')}</p>
         </div>
       </div>
+      <div class="group">
+        <span class="tag">{t('nav.saves')}</span>
+        <div class="with-help">
+          <label class="checkbox">
+            <input type="checkbox" checked={s.save_copies} onchange={(e) => change({ save_copies: e.currentTarget.checked })} />
+            {t('settings.save_copies')}
+          </label>
+          <label class="keep">
+            {t('settings.save_copies_keep')}
+            <select class="field num" value={s.save_copies_keep} onchange={(e) => change({ save_copies_keep: Number(e.currentTarget.value) })}>
+              {#each { length: 20 } as _, i (i)}<option value={i + 1}>{i + 1}</option>{/each}
+            </select>
+          </label>
+          <p class="help">{t('settings.save_copies_help')}</p>
+        </div>
+      </div>
 
       <h2>{t('settings.section.new_profile')}</h2>
       {#if draft}
@@ -560,6 +576,13 @@
     max-width: 62ch;
     color: var(--ink-2);
     font-size: var(--t-xs);
+  }
+  .keep {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+    font-size: var(--t-s);
   }
   .help.lead {
     margin-bottom: -2px;

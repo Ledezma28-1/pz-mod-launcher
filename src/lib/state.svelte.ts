@@ -1,5 +1,5 @@
 
-import { onConsole, onChangedMods, onSession, onViewProgress, onMeter, onMeasurement, onTrial, api, inTauri, message } from './api';
+import { onConsole, onChangedMods, onSession, onViewProgress, onMeter, onMeasurement, onSaveCopy, onTrial, api, inTauri, message } from './api';
 import { fixMod, i18n, t, type Key } from './i18n.svelte';
 import { steam } from './steam.svelte';
 import { channelOf, shouldInstall, updateToNotify, type Channel } from './zb-flow';
@@ -10,11 +10,11 @@ import { applyMotion, readMotion, type Motion } from './motion';
 import { readText, writeText } from './stored';
 import { DISCLAIMER_VERSION, shouldShow } from './disclaimer';
 import { updateMoment } from './update';
-import type { Trial, Layout, Removed, SaveGap, SteamProfile, AppSettingsData, BisectAnswer, BisectView, Fix, Environment, GameListChange, Issue, SessionState, OrderProposal, ProfileSummary, ProfileView, ViewProgress, WorkshopState, MeterView, MeterEvent } from './types';
+import type { SaveCopyProgress, Trial, Layout, Removed, SaveGap, SteamProfile, AppSettingsData, BisectAnswer, BisectView, Fix, Environment, GameListChange, Issue, SessionState, OrderProposal, ProfileSummary, ProfileView, ViewProgress, WorkshopState, MeterView, MeterEvent } from './types';
 
 export const ZB_IDS: Record<Channel, number> = { estable: 3619862853, beta: 3812624292 };
 
-export type Screen = 'home' | 'help' | 'profile' | 'library' | 'workshop' | 'zb' | 'install' | 'settings';
+export type Screen = 'home' | 'help' | 'profile' | 'library' | 'saves' | 'workshop' | 'zb' | 'install' | 'settings';
 export type Tab = 'order' | 'conflicts' | 'maps' | 'export' | 'sandbox' | 'console' | 'performance' | 'settings';
 export type Theme = 'system' | 'light' | 'dark';
 const STORED_THEME: Record<Theme, string> = { system: 'sistema', light: 'claro', dark: 'oscuro' };
@@ -62,6 +62,8 @@ class State extends UpdateState {
   meters = $state.raw<Record<string, MeterView>>({});
   versionMeasurements = $state(0);
   trial = $state<Trial | null>(null);
+  saveCopy = $state<{ name: string; restoring: boolean; percent: number } | null>(null);
+  versionSaves = $state(0);
   trialOpened = false;
   compare = $state<{ profile: string; before: number | null; after: number } | null>(null);
   gameList = $state<GameListChange | null>(null);
@@ -154,6 +156,7 @@ class State extends UpdateState {
     await onMeter((m) => this.receiveMeter(m));
     await onMeasurement(() => this.versionMeasurements++);
     await onTrial((x) => void this.receiveTrial(x));
+    await onSaveCopy((x) => this.receiveSaveCopy(x));
     await onViewProgress((p) => {
       if (!inTauri || (this.loadingView && p.profile === this.profileId)) this.viewProgress = p;
     });
@@ -671,6 +674,17 @@ class State extends UpdateState {
     await this.chooseProfile(x.origin);
     this.tab = 'performance';
     this.showDetail = false;
+  }
+
+  receiveSaveCopy({ key, phase }: SaveCopyProgress) {
+    const name = key.slice(key.lastIndexOf('/') + 1);
+    if (phase.kind !== 'ended') {
+      this.saveCopy = { name, restoring: phase.kind === 'restoring', percent: phase.total ? Math.min(100, Math.floor((phase.done / phase.total) * 100)) : 0 };
+      return;
+    }
+    this.saveCopy = null;
+    this.versionSaves++;
+    if (phase.error) this.notify(t('savecopy.failed', { n: name, e: message(phase.error) }), 'error');
   }
 
   async openLogs() {

@@ -1,6 +1,6 @@
 
 import { errorNotes } from './ui-errors';
-import type {
+import type { PlaceView, RestoreInfo, SaveCopyProgress,
   Layout,
   MeterRead,
   MeasurementHeader,
@@ -173,6 +173,14 @@ export const api = {
   trialInfo: (id: string) => call<TrialInfo>('trial_info', { id }),
   libraryCount: () => call<number>('library_count'),
   trialCancel: () => call<void>('trial_cancel'),
+  saveCopies: () => call<PlaceView[]>('save_copies_view'),
+  saveCopyNow: (key: string) => call<boolean>('save_copy_now', { key }),
+  saveCopyCancel: () => call<void>('save_copy_cancel'),
+  saveCopyPin: (id: string, on: boolean) => call<void>('save_copy_pin', { id, on }),
+  saveCopyDelete: (id: string) => call<void>('save_copy_delete', { id }),
+  saveCopyCheck: (id: string, target: string | null) => call<RestoreInfo>('save_copy_check', { id, target }),
+  saveCopyRestore: (id: string, target: string | null, label: string) => call<string | null>('save_copy_restore', { id, target, label }),
+  saveThumb: (key: string) => call<string | null>('save_thumb', { key }),
   workshopTags: () => call<string[]>('workshop_tags'),
   workshopSearch: (query: WorkshopQuery) => call<WorkshopPage>('workshop_search', { query }),
   workshopDetails: (ids: number[], complete: boolean) => call<WorkshopDetails[]>('workshop_details', { ids, complete }),
@@ -224,6 +232,15 @@ export async function onTrial(f: (e: Trial) => void): Promise<() => void> {
   if (!inTauri) return () => {};
   const { listen } = await import('@tauri-apps/api/event');
   return listen<Trial>('trial', (ev) => f(ev.payload));
+}
+
+export async function onSaveCopy(f: (e: SaveCopyProgress) => void): Promise<() => void> {
+  if (!inTauri) {
+    if (new URLSearchParams(location.search).get('saves') === 'copying') f({ key: 'juego/Apocalypse/2026-12-20_21-14-03', phase: { kind: 'copying', done: 45, total: 100 } });
+    return () => {};
+  }
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<SaveCopyProgress>('save-copy', (ev) => f(ev.payload));
 }
 
 export async function onConsole(f: (e: ConsoleLines) => void): Promise<() => void> {

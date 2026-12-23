@@ -27,6 +27,7 @@ pub mod platform;
 pub mod probe;
 pub mod profiles;
 pub mod sandbox;
+pub mod save_copies;
 pub mod saves;
 pub mod scripts;
 pub mod sections;

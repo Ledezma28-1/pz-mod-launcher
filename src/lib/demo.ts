@@ -1,6 +1,6 @@
 
 import type { ReleaseNote } from './update';
-import type { UpdateStatus, AppSettingsData, BisectView, Diagnosis, ModDetails, Environment, Row, Finding, LibraryMod, ProfileSummary, ModKind, ProfileView, Layout, MeterView, Measurement } from './types';
+import type { PlaceView, SaveCopy, SaveInfo, UpdateStatus, AppSettingsData, BisectView, Diagnosis, ModDetails, Environment, Row, Finding, LibraryMod, ProfileSummary, ModKind, ProfileView, Layout, MeterView, Measurement } from './types';
 
 const state = new URLSearchParams(location.search).get('state') ?? 'normal';
 const zbDemo = new URLSearchParams(location.search).get('zb');
@@ -1007,6 +1007,37 @@ export async function demo<T>(cmd: string, args: Record<string, unknown>): Promi
       return r([]);
     case 'workshop_subscribe':
       return r([]);
+    case 'save_copies_view':
+      if (savesParam === 'error') throw 'no se pudo acceder a C:\\Users\\demo\\Zomboid\\Saves: Acceso denegado. (os error 5)';
+      if (savesParam === 'loading') await wait(1e9);
+      return r(structuredClone(savesDemo));
+    case 'save_copy_now': {
+      const s = savesDemo.flatMap((p) => p.saves).find((s) => s.key === args.key)!;
+      s.copies.unshift({ id: `${s.key}/${Date.now()}`, made: Date.now() / 1000, bytes: 16_900_000, game: '42.23.0', mods: 58, pinned: false, damaged: false });
+      return r(true);
+    }
+    case 'save_copy_pin':
+      for (const c of savesDemo.flatMap((p) => p.saves).flatMap((s) => s.copies)) if (c.id === args.id) c.pinned = !!args.on;
+      return r(undefined);
+    case 'save_copy_delete':
+      for (const s of savesDemo.flatMap((p) => p.saves)) s.copies = s.copies.filter((c) => c.id !== args.id);
+      return r(undefined);
+    case 'save_copy_check': {
+      const game = String(args.target ?? args.id).startsWith('juego');
+      return r({
+        folder: game ? 'C:\\Users\\demo\\Zomboid\\Saves\\Apocalypse' : 'C:\\Users\\demo\\PZModManager\\perfiles\\mi-partida\\Zomboid\\Saves\\Sandbox',
+        writes_game_folder: game,
+        enough_space: savesParam !== 'nospace',
+        updated: ['TrueActions', 'ZBBetterFPS'],
+        missing: ['TombBodyTex'],
+      });
+    }
+    case 'save_copy_restore':
+      return r(`Riverside_copia_${args.label}`);
+    case 'save_copy_cancel':
+      return r(undefined);
+    case 'save_thumb':
+      return r(String(args.key).includes('Louisville') ? null : saveThumbDemo(String(args.key)));
     case 'backups_list':
       return r([{ name: '2026-10-21_20-15-48-zombiebuddy', reason: 'instalar o actualizar ZombieBuddy', created: 1792613749, files: 4 }]);
     case 'launch':
@@ -1237,9 +1268,39 @@ function bisectStep(i: number): BisectView {
 const bisectParam = new URLSearchParams(location.search).get('bisect');
 let bisectDemo: BisectView | null = bisectParam === 'done' ? bisectStep(5) : bisectParam ? bisectStep(1) : null;
 
+const savesParam = new URLSearchParams(location.search).get('saves');
+const savesDemo: PlaceView[] = savesParam === 'empty' ? [] : demoSaves(savesParam === 'many' ? 400 : 3);
+
+function demoSaves(n: number): PlaceView[] {
+  const now = Math.floor(Date.now() / 1000);
+  const h = 3600;
+  const copy = (key: string, ago: number, more: Partial<SaveCopy> = {}): SaveCopy => ({ id: `${key}/${ago}`, made: now - ago, bytes: 16_500_000, game: '42.23.0', mods: 58, pinned: false, damaged: false, ...more });
+  const save = (place: string, mode: string, name: string, ago: number | null, copies: SaveCopy[] = []): SaveInfo => ({ key: `${place}/${mode}/${name}`, mode, name, changed: ago === null ? null : now - ago, copies });
+  const first = 'juego/Apocalypse/2026-12-20_21-14-03';
+  const game = [
+    save('juego', 'Apocalypse', '2026-12-20_21-14-03', 2 * h, [copy(first, 2 * h), copy(first, 21 * h, { bytes: 16_100_000 }), copy(first, 50 * h, { pinned: true, mods: 57, bytes: 15_400_000 }), copy(first, 75 * h, { damaged: true })]),
+    save('juego', 'Sandbox', 'Louisville', 90 * h),
+    save('juego', 'Sandbox', 'Campamento junto al río', null, [copy('juego/Sandbox/Campamento junto al río', 200 * h, { mods: null })]),
+  ];
+  for (let i = game.length; i < n; i++) game.push(save('juego', 'Sandbox', `Prueba ${i}`, (100 + i) * h));
+  return [
+    { place: 'juego', name: null, gone: false, saves: game },
+    { place: 'perfil-mi-partida', name: 'Mi partida', gone: false, saves: [save('perfil-mi-partida', 'Sandbox', 'Riverside', 30 * h, [copy('perfil-mi-partida/Sandbox/Riverside', 30 * h, { mods: 21 })])] },
+    { place: 'perfil-java', name: 'java', gone: true, saves: [save('perfil-java', 'Survivor', 'Muldraugh', null, [copy('perfil-java/Survivor/Muldraugh', 400 * h, { mods: 1 })])] },
+  ];
+}
+
+function saveThumbDemo(key: string): string {
+  const hue = [...key].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path fill="hsl(${hue} 18% 32%)" d="M0 0h8v8H0z"/><path fill="hsl(${hue} 20% 22%)" d="M0 5l3-2 2 1 3-2v6H0z"/></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
 let settingsDemo: AppSettingsData = {
   window_on_play: 'nothing',
   update_mode: 'instalar',
+  save_copies: true,
+  save_copies_keep: 5,
   integrity_check: true,
   new_profile: { xmx: '', game_extra: [], zb_usage: 'auto', zb_policy: 'prompt', import_game_mods: false },
   clear_webview_cache: false,

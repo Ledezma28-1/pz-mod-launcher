@@ -1,4 +1,5 @@
 mod commands_sandbox;
+mod commands_saves;
 mod commands_update;
 mod commands_workshop;
 mod dto;
@@ -1690,6 +1691,7 @@ async fn launch(app: AppHandle, id: String) -> R<u32> {
         if lock(&e.session).is_some() || !pzmm_core::platform::game_processes().is_empty() {
             return Err("el juego ya está abierto".into());
         }
+        commands_saves::make_way()?;
         let j = game(&e)?;
         let vis = profile_mods(&e, &id)?;
         let a = store()?;
@@ -2420,6 +2422,22 @@ fn mtime(p: &std::path::Path) -> Option<u64> {
         .map(|d| d.as_secs())
 }
 
+fn mod_stamp(m: &ScannedMod, workshop: Option<&steam::WorkshopState>) -> Option<u64> {
+    let manifest = match (&m.source, workshop) {
+        (mods::Source::Workshop { id }, Some(w)) => {
+            w.items.get(id).and_then(|i| i.manifest.parse::<u64>().ok())
+        }
+        _ => None,
+    };
+    manifest.or_else(|| {
+        std::iter::once(m.path_info.clone())
+            .chain(m.roots().into_iter().map(|r| Some(r.join("media"))))
+            .flatten()
+            .filter_map(|p| mtime(&p))
+            .max()
+    })
+}
+
 fn mod_stamps(
     resolved: &[conflicts::ProfileEntry],
     workshop: Option<&steam::WorkshopState>,
@@ -2428,20 +2446,7 @@ fn mod_stamps(
         .iter()
         .filter(|x| x.enabled)
         .filter_map(|x| {
-            let m = x.found?;
-            let manifest = match (&m.source, workshop) {
-                (mods::Source::Workshop { id }, Some(w)) => {
-                    w.items.get(id).and_then(|i| i.manifest.parse::<u64>().ok())
-                }
-                _ => None,
-            };
-            let t = manifest.or_else(|| {
-                std::iter::once(m.path_info.clone())
-                    .chain(m.roots().into_iter().map(|r| Some(r.join("media"))))
-                    .flatten()
-                    .filter_map(|p| mtime(&p))
-                    .max()
-            })?;
+            let t = mod_stamp(x.found?, workshop)?;
             Some((pzmm_core::modinfo::normalize_id(&x.id), t))
         })
         .collect()
@@ -3670,6 +3675,7 @@ pub fn run() {
             updater::start(app.handle());
             spawn_watcher(app.handle(), watch_mods);
             spawn_watcher(app.handle(), commands_workshop::watch_steam);
+            spawn_watcher(app.handle(), commands_saves::watch_saves);
             watch_webview(app.handle());
             Ok(())
         })
@@ -3678,6 +3684,14 @@ pub fn run() {
             commands_update::update_install,
             commands_update::update_status,
             commands_update::update_unsaved,
+            commands_saves::save_copies_view,
+            commands_saves::save_copy_now,
+            commands_saves::save_copy_cancel,
+            commands_saves::save_copy_pin,
+            commands_saves::save_copy_delete,
+            commands_saves::save_copy_check,
+            commands_saves::save_copy_restore,
+            commands_saves::save_thumb,
             environment,
             os_name,
             choose_game,

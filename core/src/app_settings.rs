@@ -13,6 +13,8 @@ pub struct AppSettings {
     pub new_profile: NewProfile,
     pub clear_webview_cache: bool,
     pub update_mode: UpdateMode,
+    pub save_copies: bool,
+    pub save_copies_keep: u8,
 }
 
 impl Default for AppSettings {
@@ -23,6 +25,8 @@ impl Default for AppSettings {
             new_profile: NewProfile::default(),
             clear_webview_cache: false,
             update_mode: UpdateMode::default(),
+            save_copies: true,
+            save_copies_keep: 5,
         }
     }
 }
@@ -102,6 +106,9 @@ pub fn validate(s: &AppSettings) -> Result<(), String> {
     }
     if !["prompt", "deny-new", "allow-all"].contains(&n.zb_policy.as_str()) {
         return Err("política de ZombieBuddy no válida".into());
+    }
+    if !(1..=20).contains(&s.save_copies_keep) {
+        return Err("copias por partida no válidas: entre 1 y 20".into());
     }
     Ok(())
 }

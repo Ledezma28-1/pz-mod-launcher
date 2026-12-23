@@ -132,6 +132,8 @@
   p {
     margin: 0 0 10px;
     line-height: 1.45;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
   }
   .actions {
     display: flex;

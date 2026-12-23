@@ -48,7 +48,7 @@ export const TOPICS: Topic[] = [
   },
   {
     id: 'profiles',
-    words: 'carpeta partidas crear duplicar renombrar borrar folder saves create duplicate rename delete',
+    words: 'carpeta crear duplicar renombrar borrar folder create duplicate rename delete',
     steps: [screen('home'), {}],
     details: 1,
     see: ['mods', 'play'],
@@ -100,7 +100,14 @@ export const TOPICS: Topic[] = [
   { id: 'zb', words: 'java parche patch', steps: [screen('zb', 'nav.zombiebuddy'), {}], details: 2, see: ['backups', 'play'] },
   { id: 'console', words: 'log console.txt lua traza debug error trace', steps: [tab('console'), {}, {}], details: 2, see: ['crash', 'report'] },
   { id: 'server', words: 'ini sandboxvars opciones preset options', steps: [tab('sandbox'), tab('export')], details: 3, see: ['maps', 'share'] },
-  { id: 'backups', words: 'restaurar copia restore', steps: [screen('install')], details: 0, see: ['zb'] },
+  {
+    id: 'saves',
+    words: 'guardar guardado partida perdida recuperar restaurar copia backup save saves lost restore copy',
+    steps: [screen('saves'), {}, screen('settings')],
+    details: 2,
+    see: ['crash', 'backups'],
+  },
+  { id: 'backups', words: 'restaurar archivos restore files', steps: [screen('install')], details: 0, see: ['saves', 'zb'] },
   { id: 'settings', words: 'ventana minimizar carpetas mantenimiento window minimize folders maintenance', steps: [{}, {}, {}, screen('settings')], details: 0, see: ['updates', 'play'], loose: true },
   { id: 'updates', words: 'versión nueva novedades new version changelog', steps: [screen('settings'), {}], details: 2, see: ['report'] },
   { id: 'keys', words: 'tecla ratón ctrl alt shortcut hotkey', steps: [], details: 0, see: [] },
@@ -109,7 +116,7 @@ export const TOPICS: Topic[] = [
 
 export const GROUPS: { id: string; topics: string[] }[] = [
   { id: 'problems', topics: ['crash', 'noload', 'slow', 'clash'] },
-  { id: 'start', topics: ['profiles', 'mods', 'play', 'share'] },
+  { id: 'start', topics: ['profiles', 'mods', 'play', 'saves', 'share'] },
   { id: 'mods', topics: ['order', 'conflicts', 'maps', 'zb'] },
   { id: 'more', topics: ['console', 'server', 'backups', 'settings', 'updates', 'keys', 'report'] },
 ];
