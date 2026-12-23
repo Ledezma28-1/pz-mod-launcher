@@ -40,6 +40,16 @@ pub fn clear_webview_cache(root: &Path) -> u64 {
         .sum()
 }
 
+pub fn forget_webview_forms(root: &Path) -> std::io::Result<()> {
+    for name in ["Web Data", "Web Data-journal"] {
+        match std::fs::remove_file(root.join("Default").join(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 pub fn webview_cache_size(root: &Path) -> u64 {
     cache_dirs(root).iter().map(|p| dir_size(p)).sum()
 }

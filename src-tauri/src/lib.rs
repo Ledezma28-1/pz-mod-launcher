@@ -3629,6 +3629,9 @@ pub fn run() {
     ));
     let mut settings = load_settings();
     clear_webview_if_pending(&mut settings);
+    if let Some(Err(e)) = webview_dir().map(|w| maintenance::forget_webview_forms(&w)) {
+        logging::error(&format!("WebView form data: {e}"));
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
