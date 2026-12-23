@@ -1,7 +1,7 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
 
@@ -706,6 +706,10 @@ fn game_hash(path: &Path) -> Option<String> {
     h
 }
 
+fn is_script(rel: &str) -> bool {
+    rel.starts_with("media/scripts/") && rel.ends_with(".txt")
+}
+
 fn same_file(a: &ScannedMod, b: &ScannedMod, rel: &str) -> bool {
     match (a.size_of(rel), b.size_of(rel)) {
         (Some(x), Some(y)) if x == y => a.hash_of(rel).is_some_and(|h| Some(h) == b.hash_of(rel)),
@@ -953,8 +957,8 @@ fn lua_globals(
     ctx: &Context,
     requires: &dyn Fn(usize, usize) -> bool,
     needs: &dyn Fn(&str, &str) -> bool,
-    out: &mut Vec<Finding>,
-) {
+) -> Vec<Finding> {
+    let mut out = Vec::new();
     let mods: Vec<&ScannedMod> = loaded.iter().map(|(_, m)| *m).collect();
     let by_name = lua_runs(&mods, ctx);
     let file = |r: &str| r.rsplit('/').next().unwrap_or(r).to_string();
@@ -1089,6 +1093,7 @@ fn lua_globals(
             fixes,
         });
     }
+    out
 }
 
 pub fn lua_predictions(
@@ -1459,6 +1464,348 @@ pub fn analyze(entries: &[ProfileEntry], visible: &[ScannedMod], ctx: &Context) 
     analyze_with(entries, visible, ctx, &|_, _| {})
 }
 
+type Owners<'a> = BTreeMap<&'a str, (Vec<usize>, bool)>;
+
+fn shared_files(
+    loaded: &[(&ProfileEntry, &ScannedMod)],
+    loaded_ids: &[String],
+    owners: &Owners,
+    ctx: &Context,
+    requires: &dyn Fn(usize, usize) -> bool,
+    requires_of_far: &dyn Fn(&str, &str) -> bool,
+    progress: &(dyn Fn(usize, usize) + Sync),
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let mut script_files: Vec<(&str, usize)> = owners
+        .iter()
+        .filter(|(rel, _)| is_script(rel))
+        .filter_map(|(rel, (v, _))| Some((*rel, *v.last()?)))
+        .collect();
+    script_files.sort_by(|a, b| {
+        scripts::file_order(
+            &a.0["media/scripts/".len()..],
+            &b.0["media/scripts/".len()..],
+        )
+    });
+    let with_scripts: BTreeSet<usize> = script_files.iter().map(|(_, i)| *i).collect();
+    ScannedMod::scripts_all(
+        &with_scripts
+            .iter()
+            .map(|i| loaded[*i].1)
+            .collect::<Vec<_>>(),
+    );
+    type Defined<'a> = BTreeMap<(&'a str, &'a str, &'a str), Vec<(usize, u64, &'a str)>>;
+    let mut defined: Defined = BTreeMap::new();
+    for (rel, i) in &script_files {
+        let objects = loaded[*i].1.objects_in(rel);
+        for o in objects.iter().filter(|o| scripts::compared(&o.kind)) {
+            let v = defined
+                .entry((o.kind.as_str(), o.module.as_str(), o.name.as_str()))
+                .or_default();
+            match v.last_mut() {
+                Some(last) if last.0 == *i => {
+                    last.1 = o.body;
+                    last.2 = rel;
+                }
+                _ => v.push((*i, o.body, rel)),
+            }
+        }
+    }
+    type Differ<'a> = Vec<((&'a str, &'a str, &'a str), &'a str, &'a str)>;
+    let mut by_pair: BTreeMap<(usize, usize), (Differ, usize)> = BTreeMap::new();
+    for (&(kind, module, name), v) in &defined {
+        let Some(&(wins, body_wins, file_wins)) = v.last() else {
+            continue;
+        };
+        let mut losers: BTreeMap<usize, (u64, &str)> = BTreeMap::new();
+        for &(x, b, f) in v.iter().filter(|(x, ..)| *x != wins) {
+            losers.insert(x, (b, f));
+        }
+        for (loses, (body, file)) in losers {
+            let e = by_pair.entry((loses, wins)).or_default();
+            if body == body_wins {
+                e.1 += 1;
+            } else {
+                e.0.push(((kind, module, name), file, file_wins));
+            }
+        }
+    }
+    let differing = |loses: usize, wins: usize, objects: &Differ| -> Vec<String> {
+        type Properties = HashMap<(String, String, String), Vec<(String, String)>>;
+        let mut files: HashMap<(usize, &str), Properties> = HashMap::new();
+        for &(_, file_l, file_w) in objects {
+            for (m, rel) in [(loses, file_l), (wins, file_w)] {
+                files.entry((m, rel)).or_insert_with(|| {
+                    let read = loaded[m].1.path_of(rel).map(|p| scripts::properties_of(&p));
+                    read.into_iter()
+                        .flatten()
+                        .map(|(o, p)| ((o.kind, o.module, o.name), p))
+                        .collect()
+                });
+            }
+        }
+        let mut out: BTreeSet<String> = BTreeSet::new();
+        for &((kind, module, name), file_l, file_w) in objects {
+            let key = (kind.to_string(), module.to_string(), name.to_string());
+            let (Some(theirs), Some(ours)) = (
+                files[&(loses, file_l)].get(&key),
+                files[&(wins, file_w)].get(&key),
+            ) else {
+                continue;
+            };
+            for (k, v) in ours {
+                if theirs.iter().any(|(k2, v2)| k2 == k && v2 != v) {
+                    out.insert(k.clone());
+                }
+            }
+        }
+        out.into_iter().collect()
+    };
+    for ((loses, wins), (objects, identical)) in by_pair {
+        let properties = differing(loses, wins, &objects);
+        let objects: Vec<String> = objects
+            .iter()
+            .map(|((kind, module, name), ..)| format!("{kind} {module}.{name}"))
+            .collect();
+        let (l, w) = (loaded_ids[loses].clone(), loaded_ids[wins].clone());
+        let related = requires(loses, wins) || requires(wins, loses);
+        let accepted = ctx
+            .accepted_overrides
+            .iter()
+            .any(|(a, b)| normalize_id(a) == l && normalize_id(b) == w);
+        let matters = properties.is_empty() || properties.iter().any(|p| !scripts::cosmetic(p));
+        let warns = !objects.is_empty() && matters && !related && !accepted;
+        out.push(Finding {
+            severity: if warns {
+                Severity::Warning
+            } else if objects.is_empty() {
+                Severity::Detail
+            } else {
+                Severity::Info
+            },
+            mods: vec![l.clone(), w.clone()],
+            kind: Kind::ScriptRedefined {
+                wins: w.clone(),
+                total: objects.len(),
+                objects: objects.into_iter().take(SHOWS).collect(),
+                identical,
+                properties,
+                related,
+                accepted,
+            },
+            fixes: if warns {
+                vec![Fix::Accept(vec![(l, w)])]
+            } else {
+                vec![]
+            },
+        });
+    }
+    #[derive(Default)]
+    struct Count {
+        real: Vec<String>,
+        identical: usize,
+        not_load: Vec<String>,
+        lost: Vec<String>,
+        behavior: usize,
+    }
+    let to_compare: Vec<(&str, &[usize], bool)> = owners
+        .iter()
+        .map(|(rel, (ds, in_game))| {
+            let of_game = *in_game && ctx.game_folder.is_some();
+            (*rel, ds.as_slice(), of_game)
+        })
+        .filter(|(rel, ds, of_game)| *of_game || (ds.len() > 1 && read(rel) == Load::Reads))
+        .collect();
+    type Same = (bool, Vec<bool>);
+    let same: std::sync::Mutex<HashMap<&str, Same>> = Default::default();
+    crate::mods::in_threads(
+        &to_compare,
+        |&(rel, ds, of_game)| {
+            let Some((&wins, before)) = ds.split_last() else {
+                return;
+            };
+            let m = loaded[wins].1;
+            let game = of_game && ctx.game_folder.is_some_and(|g| same_as_game(m, rel, g));
+            let earlier = if read(rel) == Load::Reads {
+                before
+                    .iter()
+                    .map(|&p| same_file(loaded[p].1, m, rel))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            same.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(rel, (game, earlier));
+        },
+        progress,
+    );
+    let same = same.into_inner().unwrap_or_else(|e| e.into_inner());
+    let mut by_pair: BTreeMap<(usize, usize), Count> = BTreeMap::new();
+    let mut of_game: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut shares: HashSet<(usize, usize)> = HashSet::new();
+    for (rel, (ds, in_game)) in owners {
+        let Some((&wins, before)) = ds.split_last() else {
+            continue;
+        };
+        if *in_game && !same.get(rel).is_some_and(|s| s.0) {
+            of_game.entry(wins).or_default().push(rel.to_string());
+        }
+        for &x in ds {
+            for &y in ds {
+                if x != y {
+                    shares.insert((x, y));
+                }
+            }
+        }
+        let reads = read(rel) == Load::Reads;
+        for (k, &p) in before.iter().enumerate() {
+            let c = by_pair.entry((p, wins)).or_default();
+            if !reads {
+                c.not_load.push(rel.to_string());
+            } else if same.get(rel).is_some_and(|s| s.1[k]) {
+                c.identical += 1;
+            } else {
+                c.real.push(rel.to_string());
+                if !is_appearance(rel) {
+                    c.behavior += 1;
+                }
+                if is_script(rel) {
+                    let kept = loaded[wins].1.objects_in(rel);
+                    c.lost.extend(
+                        loaded[p]
+                            .1
+                            .objects_in(rel)
+                            .iter()
+                            .filter(|o| !kept.iter().any(|k| k.same_name(o)))
+                            .map(scripts::ScriptObject::label),
+                    );
+                }
+            }
+        }
+    }
+    fn root(g: &mut [usize], mut x: usize) -> usize {
+        while g[x] != x {
+            g[x] = g[g[x]];
+            x = g[x];
+        }
+        x
+    }
+    let mut groups: BTreeMap<(bool, usize), Vec<(usize, usize)>> = BTreeMap::new();
+    for real in [true, false] {
+        let index_pairs: Vec<(usize, usize)> = by_pair
+            .iter()
+            .filter(|(_, c)| c.real.is_empty() != real)
+            .map(|(&k, _)| k)
+            .collect();
+        let mut group: Vec<usize> = (0..loaded.len()).collect();
+        for &(a, b) in &index_pairs {
+            let (ra, rb) = (root(&mut group, a), root(&mut group, b));
+            group[ra.max(rb)] = ra.min(rb);
+        }
+        for (a, b) in index_pairs {
+            let r = root(&mut group, a);
+            groups.entry((!real, r)).or_default().push((a, b));
+        }
+    }
+    for (_, index_pairs) in groups {
+        let pairs: Vec<Pair> = index_pairs
+            .iter()
+            .map(|&(a, b)| {
+                let c = by_pair.remove(&(a, b)).unwrap_or_default();
+                let (ia, ib) = (loaded_ids[a].clone(), loaded_ids[b].clone());
+                Pair {
+                    accepted: ctx
+                        .accepted_overrides
+                        .iter()
+                        .any(|(p, g)| normalize_id(p) == ia && normalize_id(g) == ib),
+                    related: requires(a, b) || requires(b, a),
+                    total: c.real.len(),
+                    files: c.real.into_iter().take(SHOWS).collect(),
+                    identical: c.identical,
+                    total_not_load: c.not_load.len(),
+                    not_load: c.not_load.into_iter().take(SHOWS).collect(),
+                    total_lost: c.lost.len(),
+                    lost_objects: c.lost.into_iter().take(SHOWS).collect(),
+                    loses: ia,
+                    wins: ib,
+                    behavior: c.behavior,
+                }
+            })
+            .collect();
+        let mut pairs = pairs;
+        pairs.sort_by_key(|p| std::cmp::Reverse((p.total_lost, p.behavior)));
+        let mut members: Vec<usize> = index_pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
+        members.sort();
+        members.dedup();
+        let warns = pairs.iter().any(Pair::warns);
+        let no_effect = pairs.iter().all(|p| p.total == 0);
+        let mut fixes = Vec::new();
+        let only_lost = pairs.iter().any(|p| p.total > 0)
+            && pairs
+                .iter()
+                .filter(|p| p.total > 0)
+                .all(|p| p.total_lost > 0);
+        for &x in members.iter().filter(|_| !only_lost) {
+            let idx = &loaded_ids[x];
+            if !pairs.iter().any(|p| p.loses == *idx && p.total > 0) {
+                continue;
+            }
+            if members
+                .iter()
+                .any(|&o| o != x && requires_of_far(&loaded_ids[o], idx))
+            {
+                continue;
+            }
+            let rivals: Vec<String> = members
+                .iter()
+                .filter(|&&o| shares.contains(&(x, o)))
+                .map(|&o| loaded_ids[o].clone())
+                .collect();
+            fixes.push(Fix::Win(idx.clone(), rivals));
+        }
+        let to_accept: Vec<(String, String)> = pairs
+            .iter()
+            .filter(|p| p.warns())
+            .map(|p| (p.loses.clone(), p.wins.clone()))
+            .collect();
+        if !to_accept.is_empty() {
+            fixes.push(Fix::Accept(to_accept));
+        }
+        out.push(Finding {
+            severity: if warns {
+                Severity::Warning
+            } else if no_effect {
+                Severity::Detail
+            } else {
+                Severity::Info
+            },
+            mods: members.iter().map(|&i| loaded_ids[i].clone()).collect(),
+            kind: Kind::OverriddenFiles { pairs },
+            fixes: if no_effect { vec![] } else { fixes },
+        });
+    }
+    for (i, mut files) in of_game {
+        files.sort_by_key(|f| !changes_behavior(f));
+        let behavior = files.iter().filter(|f| changes_behavior(f)).count();
+        out.push(Finding {
+            severity: if behavior > 0 {
+                Severity::Info
+            } else {
+                Severity::Detail
+            },
+            mods: vec![loaded[i].0.id.clone()],
+            kind: Kind::OverridesGame {
+                total: files.len(),
+                files: files.into_iter().take(SHOWS).collect(),
+                behavior,
+            },
+            fixes: vec![],
+        });
+    }
+    out
+}
+
 pub fn analyze_with(
     entries: &[ProfileEntry],
     visible: &[ScannedMod],
@@ -1783,17 +2130,35 @@ pub fn analyze_with(
         .map(|(_, (_, m))| *m)
         .collect();
     ScannedMod::index_all(&to_index);
-    let mut owners: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (i, (_, m)) in loaded.iter().enumerate() {
-        if !position.contains_key(loaded_ids[i].as_str()) {
-            continue;
-        }
-        for rel in m
-            .relative_paths()
-            .iter()
-            .filter(|r| r.starts_with("media/") && !is_merged(r))
-        {
-            owners.entry(rel.as_str()).or_default().push(i);
+    let owned: Vec<(usize, &str)> = loaded
+        .iter()
+        .enumerate()
+        .flat_map(|(i, (_, m))| m.relative_paths().iter().map(move |r| (i, r.as_str())))
+        .filter(|(_, r)| r.starts_with("media/") && !is_merged(r))
+        .collect();
+    let mut copies: HashMap<&str, u32> = HashMap::with_capacity(owned.len());
+    for (_, rel) in &owned {
+        *copies.entry(rel).or_default() += 1;
+    }
+    type Slice<'s, 'a> = (&'s [(usize, &'a str)], OnceLock<Vec<bool>>);
+    let slices: Vec<Slice> = owned.chunks(2048).map(|c| (c, OnceLock::new())).collect();
+    if let Some(game) = ctx.game_files {
+        crate::mods::in_threads(
+            &slices,
+            |(slice, found)| {
+                let _ = found.set(slice.iter().map(|(_, r)| game.contains(*r)).collect());
+            },
+            &|_, _| {},
+        );
+    }
+    let mut owners: Owners = BTreeMap::new();
+    for (slice, found) in &slices {
+        for (k, &(i, rel)) in slice.iter().enumerate() {
+            let in_game = found.get().is_some_and(|f| f[k]);
+            if in_game || copies[rel] > 1 || is_script(rel) {
+                let mods = owners.entry(rel).or_insert((Vec::new(), in_game));
+                mods.0.push(i);
+            }
         }
     }
     let requires_deep = |b: usize, a: &str| {
@@ -1832,130 +2197,6 @@ pub fn analyze_with(
         same_item || after || requires_deep(b, &loaded_ids[a])
     };
 
-    let mut script_files: Vec<(&str, usize)> = owners
-        .iter()
-        .filter(|(rel, _)| rel.starts_with("media/scripts/") && rel.ends_with(".txt"))
-        .filter_map(|(rel, v)| Some((*rel, *v.last()?)))
-        .collect();
-    script_files.sort_by(|a, b| {
-        scripts::file_order(
-            &a.0["media/scripts/".len()..],
-            &b.0["media/scripts/".len()..],
-        )
-    });
-    let with_scripts: BTreeSet<usize> = script_files.iter().map(|(_, i)| *i).collect();
-    ScannedMod::scripts_all(
-        &with_scripts
-            .iter()
-            .map(|i| loaded[*i].1)
-            .collect::<Vec<_>>(),
-    );
-    type Defined<'a> = BTreeMap<(&'a str, &'a str, &'a str), Vec<(usize, u64, &'a str)>>;
-    let mut defined: Defined = BTreeMap::new();
-    for (rel, i) in &script_files {
-        let objects = loaded[*i].1.objects_in(rel);
-        for o in objects.iter().filter(|o| scripts::compared(&o.kind)) {
-            let v = defined
-                .entry((o.kind.as_str(), o.module.as_str(), o.name.as_str()))
-                .or_default();
-            match v.last_mut() {
-                Some(last) if last.0 == *i => {
-                    last.1 = o.body;
-                    last.2 = rel;
-                }
-                _ => v.push((*i, o.body, rel)),
-            }
-        }
-    }
-    type Differ<'a> = Vec<((&'a str, &'a str, &'a str), &'a str, &'a str)>;
-    let mut by_pair: BTreeMap<(usize, usize), (Differ, usize)> = BTreeMap::new();
-    for (&(kind, module, name), v) in &defined {
-        let Some(&(wins, body_wins, file_wins)) = v.last() else {
-            continue;
-        };
-        let mut losers: BTreeMap<usize, (u64, &str)> = BTreeMap::new();
-        for &(x, b, f) in v.iter().filter(|(x, ..)| *x != wins) {
-            losers.insert(x, (b, f));
-        }
-        for (loses, (body, file)) in losers {
-            let e = by_pair.entry((loses, wins)).or_default();
-            if body == body_wins {
-                e.1 += 1;
-            } else {
-                e.0.push(((kind, module, name), file, file_wins));
-            }
-        }
-    }
-    let differing = |loses: usize, wins: usize, objects: &Differ| -> Vec<String> {
-        type Properties = HashMap<(String, String, String), Vec<(String, String)>>;
-        let mut files: HashMap<(usize, &str), Properties> = HashMap::new();
-        for &(_, file_l, file_w) in objects {
-            for (m, rel) in [(loses, file_l), (wins, file_w)] {
-                files.entry((m, rel)).or_insert_with(|| {
-                    let read = loaded[m].1.path_of(rel).map(|p| scripts::properties_of(&p));
-                    read.into_iter()
-                        .flatten()
-                        .map(|(o, p)| ((o.kind, o.module, o.name), p))
-                        .collect()
-                });
-            }
-        }
-        let mut out: BTreeSet<String> = BTreeSet::new();
-        for &((kind, module, name), file_l, file_w) in objects {
-            let key = (kind.to_string(), module.to_string(), name.to_string());
-            let (Some(theirs), Some(ours)) = (
-                files[&(loses, file_l)].get(&key),
-                files[&(wins, file_w)].get(&key),
-            ) else {
-                continue;
-            };
-            for (k, v) in ours {
-                if theirs.iter().any(|(k2, v2)| k2 == k && v2 != v) {
-                    out.insert(k.clone());
-                }
-            }
-        }
-        out.into_iter().collect()
-    };
-    for ((loses, wins), (objects, identical)) in by_pair {
-        let properties = differing(loses, wins, &objects);
-        let objects: Vec<String> = objects
-            .iter()
-            .map(|((kind, module, name), ..)| format!("{kind} {module}.{name}"))
-            .collect();
-        let (l, w) = (loaded_ids[loses].clone(), loaded_ids[wins].clone());
-        let related = requires(loses, wins) || requires(wins, loses);
-        let accepted = ctx
-            .accepted_overrides
-            .iter()
-            .any(|(a, b)| normalize_id(a) == l && normalize_id(b) == w);
-        let matters = properties.is_empty() || properties.iter().any(|p| !scripts::cosmetic(p));
-        let warns = !objects.is_empty() && matters && !related && !accepted;
-        out.push(Finding {
-            severity: if warns {
-                Severity::Warning
-            } else if objects.is_empty() {
-                Severity::Detail
-            } else {
-                Severity::Info
-            },
-            mods: vec![l.clone(), w.clone()],
-            kind: Kind::ScriptRedefined {
-                wins: w.clone(),
-                total: objects.len(),
-                objects: objects.into_iter().take(SHOWS).collect(),
-                identical,
-                properties,
-                related,
-                accepted,
-            },
-            fixes: if warns {
-                vec![Fix::Accept(vec![(l, w)])]
-            } else {
-                vec![]
-            },
-        });
-    }
     let requires_of_far = |x: &str, a: &str| {
         let mut stack = vec![x.to_string()];
         let mut seen = BTreeSet::new();
@@ -1986,220 +2227,22 @@ pub fn analyze_with(
         }
         false
     };
-    #[derive(Default)]
-    struct Count {
-        real: Vec<String>,
-        identical: usize,
-        not_load: Vec<String>,
-        lost: Vec<String>,
-        behavior: usize,
-    }
-    let game_has = |rel: &str| ctx.game_files.is_some_and(|g| g.contains(rel));
-    let to_compare: Vec<(&str, &[usize])> = owners
-        .iter()
-        .filter(|(rel, ds)| {
-            (ds.len() > 1 && read(rel) == Load::Reads)
-                || (ctx.game_folder.is_some() && game_has(rel))
-        })
-        .map(|(rel, ds)| (*rel, ds.as_slice()))
-        .collect();
-    crate::mods::in_threads(
-        &to_compare,
-        |&(rel, ds)| {
-            let Some((&wins, before)) = ds.split_last() else {
-                return;
-            };
-            if let Some(g) = ctx.game_folder
-                && game_has(rel)
-            {
-                same_as_game(loaded[wins].1, rel, g);
-            }
-            if read(rel) == Load::Reads {
-                for &p in before {
-                    same_file(loaded[p].1, loaded[wins].1, rel);
-                }
-            }
-        },
-        progress,
-    );
-    let mut by_pair: BTreeMap<(usize, usize), Count> = BTreeMap::new();
-    let mut of_game: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-    let mut shares: BTreeSet<(usize, usize)> = BTreeSet::new();
-    for (rel, ds) in &owners {
-        if let Some(&last) = ds.last()
-            && game_has(rel)
-        {
-            let same = ctx
-                .game_folder
-                .is_some_and(|g| same_as_game(loaded[last].1, rel, g));
-            if !same {
-                of_game.entry(last).or_default().push(rel.to_string());
-            }
-        }
-        let Some((&wins, before)) = ds.split_last() else {
-            continue;
-        };
-        for &x in ds {
-            for &y in ds {
-                if x != y {
-                    shares.insert((x, y));
-                }
-            }
-        }
-        let reads = read(rel) == Load::Reads;
-        for &p in before {
-            let c = by_pair.entry((p, wins)).or_default();
-            if !reads {
-                c.not_load.push(rel.to_string());
-            } else if same_file(loaded[p].1, loaded[wins].1, rel) {
-                c.identical += 1;
-            } else {
-                c.real.push(rel.to_string());
-                if !is_appearance(rel) {
-                    c.behavior += 1;
-                }
-                if rel.starts_with("media/scripts/") && rel.ends_with(".txt") {
-                    let kept = loaded[wins].1.objects_in(rel);
-                    c.lost.extend(
-                        loaded[p]
-                            .1
-                            .objects_in(rel)
-                            .iter()
-                            .filter(|o| !kept.iter().any(|k| k.same_name(o)))
-                            .map(scripts::ScriptObject::label),
-                    );
-                }
-            }
-        }
-    }
-    fn root(g: &mut [usize], mut x: usize) -> usize {
-        while g[x] != x {
-            g[x] = g[g[x]];
-            x = g[x];
-        }
-        x
-    }
-    let mut groups: BTreeMap<(bool, usize), Vec<(usize, usize)>> = BTreeMap::new();
-    for real in [true, false] {
-        let index_pairs: Vec<(usize, usize)> = by_pair
-            .iter()
-            .filter(|(_, c)| c.real.is_empty() != real)
-            .map(|(&k, _)| k)
-            .collect();
-        let mut group: Vec<usize> = (0..loaded.len()).collect();
-        for &(a, b) in &index_pairs {
-            let (ra, rb) = (root(&mut group, a), root(&mut group, b));
-            group[ra.max(rb)] = ra.min(rb);
-        }
-        for (a, b) in index_pairs {
-            let r = root(&mut group, a);
-            groups.entry((!real, r)).or_default().push((a, b));
-        }
-    }
-    for (_, index_pairs) in groups {
-        let pairs: Vec<Pair> = index_pairs
-            .iter()
-            .map(|&(a, b)| {
-                let c = by_pair.remove(&(a, b)).unwrap_or_default();
-                let (ia, ib) = (loaded_ids[a].clone(), loaded_ids[b].clone());
-                Pair {
-                    accepted: ctx
-                        .accepted_overrides
-                        .iter()
-                        .any(|(p, g)| normalize_id(p) == ia && normalize_id(g) == ib),
-                    related: requires(a, b) || requires(b, a),
-                    total: c.real.len(),
-                    files: c.real.into_iter().take(SHOWS).collect(),
-                    identical: c.identical,
-                    total_not_load: c.not_load.len(),
-                    not_load: c.not_load.into_iter().take(SHOWS).collect(),
-                    total_lost: c.lost.len(),
-                    lost_objects: c.lost.into_iter().take(SHOWS).collect(),
-                    loses: ia,
-                    wins: ib,
-                    behavior: c.behavior,
-                }
-            })
-            .collect();
-        let mut pairs = pairs;
-        pairs.sort_by_key(|p| std::cmp::Reverse((p.total_lost, p.behavior)));
-        let mut members: Vec<usize> = index_pairs.iter().flat_map(|&(a, b)| [a, b]).collect();
-        members.sort();
-        members.dedup();
-        let warns = pairs.iter().any(Pair::warns);
-        let no_effect = pairs.iter().all(|p| p.total == 0);
-        let mut fixes = Vec::new();
-        let only_lost = pairs.iter().any(|p| p.total > 0)
-            && pairs
-                .iter()
-                .filter(|p| p.total > 0)
-                .all(|p| p.total_lost > 0);
-        for &x in members.iter().filter(|_| !only_lost) {
-            let idx = &loaded_ids[x];
-            if !pairs.iter().any(|p| p.loses == *idx && p.total > 0) {
-                continue;
-            }
-            if members
-                .iter()
-                .any(|&o| o != x && requires_of_far(&loaded_ids[o], idx))
-            {
-                continue;
-            }
-            let rivals: Vec<String> = members
-                .iter()
-                .filter(|&&o| shares.contains(&(x, o)))
-                .map(|&o| loaded_ids[o].clone())
-                .collect();
-            fixes.push(Fix::Win(idx.clone(), rivals));
-        }
-        let to_accept: Vec<(String, String)> = pairs
-            .iter()
-            .filter(|p| p.warns())
-            .map(|p| (p.loses.clone(), p.wins.clone()))
-            .collect();
-        if !to_accept.is_empty() {
-            fixes.push(Fix::Accept(to_accept));
-        }
-        out.push(Finding {
-            severity: if warns {
-                Severity::Warning
-            } else if no_effect {
-                Severity::Detail
-            } else {
-                Severity::Info
-            },
-            mods: members.iter().map(|&i| loaded_ids[i].clone()).collect(),
-            kind: Kind::OverriddenFiles { pairs },
-            fixes: if no_effect { vec![] } else { fixes },
-        });
-    }
-    for (i, mut files) in of_game {
-        files.sort_by_key(|f| !changes_behavior(f));
-        let behavior = files.iter().filter(|f| changes_behavior(f)).count();
-        out.push(Finding {
-            severity: if behavior > 0 {
-                Severity::Info
-            } else {
-                Severity::Detail
-            },
-            mods: vec![loaded[i].0.id.clone()],
-            kind: Kind::OverridesGame {
-                total: files.len(),
-                files: files.into_iter().take(SHOWS).collect(),
-                behavior,
-            },
-            fixes: vec![],
-        });
-    }
-
-    lua_globals(
-        &loaded,
-        &loaded_ids,
-        ctx,
-        &requires,
-        &requires_of_far,
-        &mut out,
-    );
+    let (files, lua) = std::thread::scope(|threads| {
+        let lua =
+            threads.spawn(|| lua_globals(&loaded, &loaded_ids, ctx, &requires, &requires_of_far));
+        let files = shared_files(
+            &loaded,
+            &loaded_ids,
+            &owners,
+            ctx,
+            &requires,
+            &requires_of_far,
+            progress,
+        );
+        (files, lua.join())
+    });
+    out.extend(files);
+    out.extend(lua.unwrap_or_else(|e| std::panic::resume_unwind(e)));
 
     let mut tiledefs: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (e, m) in &loaded {

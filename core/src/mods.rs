@@ -312,22 +312,48 @@ pub(crate) struct Walked {
     pub(crate) date: u64,
 }
 
+pub(crate) enum Visit {
+    Enter,
+    List(bool),
+}
+
 pub(crate) fn walk(root: &Path, stat: bool) -> Vec<Walked> {
+    walk_with(root, stat, &|_| Visit::Enter)
+}
+
+pub(crate) fn walk_with(
+    root: &Path,
+    stat: bool,
+    visit: &(dyn Fn(&str) -> Visit + Sync),
+) -> Vec<Walked> {
     type Dir = (PathBuf, String);
     let list = |(dir, start): &Dir, files: &mut Vec<Walked>, below: &mut Vec<Dir>| {
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             let rel = format!("{start}{}", e.file_name().to_string_lossy());
             match e.file_type() {
-                Ok(t) if t.is_dir() => below.push((e.path(), rel + "/")),
+                Ok(t) if t.is_dir() => {
+                    let rel_dir = rel + "/";
+                    let enter = match visit(&rel_dir) {
+                        Visit::Enter => true,
+                        Visit::List(enter) => {
+                            files.push(Walked {
+                                rel: rel_dir.clone(),
+                                size: 0,
+                                date: e.metadata().map_or(0, |m| date_of(&m)),
+                            });
+                            enter
+                        }
+                    };
+                    if enter {
+                        below.push((e.path(), rel_dir));
+                    }
+                }
                 Ok(t) if t.is_file() => {
                     let md = stat.then(|| e.metadata().ok()).flatten();
                     files.push(Walked {
                         rel,
                         size: md.as_ref().map_or(0, fs::Metadata::len),
-                        date: md
-                            .and_then(|m| m.modified().ok())
-                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                            .map_or(0, |d| d.as_nanos() as u64),
+                        date: md.as_ref().map_or(0, date_of),
                     });
                 }
                 _ => {}
@@ -379,6 +405,13 @@ pub(crate) fn walk(root: &Path, stat: bool) -> Vec<Walked> {
         }
     });
     all.into_inner().unwrap_or_else(|e| e.into_inner())
+}
+
+fn date_of(m: &fs::Metadata) -> u64 {
+    m.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos() as u64)
 }
 
 fn threads() -> usize {

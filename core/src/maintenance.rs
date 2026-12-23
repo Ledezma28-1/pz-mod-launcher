@@ -1,6 +1,15 @@
 use std::path::{Path, PathBuf};
 
-pub const WEBVIEW_CACHES: [&str; 3] = ["Cache", "Code Cache", "GPUCache"];
+pub const WEBVIEW_CACHES: [&str; 8] = [
+    r"Default\Cache",
+    r"Default\Code Cache",
+    r"Default\GPUCache",
+    r"Default\DawnGraphiteCache",
+    r"Default\DawnWebGPUCache",
+    "GrShaderCache",
+    "ShaderCache",
+    "component_crx_cache",
+];
 
 pub fn dir_size(path: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(path) else {
@@ -18,8 +27,7 @@ pub fn dir_size(path: &Path) -> u64 {
 
 fn cache_dirs(root: &Path) -> Vec<PathBuf> {
     if cfg!(windows) {
-        let default = root.join("Default");
-        WEBVIEW_CACHES.iter().map(|c| default.join(c)).collect()
+        WEBVIEW_CACHES.iter().map(|c| root.join(c)).collect()
     } else {
         vec![root.join("WebKitCache")]
     }

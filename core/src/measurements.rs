@@ -40,8 +40,7 @@ pub fn save(profile_dir: &Path, m: &Measurement) -> CoreResult<()> {
 }
 
 pub fn add_recording(profile_dir: &Path, since: u64, jfr: &JfrSummary) -> CoreResult<bool> {
-    let Some(mut m) = list(profile_dir)
-        .into_iter()
+    let Some(mut m) = newest::<Measurement>(profile_dir)
         .next()
         .filter(|m| m.at >= since && m.jfr.is_none())
     else {
@@ -113,9 +112,42 @@ impl From<JfrSummary> for JfrFigures {
     }
 }
 
-pub fn headers(profile_dir: &Path) -> Vec<Header> {
-    list(profile_dir)
+#[derive(Deserialize)]
+struct Light {
+    at: u64,
+    view: LightView,
+    #[serde(default)]
+    jfr: Option<JfrSummary>,
+    #[serde(default)]
+    mods_loaded_s: Option<f64>,
+    #[serde(default)]
+    without: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LightView {
+    meter: String,
+    precise: bool,
+    elapsed_s: f64,
+    played_s: f64,
+    summary: LightSummary,
+}
+
+#[derive(Deserialize)]
+struct LightSummary {
+    fps: f64,
+}
+
+fn newest<T: serde::de::DeserializeOwned>(profile_dir: &Path) -> impl Iterator<Item = T> {
+    let dir = profile_dir.join(FOLDER);
+    names(&dir)
         .into_iter()
+        .rev()
+        .filter_map(move |n| serde_json::from_slice(&std::fs::read(dir.join(n)).ok()?).ok())
+}
+
+pub fn headers(profile_dir: &Path) -> Vec<Header> {
+    newest::<Light>(profile_dir)
         .map(|m| Header {
             at: m.at,
             meter: m.view.meter,
@@ -131,15 +163,13 @@ pub fn headers(profile_dir: &Path) -> Vec<Header> {
 }
 
 pub fn baseline(profile_dir: &Path) -> Option<u64> {
-    list(profile_dir)
-        .iter()
+    newest::<Light>(profile_dir)
         .find(|m| m.without.is_none())
         .map(|m| m.at)
 }
 
 pub fn newest_without(profile_dir: &Path, mod_id: &str, since: u64) -> Option<u64> {
-    list(profile_dir)
-        .iter()
+    newest::<Light>(profile_dir)
         .find(|m| m.at >= since && m.without.as_deref() == Some(mod_id))
         .map(|m| m.at)
 }
@@ -150,13 +180,7 @@ pub fn load(profile_dir: &Path, at: u64) -> Option<Measurement> {
 }
 
 pub fn list(profile_dir: &Path) -> Vec<Measurement> {
-    let dir = profile_dir.join(FOLDER);
-    let mut out: Vec<Measurement> = names(&dir)
-        .into_iter()
-        .filter_map(|n| serde_json::from_str(&std::fs::read_to_string(dir.join(n)).ok()?).ok())
-        .collect();
-    out.reverse();
-    out
+    newest(profile_dir).collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

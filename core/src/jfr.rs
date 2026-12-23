@@ -69,66 +69,95 @@ impl Samples {
     }
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Printed {
+    recording: Recording,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Recording {
+    events: Vec<Event>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Event {
+    #[serde(rename = "type")]
+    kind: String,
+    values: Values,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Values {
+    start_time: Option<String>,
+    duration: Option<String>,
+    heap_used: Option<f64>,
+    heap_space: Option<HeapSpace>,
+    sum_of_pauses: Option<String>,
+    longest_pause: Option<String>,
+    event_thread: Option<EventThread>,
+    jvm_user: Option<f64>,
+    jvm_system: Option<f64>,
+    machine_total: Option<f64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct HeapSpace {
+    reserved_size: Option<f64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct EventThread {
+    java_name: Option<String>,
+}
+
 pub fn summarize_json(text: &str) -> CoreResult<JfrSummary> {
-    let v: serde_json::Value = serde_json::from_str(text).map_err(|e| Error::Json {
+    let printed: Printed = serde_json::from_str(text).map_err(|e| Error::Json {
         path: "jfr".into(),
         source: e,
     })?;
-    let events = v
-        .pointer("/recording/events")
-        .and_then(|e| e.as_array())
-        .cloned()
-        .unwrap_or_default();
+    let events = printed.recording.events;
+    let when = |v: &Values| v.start_time.as_deref().and_then(instant);
     let start = events
         .iter()
-        .filter_map(|e| e.pointer("/values/startTime")?.as_str().and_then(instant))
+        .filter_map(|e| when(&e.values))
         .fold(f64::INFINITY, f64::min);
-    let at = |e: &serde_json::Value| {
-        e.pointer("/values/startTime")
-            .and_then(|t| t.as_str())
-            .and_then(instant)
-            .map(|t| t - start)
-            .unwrap_or(0.0)
-    };
+    let at = |v: &Values| when(v).map_or(0.0, |t| t - start);
+    let ms = |d: &Option<String>| d.as_deref().and_then(iso_seconds).unwrap_or(0.0) * 1000.0;
     let mb = |b: f64| b / 1_048_576.0;
     let mut s = JfrSummary::default();
-    for e in &events {
-        let values = &e["values"];
-        match e["type"].as_str() {
-            Some("jdk.GCHeapSummary") => {
-                if let Some(used) = values["heapUsed"].as_f64() {
-                    s.heap_used_mb.push((at(e), mb(used)));
+    for Event { kind, values } in &events {
+        match kind.as_str() {
+            "jdk.GCHeapSummary" => {
+                if let Some(used) = values.heap_used {
+                    s.heap_used_mb.push((at(values), mb(used)));
                 }
-                if let Some(max) = values
-                    .pointer("/heapSpace/reservedSize")
-                    .and_then(|m| m.as_f64())
-                {
+                if let Some(max) = values.heap_space.as_ref().and_then(|h| h.reserved_size) {
                     s.heap_max_mb = s.heap_max_mb.max(mb(max));
                 }
             }
-            Some("jdk.GarbageCollection") => {
+            "jdk.GarbageCollection" => {
                 s.gc_count += 1;
-                let ms = |k: &str| values[k].as_str().and_then(iso_seconds).unwrap_or(0.0) * 1000.0;
-                s.gc_pause_ms_total += ms("sumOfPauses");
-                s.gc_pause_ms_max = s.gc_pause_ms_max.max(ms("longestPause"));
+                s.gc_pause_ms_total += ms(&values.sum_of_pauses);
+                s.gc_pause_ms_max = s.gc_pause_ms_max.max(ms(&values.longest_pause));
             }
-            Some("jdk.ZAllocationStall") => {
+            "jdk.ZAllocationStall" => {
                 s.stall_count += 1;
-                let game = values
-                    .pointer("/eventThread/javaName")
-                    .and_then(|n| n.as_str());
+                let thread = values.event_thread.as_ref();
+                let game = thread.and_then(|t| t.java_name.as_deref());
                 s.stall_game_count += u64::from(game == Some(GAME_THREAD));
-                let ms = values["duration"]
-                    .as_str()
-                    .and_then(iso_seconds)
-                    .unwrap_or(0.0)
-                    * 1000.0;
-                s.stall_ms_max = s.stall_ms_max.max(ms);
+                s.stall_ms_max = s.stall_ms_max.max(ms(&values.duration));
             }
-            Some("jdk.CPULoad") => {
-                let f = |k: &str| values[k].as_f64().unwrap_or(0.0);
-                s.cpu_process.push((at(e), f("jvmUser") + f("jvmSystem")));
-                s.cpu_machine.push((at(e), f("machineTotal")));
+            "jdk.CPULoad" => {
+                let f = |x: Option<f64>| x.unwrap_or(0.0);
+                let process = f(values.jvm_user) + f(values.jvm_system);
+                s.cpu_process.push((at(values), process));
+                s.cpu_machine.push((at(values), f(values.machine_total)));
             }
             _ => {}
         }

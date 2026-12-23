@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::mods::Visit;
 use crate::paths;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -31,39 +32,17 @@ pub fn take(folders: &[PathBuf]) -> Snapshot {
 pub fn take_with_limits(folders: &[PathBuf], limits: &[(&str, usize)]) -> Snapshot {
     let mut install = Snapshot::default();
     for c in folders {
-        let long = paths::long(c);
-        let limit = |e: &walkdir::DirEntry| -> Option<usize> {
-            let rel = e.path().strip_prefix(&long).ok()?;
-            let first = rel.components().next()?.as_os_str().to_str()?;
-            limits
-                .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case(first))
-                .map(|(_, p)| *p)
+        let visit = |rel: &str| {
+            let first = rel.split('/').next().unwrap_or_default();
+            match limits.iter().find(|(n, _)| n.eq_ignore_ascii_case(first)) {
+                Some((_, depth)) => Visit::List(rel.matches('/').count() < *depth),
+                None => Visit::Enter,
+            }
         };
-        let mut map = BTreeMap::new();
-        let walk = walkdir::WalkDir::new(&long)
+        let map = crate::mods::walk_with(&paths::long(c), true, &visit)
             .into_iter()
-            .filter_entry(|e| limit(e).is_none_or(|p| e.depth() <= p));
-        for e in walk.flatten() {
-            let is_dir_limited = e.file_type().is_dir() && limit(&e).is_some();
-            if !e.file_type().is_file() && !is_dir_limited {
-                continue;
-            }
-            let (Some(rel), Ok(md)) = (paths::relative(&long, e.path()), e.metadata()) else {
-                continue;
-            };
-            let date = md
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_nanos())
-                .unwrap_or(0);
-            if is_dir_limited {
-                map.insert(format!("{rel}/"), (0, date));
-            } else {
-                map.insert(rel, (md.len(), date));
-            }
-        }
+            .map(|f| (f.rel, (f.size, u128::from(f.date))))
+            .collect();
         install.folders.insert(c.clone(), map);
     }
     install

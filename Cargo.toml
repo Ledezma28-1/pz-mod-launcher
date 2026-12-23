@@ -5,3 +5,7 @@ members = ["core", "src-tauri"]
 [workspace.package]
 edition = "2024"
 license = "MIT"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
