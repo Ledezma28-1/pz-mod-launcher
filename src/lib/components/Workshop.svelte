@@ -464,7 +464,7 @@
     <div class="bar">
       <form class="search" onsubmit={search}>
         <Search size={14} strokeWidth={1.75} />
-        <input class="field" type="search" bind:value={text} placeholder={mode === 'mods' ? t('ws.search') : t('ws.search_col')} aria-label={mode === 'mods' ? t('ws.search') : t('ws.search_col')} />
+        <input class="field" type="search" bind:value={text} placeholder={mode === 'mods' ? t('lib.search') : t('ws.search_col')} aria-label={mode === 'mods' ? t('ws.search') : t('ws.search_col')} />
       </form>
       <select class="field" bind:value={order} aria-label={t('ws.order')} disabled={searched !== ''} onchange={() => (page = 1)}>
         <option value="trend">{t('ws.o.trend')}</option>
@@ -661,7 +661,7 @@
           {#each requirements as r (r.id)}
             {@const rs = states[r.id] ?? r.state}
             <li>
-              <button class="link-req" onclick={() => open(r)}>{r.title}</button>
+              <button class="link-req hit" onclick={() => open(r)}>{r.title}</button>
               {#if rs.subscribed}<span class="ok row-icon"><Check size={12} strokeWidth={2} />{t('ws.subscribed')}</span>{:else}<span class="severity-warning">{t('ws.missing')}</span>{/if}
             </li>
           {/each}
@@ -852,10 +852,6 @@
   }
   .option:hover {
     background: var(--surface-2);
-  }
-  .option input,
-  .children input {
-    accent-color: var(--accent);
   }
   .chip {
     display: inline-flex;
@@ -1295,7 +1291,7 @@
     font-size: var(--t-xs);
   }
   .letter .btn {
-    height: 22px;
+    height: 24px;
     padding: 0 5px;
   }
   .dim {

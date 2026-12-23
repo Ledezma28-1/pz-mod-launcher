@@ -42,7 +42,7 @@
   <div class="content">
     <dl class="data">
       <dt>{t('install.version')}</dt>
-      <dd><span class="mono">{e.game.version_text}</span>{#if e.game.build}<span class="dim"> · build {e.game.build}{e.game.branch ? ` · ${e.game.branch}` : ''}</span>{/if}</dd>
+      <dd><span class="mono">{e.game.version_text}</span>{#if e.game.build}<span class="dim">{' · '}build {e.game.build}{e.game.branch ? ` · ${e.game.branch}` : ''}</span>{/if}</dd>
       <dt>{t('install.folder')}</dt>
       <dd class="mono">{e.game.folder}</dd>
       {#if e.game.java}<dt>{t('install.java')}</dt><dd class="mono">{e.game.java}</dd>{/if}

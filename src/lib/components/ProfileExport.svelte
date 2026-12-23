@@ -190,9 +190,6 @@
     gap: 6px;
     font-size: var(--t-s);
   }
-  .checkbox input {
-    accent-color: var(--accent);
-  }
   .row-icon {
     display: flex;
     align-items: center;

@@ -197,10 +197,6 @@
   .row.chosen {
     background: var(--accent-soft);
   }
-  .row input,
-  .checkbox input {
-    accent-color: var(--accent);
-  }
   .name {
     min-width: 0;
     overflow: hidden;

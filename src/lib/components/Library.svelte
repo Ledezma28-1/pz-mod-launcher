@@ -195,7 +195,7 @@
         {#each waiting as id (id)}
           {@const title = detailsCache.get(id)?.card.title}
           <li>
-            <button class="link" onclick={() => app.openInWorkshop(id, false)}>{title ?? t('lib.waiting_item')}</button>
+            <button class="link hit" onclick={() => app.openInWorkshop(id, false)}>{title ?? t('lib.waiting_item')}</button>
             <span class="mono id">{id}</span>
           </li>
         {/each}
@@ -277,8 +277,8 @@
       <div class="header">
         <span class="all"
           ><input type="checkbox" checked={allVisible} indeterminate={!allVisible && eligible.some((m) => chosen.has(m.key))} aria-label={t('lib.all_visible')} title={t('lib.all_visible')} onchange={toggleVisible} /></span
-        ><button class="sorter" class:on={sortBy === 'name'} title={t('lib.sort_name')} onclick={() => (sortBy = 'name')}>{t('table.name')}</button><span>{t('detail.author')}</span><span>{t('table.source')}</span><span>{t('table.kind')}</span><span>{t('table.version')}</span><button
-          class="sorter"
+        ><button class="sorter hit" class:on={sortBy === 'name'} title={t('lib.sort_name')} onclick={() => (sortBy = 'name')}>{t('table.name')}</button><span>{t('detail.author')}</span><span>{t('table.source')}</span><span>{t('table.kind')}</span><span>{t('table.version')}</span><button
+          class="sorter hit"
           class:on={sortBy !== 'name'}
           title={t(sortBy === 'newest' ? 'lib.sort_oldest' : 'lib.sort_newest')}
           onclick={() => (sortBy = sortBy === 'newest' ? 'oldest' : 'newest')}
@@ -439,9 +439,6 @@
     font-size: var(--t-s);
     white-space: nowrap;
   }
-  .checkbox input {
-    accent-color: var(--accent);
-  }
   .count {
     margin-left: auto;
     color: var(--ink-3);
@@ -486,9 +483,6 @@
     display: grid;
     place-items: center;
   }
-  .all input {
-    accent-color: var(--accent);
-  }
   .batch {
     display: flex;
     align-items: center;
@@ -523,7 +517,6 @@
   }
   .row input {
     justify-self: center;
-    accent-color: var(--accent);
   }
   .name {
     display: flex;
@@ -591,7 +584,7 @@
     align-items: center;
     gap: 3px;
     justify-self: start;
-    padding: 0;
+    padding: 1px 0;
     border: 0;
     background: none;
     color: inherit;

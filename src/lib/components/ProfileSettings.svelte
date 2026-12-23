@@ -137,8 +137,8 @@
   }
   .help {
     grid-column: 2;
-    color: var(--ink-3);
-    font-size: var(--t-xs);
+    color: var(--ink-2);
+    font-size: var(--t-s);
   }
   .buttons {
     display: flex;

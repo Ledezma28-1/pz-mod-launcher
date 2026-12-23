@@ -159,7 +159,7 @@
     <span class="schema-line" aria-hidden="true"></span>
   {:else if r.blocks}
     {#if link}
-      <button class="link severity-blocks est" onclick={() => showConflicts(id)}><CircleX size={13} strokeWidth={2} />{t('home.not_will_load', { n: r.blocks })}</button>
+      <button class="link hit severity-blocks est" onclick={() => showConflicts(id)}><CircleX size={13} strokeWidth={2} />{t('home.not_will_load', { n: r.blocks })}</button>
     {:else}
       <span class="severity-blocks est"><CircleX size={13} strokeWidth={2} />{t('home.n_blockers', { n: r.blocks })}</span>
     {/if}
@@ -188,9 +188,9 @@
             {#if app.environment.zb.in_game}
               <span class="ok-text est"><CircleCheck size={13} strokeWidth={2} /><span class="mono">{app.environment.zb.in_game}</span></span>
               {@const zbNew = updateToNotify(app.environment.zb.in_game, channelOf(app.environment.zb.in_game, app.environment.zb.workshop, readText('zb-channel')), app.environment.zb.workshop, null)}
-              {#if zbNew}<button class="link" onclick={() => (app.screen = 'zb')}>{t('home.zb_available', { v: zbNew })}</button>{/if}
+              {#if zbNew}<button class="link hit" onclick={() => (app.screen = 'zb')}>{t('home.zb_available', { v: zbNew })}</button>{/if}
             {:else}
-              <button class="link" onclick={() => (app.screen = 'zb')}><Info size={13} strokeWidth={2} />{t('home.zb_no')}</button>
+              <button class="link hit" onclick={() => (app.screen = 'zb')}><Info size={13} strokeWidth={2} />{t('home.zb_no')}</button>
             {/if}
           </dd>
           {#if nMods !== null}
@@ -551,7 +551,7 @@
     white-space: nowrap;
   }
   .tab-state {
-    padding: 0 12px 9px;
+    padding: 3px 12px 9px;
     font-size: var(--t-s);
   }
   .p-use {
@@ -630,9 +630,6 @@
     gap: 6px;
     color: var(--ink-2);
     font-size: var(--t-s);
-  }
-  .checkbox input {
-    accent-color: var(--accent);
   }
 
   .body {

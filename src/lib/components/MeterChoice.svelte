@@ -84,7 +84,6 @@
   }
   input {
     margin: 3px 0 0;
-    accent-color: var(--accent);
   }
   strong {
     font-weight: 600;

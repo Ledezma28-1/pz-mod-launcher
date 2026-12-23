@@ -388,10 +388,6 @@
     gap: 4px;
     font-size: var(--t-xs);
   }
-  .levels input,
-  .checkbox input {
-    accent-color: var(--accent);
-  }
   .n-error {
     color: var(--danger);
   }

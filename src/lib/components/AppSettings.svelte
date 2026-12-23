@@ -575,7 +575,7 @@
     margin: 0;
     max-width: 62ch;
     color: var(--ink-2);
-    font-size: var(--t-xs);
+    font-size: var(--t-s);
   }
   .keep {
     display: flex;
@@ -778,8 +778,5 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-  }
-  .check-start input {
-    accent-color: var(--accent);
   }
 </style>

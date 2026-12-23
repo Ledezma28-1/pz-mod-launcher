@@ -149,7 +149,7 @@
         <section>
           <p class="desc" class:short={!expanded}>{detail.description}</p>
           {#if detail.description.length > 220}
-            <button class="link" onclick={() => (expanded = !expanded)}>{expanded ? t('detail.less') : t('detail.more')}</button>
+            <button class="link hit" onclick={() => (expanded = !expanded)}>{expanded ? t('detail.less') : t('detail.more')}</button>
           {/if}
         </section>
       {/if}
@@ -229,7 +229,7 @@
                     {/each}
                   </ul>
                   {#if patches.length > PATCHES_SHOWN && !allPatches}
-                    <button class="link" onclick={() => (allPatches = true)}>{t('detail.patches_more', { n: patches.length })}</button>
+                    <button class="link hit" onclick={() => (allPatches = true)}>{t('detail.patches_more', { n: patches.length })}</button>
                   {/if}
                 {:else}
                   <span class="dim">{t('detail.patches_none')}</span>

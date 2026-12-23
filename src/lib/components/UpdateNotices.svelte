@@ -69,7 +69,7 @@
   {:else if list === null || list.length === 0}
     <p class="muted">
       {list === null ? t('update.notes_offline') : t('update.notes_none')}
-      <button class="link" onclick={() => open(`${REPO}/releases`)}>{t('update.notes_github')}<ExternalLink size={12} strokeWidth={1.75} /></button>
+      <button class="link hit" onclick={() => open(`${REPO}/releases`)}>{t('update.notes_github')}<ExternalLink size={12} strokeWidth={1.75} /></button>
     </p>
   {:else}
     {#each list as n, i (n.version)}
@@ -82,7 +82,7 @@
             {/each}
           </ul>
         {:else}
-          <p class="muted"><button class="link" onclick={() => open(releaseUrl(n.version))}>{t('update.notes_github')}<ExternalLink size={12} strokeWidth={1.75} /></button></p>
+          <p class="muted"><button class="link hit" onclick={() => open(releaseUrl(n.version))}>{t('update.notes_github')}<ExternalLink size={12} strokeWidth={1.75} /></button></p>
         {/if}
       </details>
     {/each}

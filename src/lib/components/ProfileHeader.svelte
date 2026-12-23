@@ -64,12 +64,12 @@
       <div class="summary num">
         <span>{t('profile.active', { n: v.counts.active })} <span class="dim">{t('profile.of', { n: v.rows.length })}</span></span>
         {#if v.counts.blocks > 0}
-          <button class="state severity-blocks" onclick={() => (app.tab = 'conflicts')}>
+          <button class="state hit severity-blocks" onclick={() => (app.tab = 'conflicts')}>
             <CircleX size={14} strokeWidth={2} />{wontLoad ? t('profile.wont_load', { n: wontLoad }) : t('profile.block', { n: v.counts.blocks })}
           </button>
         {/if}
         {#if v.counts.warning > 0}
-          <button class="state severity-warning" onclick={() => (app.tab = 'conflicts')}>
+          <button class="state hit severity-warning" onclick={() => (app.tab = 'conflicts')}>
             <TriangleAlert size={14} strokeWidth={2} />{t('profile.warnings', { n: v.counts.warning })}
           </button>
         {/if}

@@ -50,8 +50,8 @@
         </table>
       </div>{:else if n.e === 'b'}<strong>{@render paint(n.children, id)}</strong>{:else if n.e === 'i'}<em>{@render paint(n.children, id)}</em
       >{:else if n.e === 'u'}<u>{@render paint(n.children, id)}</u>{:else if n.e === 'strike'}<s>{@render paint(n.children, id)}</s
-      >{:else if n.e === 'h1'}<h1>{@render paint(n.children, id)}</h1>{:else if n.e === 'h2'}<h2>{@render paint(n.children, id)}</h2
-      >{:else if n.e === 'h3'}<h3>{@render paint(n.children, id)}</h3>{:else}<button
+      >{:else if n.e === 'h1'}<h4>{@render paint(n.children, id)}</h4>{:else if n.e === 'h2'}<h5>{@render paint(n.children, id)}</h5
+      >{:else if n.e === 'h3'}<h6>{@render paint(n.children, id)}</h6>{:else}<button
         class="spoiler"
         class:seen={seen.has(id)}
         title={seen.has(id) ? undefined : t('bb.spoiler')}
@@ -68,25 +68,25 @@
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
-  .bb :global(h1),
-  .bb :global(h2),
-  .bb :global(h3) {
+  .bb :global(h4),
+  .bb :global(h5),
+  .bb :global(h6) {
     margin: 14px 0 6px;
     line-height: 1.3;
     font-weight: 600;
   }
-  .bb :global(h1) {
+  .bb :global(h4) {
     font-size: 1.35em;
   }
-  .bb :global(h2) {
+  .bb :global(h5) {
     font-size: 1.18em;
   }
-  .bb :global(h3) {
+  .bb :global(h6) {
     font-size: 1.05em;
   }
-  .bb :global(h1:first-child),
-  .bb :global(h2:first-child),
-  .bb :global(h3:first-child) {
+  .bb :global(h4:first-child),
+  .bb :global(h5:first-child),
+  .bb :global(h6:first-child) {
     margin-top: 0;
   }
   .bb :global(a) {

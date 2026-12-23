@@ -1267,7 +1267,6 @@
     width: 14px;
     height: 14px;
     margin: 0;
-    accent-color: var(--accent);
     cursor: pointer;
   }
   .c-handle {
@@ -1502,7 +1501,6 @@
     width: 14px;
     height: 14px;
     margin: 0;
-    accent-color: var(--accent);
     cursor: pointer;
   }
   .head-main {

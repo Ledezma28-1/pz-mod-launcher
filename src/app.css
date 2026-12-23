@@ -404,6 +404,7 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
   caret-color: var(--accent);
+  accent-color: var(--accent);
 }
 
 ::selection {
@@ -566,8 +567,17 @@ code,
   outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
-.field::placeholder {
+::placeholder {
   color: var(--ink-3);
+}
+
+.hit {
+  position: relative;
+}
+.hit::after {
+  content: '';
+  position: absolute;
+  inset: -3px 0;
 }
 
 .inline-icon {

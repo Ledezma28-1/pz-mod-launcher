@@ -352,7 +352,7 @@
       {/if}
 
       <footer class="state" role="status" aria-live="polite">
-        <button class="btn subtle toggle" class:enabled={app.consolePanel} aria-pressed={app.consolePanel} onclick={() => app.toggleConsolePanel()} title={t('console.panel_help')}>
+        <button class="btn subtle toggle hit" class:enabled={app.consolePanel} aria-pressed={app.consolePanel} onclick={() => app.toggleConsolePanel()} title={t('console.panel_help')}>
           <Terminal size={13} strokeWidth={1.75} />{t('console.console')}
           {#if consoleErrors > 0}<span class="count-err num">{consoleErrors}</span>{/if}
         </button>
@@ -361,7 +361,7 @@
             {t(app.saveCopy.restoring ? 'savecopy.restoring' : 'savecopy.copying', { n: app.saveCopy.name })}
             <span class="num" aria-hidden="true">{app.saveCopy.percent} %</span>
           </span>
-          <button class="btn subtle undo" onclick={() => api.saveCopyCancel()}>{t('common.cancel')}</button>
+          <button class="btn subtle undo hit" onclick={() => api.saveCopyCancel()}>{t('common.cancel')}</button>
         {/if}
         {#if app.state}
           <span class:severity-blocks={app.state.kind === 'error'} class="msg">
@@ -369,10 +369,10 @@
             {app.state.text}
           </span>
           {#if app.state.action}
-            <button class="btn subtle undo" onclick={() => app.acceptAction()} disabled={app.taken}>{app.state.action.text}</button>
+            <button class="btn subtle undo hit" onclick={() => app.acceptAction()} disabled={app.taken}>{app.state.action.text}</button>
           {/if}
           {#if app.state.undo}
-            <button class="btn subtle undo" onclick={() => app.undo()} disabled={app.taken}>{t('common.undo')}</button>
+            <button class="btn subtle undo hit" onclick={() => app.undo()} disabled={app.taken}>{t('common.undo')}</button>
           {/if}
         {/if}
         {#if app.environment}

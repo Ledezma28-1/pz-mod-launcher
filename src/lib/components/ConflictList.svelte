@@ -99,7 +99,7 @@
 {#snippet entry(e: ModEntry, withIcon: boolean)}
   <li class="row" class:sel={app.selection === e.mod}>
     {#if withIcon}{@render icon(e.severity)}{:else}<span></span>{/if}
-    <button class="link line" onclick={() => show([e.mod])} title={e.findings.map(findingText).join('\n')}>
+    <button class="link line hit" onclick={() => show([e.mod])} title={e.findings.map(findingText).join('\n')}>
       <span class="mod mono">{e.mod}</span>
       <span class="why">{e.findings.map(whyText).join(' · ')}</span>
     </button>
@@ -113,7 +113,7 @@
   <li class="cluster" class:sel={c.entries.some((e) => e.mod === app.selection)}>
     <div class="row head">
       {#if withIcon}{@render icon(c.severity)}{:else}<span></span>{/if}
-      <button class="link line" aria-expanded={expanded} onclick={() => (open[c.key + c.severity] = !expanded)}>
+      <button class="link line hit" aria-expanded={expanded} onclick={() => (open[c.key + c.severity] = !expanded)}>
         <ChevronRight class="chevron" size={14} strokeWidth={2} />
         <span class="title">{clusterTitle(c)}</span>
         {#if !expanded}<span class="names mono">{c.entries.map((e) => e.mod).join(' · ')}</span>{/if}
@@ -174,10 +174,10 @@
     {#each groups as [g, hs] (g)}
       {@const one = sameSeverity(hs)}
       <section class="group">
-        <h3>
+        <h2>
           {#if one}{@render icon(one)}{/if}
           {t(`conflict.group.${g}`)} <span class="num">{hs.length}</span>
-        </h3>
+        </h2>
         <ul>
           {#if g === 'load'}
             {#each clusterByReason(hs) as c (c.id)}
@@ -189,7 +189,7 @@
                 {#if !one}{@render icon(h.severity)}{:else}<span></span>{/if}
                 <div class="text">
                   {#if h.mods.length && !named(h)}<div class="who mono">{h.mods.join(' · ')}</div>{/if}
-                  <button class="link" onclick={() => show(h.mods)}>{text(h)}</button>
+                  <button class="link hit" onclick={() => show(h.mods)}>{text(h)}</button>
                   {#if h.kind.kind === 'OverriddenFiles'}
                     {#each h.kind.pairs as p, j (j)}
                       <div class="pair" class:dim={!p.total || p.related || p.accepted}>{pairText(p)}</div>
@@ -322,7 +322,7 @@
     margin: 0;
     padding: 0;
   }
-  .group h3 {
+  .group h2 {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -333,18 +333,19 @@
     font-size: var(--t-xs);
     font-weight: 600;
   }
-  .group h3 .num {
+  .group h2 .num {
     color: var(--ink-3);
     font-weight: 400;
   }
-  .group h3 .icon {
+  .group h2 .icon {
     padding: 0;
   }
   .note {
     margin: 0;
     padding: 8px 16px 4px 46px;
-    color: var(--ink-3);
-    font-size: var(--t-xs);
+    max-width: 64ch;
+    color: var(--ink-2);
+    font-size: var(--t-s);
   }
 
   .row {
@@ -394,6 +395,10 @@
     text-align: left;
     line-height: 1.45;
     cursor: pointer;
+  }
+  .text > .link,
+  .pair {
+    max-width: 64ch;
   }
   .link:hover .why,
   .link:hover .title,

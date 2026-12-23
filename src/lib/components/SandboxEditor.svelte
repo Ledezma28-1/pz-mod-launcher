@@ -369,7 +369,7 @@
         {#each ['server', 'sandbox', 'mods'] as section (section)}
           {@const list = every.filter((x) => x.section === section)}
           {#if list.length}
-            <h3>{t(`sb.section.${section}` as Parameters<typeof t>[0])}</h3>
+            <h2>{t(`sb.section.${section}` as Parameters<typeof t>[0])}</h2>
             {#each list as { page: pg } (pg.id)}
               {@const n = changedIn(pg)}
               <button class="page" class:current={page === pg.id && !q && !onlyChanged} onclick={() => {
@@ -469,10 +469,6 @@
     font-size: var(--t-s);
     white-space: nowrap;
   }
-  .checkbox input,
-  .option input[type='checkbox'] {
-    accent-color: var(--accent);
-  }
   .copy {
     position: relative;
     margin-left: auto;
@@ -541,7 +537,7 @@
     border-right: 1px solid var(--line);
     background: var(--surface-2);
   }
-  .pages h3 {
+  .pages h2 {
     margin: 10px 8px 4px;
     color: var(--ink-3);
     font-size: var(--t-xs);
@@ -605,8 +601,8 @@
   .note {
     margin: 8px 0 4px;
     color: var(--ink-2);
-    font-size: var(--t-xs);
-    max-width: 80ch;
+    font-size: var(--t-s);
+    max-width: 75ch;
   }
   .option {
     max-width: 1040px;

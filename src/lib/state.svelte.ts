@@ -179,8 +179,10 @@ class State extends UpdateState {
     this.errorEnvironment = null;
     i18n.os = await api.osName().catch(() => 'windows' as const);
     try {
-      this.environment = await api.environment();
-      await this.loadProfiles();
+      const environment = await api.environment();
+      const profiles = await api.profiles();
+      this.environment = environment;
+      await this.loadProfiles(profiles);
       void this.loadBisect();
       void this.loadSettings();
     } catch (e) {
@@ -190,8 +192,8 @@ class State extends UpdateState {
     }
   }
 
-  async loadProfiles() {
-    this.profiles = await api.profiles();
+  async loadProfiles(read?: ProfileSummary[]) {
+    this.profiles = read ?? (await api.profiles());
     api
       .profilesUnreadable()
       .then((v) => (this.unreadable = v))

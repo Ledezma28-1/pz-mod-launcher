@@ -131,7 +131,7 @@
       </ul>
       <h2 class="first">{t('help.first')}</h2>
       <div class="links">
-        {#each FIRST as id (id)}<button class="link" onclick={() => show(id, true)}>{text(`${id}.t`)}</button>{/each}
+        {#each FIRST as id (id)}<button class="link hit" onclick={() => show(id, true)}>{text(`${id}.t`)}</button>{/each}
       </div>
     {:else if open.id === 'keys'}
       <div class="keys">
@@ -172,7 +172,7 @@
       {/if}
       <div class="links see">
         <span>{t('help.see')}</span>
-        {#each open.see as id (id)}<button class="link" onclick={() => show(id, true)}>{text(`${id}.t`)}</button>{/each}
+        {#each open.see as id (id)}<button class="link hit" onclick={() => show(id, true)}>{text(`${id}.t`)}</button>{/each}
       </div>
     {/if}
   </div>
@@ -289,9 +289,6 @@
     background: none;
     color: var(--ink);
     font: inherit;
-  }
-  .find input::placeholder {
-    color: var(--ink-3);
   }
   .list {
     max-width: 900px;

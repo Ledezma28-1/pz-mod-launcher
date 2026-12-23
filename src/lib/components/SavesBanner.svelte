@@ -130,7 +130,6 @@
   }
   .list input {
     margin: 0;
-    accent-color: var(--accent);
   }
   .name {
     font-weight: 600;

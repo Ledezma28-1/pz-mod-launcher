@@ -25,7 +25,7 @@
       <strong>{t('profile.block', { n: v.counts.blocks })}{open ? '' : ':'}</strong>
       {#if !open}<span class="folded mono" title={names}>{names}</span>{/if}
     </button>
-    <button class="all" onclick={() => (app.tab = 'conflicts')}>{t('conflict.see_all')}</button>
+    <button class="all hit" onclick={() => (app.tab = 'conflicts')}>{t('conflict.see_all')}</button>
   </div>
   {#if open}
     <ul transition:slide={{ duration: lasts('--dur') }}>

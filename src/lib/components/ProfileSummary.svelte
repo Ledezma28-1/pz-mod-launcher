@@ -57,7 +57,7 @@
         </div>
       {/if}
       {#if v.counts.info}
-        <button class="link severity-info" onclick={() => (app.tab = 'conflicts')}><Info size={14} strokeWidth={2} />{t('summary.infos', { n: v.counts.info })}</button>
+        <button class="link hit severity-info" onclick={() => (app.tab = 'conflicts')}><Info size={14} strokeWidth={2} />{t('summary.infos', { n: v.counts.info })}</button>
       {/if}
     {/if}
   </section>
@@ -90,7 +90,7 @@
         <span class="dim">· {ago(last.when)}</span>
       </p>
       {#if !fine}
-        <button class="link" onclick={() => (app.tab = 'console')}>{t('summary.see_console')}</button>
+        <button class="link hit" onclick={() => (app.tab = 'console')}>{t('summary.see_console')}</button>
       {/if}
     {/if}
   </section>

@@ -121,7 +121,4 @@
     gap: 6px;
     color: var(--ink-2);
   }
-  .checkbox input {
-    accent-color: var(--accent);
-  }
 </style>

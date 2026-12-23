@@ -245,7 +245,7 @@
             </tbody>
           </table>
           {#if comparison}
-            <h3 class="sub">{t('perf.compare')}</h3>
+            <h2 class="sub">{t('perf.compare')}</h2>
             {#each comparison.warnings as w (w)}
               <p class="note severity-warning"><TriangleAlert size={13} strokeWidth={2} class="inline-icon" />{t(`perf.warn.${w}`)}</p>
             {/each}
@@ -268,7 +268,7 @@
                   {@const a = r.before?.ms_per_min ?? 0}
                   {@const b = r.after?.ms_per_min ?? 0}
                   <tr>
-                    <td class="name mono">{r.id === 'game' ? t('perf.game') : r.id}</td>
+                    <td class="name" class:mono={r.id !== 'game'}>{r.id === 'game' ? t('perf.game') : r.id}</td>
                     <td class="n num">{r.before ? nf(1).format(a) : '·'}</td>
                     <td class="n num">{r.after ? nf(1).format(b) : '·'}</td>
                     <td class="n num">{r.before && r.after ? change(a, b, 1) : ''}</td>
@@ -304,7 +304,7 @@
       {:else if view === 'mods'}
         {@render modsTable(mods)}
         {#if javaMods.length && last?.jfr}
-          <h3 class="sub">{t('perf.java')}</h3>
+          <h2 class="sub">{t('perf.java')}</h2>
           <table>
             <thead><tr><th class="name">{t('perf.col.mod')}</th><th class="n">{t('perf.col.java')}</th></tr></thead>
             <tbody>
@@ -396,7 +396,7 @@
           </tbody>
         </table>
         {#if last?.jfr && !live}
-          <h3 class="sub">{t('perf.sys.jfr')}</h3>
+          <h2 class="sub">{t('perf.sys.jfr')}</h2>
           <dl class="figures">
             <div><dt>{t('perf.sys.heap_peak')}</dt><dd class="num">{nf(0).format(last.jfr.heap_peak_mb)} / {nf(0).format(last.jfr.heap_max_mb)} MB</dd></div>
             <div><dt>{t('perf.sys.gc')}</dt><dd class="num">{nf(0).format(last.jfr.gc_count)}</dd></div>
@@ -589,23 +589,14 @@
   .figures {
     display: flex;
     flex-wrap: wrap;
-    gap: 0;
+    gap: 10px 36px;
     margin: 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .figures div {
-    padding: 10px 16px;
-    border-right: 1px solid var(--line);
+    padding: 6px 12px 14px;
   }
   .figures.main {
     align-items: flex-end;
     gap: 8px 36px;
     padding: 12px 16px 16px;
-    border-bottom: 0;
-  }
-  .figures.main div {
-    padding: 0;
-    border: 0;
   }
   .main dt {
     font-size: var(--t-s);
@@ -671,6 +662,7 @@
   .hint {
     margin: 0;
     padding: 12px;
+    max-width: 64ch;
     color: var(--ink-2);
     font-size: var(--t-s);
   }

@@ -327,7 +327,7 @@
             <button class="btn subtle" onclick={copyLine}><Copy size={14} strokeWidth={1.75} />{t('export.copy')}</button>
           </div>
           <pre class="mono code">{mapLine}</pre>
-          <button class="link" onclick={() => (app.tab = 'export')}>{t('maps.to_export')}</button>
+          <button class="link hit" onclick={() => (app.tab = 'export')}>{t('maps.to_export')}</button>
         </section>
 
         <section>
@@ -503,7 +503,7 @@
   .hint {
     margin: 6px 0 0;
     color: var(--ink-3);
-    font-size: var(--t-xs);
+    font-size: var(--t-s);
   }
   .dim {
     color: var(--ink-3);
@@ -600,7 +600,7 @@
   }
   .fill input {
     width: 80px;
-    accent-color: var(--accent);
+    height: 24px;
   }
   .row.base {
     background: var(--surface-2);

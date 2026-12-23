@@ -135,7 +135,7 @@
       <p class="text">
         {#if app.settings.save_copies}{t('savecopy.auto')} {t('savecopy.keep', { n: app.settings.save_copies_keep })}{:else}{t('savecopy.auto_off')}{/if}
         {t('savecopy.scope')}
-        <button class="link" onclick={() => (app.screen = 'settings')}>{t('nav.settings')}</button>
+        <button class="link hit" onclick={() => (app.screen = 'settings')}>{t('nav.settings')}</button>
       </p>
     {/if}
   </header>

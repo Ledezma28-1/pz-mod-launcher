@@ -83,7 +83,7 @@
       <p class="dim">{t('maps.detail_cell_maps')}</p>
       <ol>
         {#each cell.maps as k (k)}
-          <li><button class="link" onclick={() => onselect(k)}>{byKey.get(k)?.title ?? k}</button></li>
+          <li><button class="link hit" onclick={() => onselect(k)}>{byKey.get(k)?.title ?? k}</button></li>
         {/each}
       </ol>
       {#if stateText(cell)}<p class:severity-warning={cell.state === 'Shared'}>{stateText(cell)}</p>{/if}
@@ -144,6 +144,8 @@
     border-top: 1px solid var(--line);
   }
   ol {
+    display: grid;
+    gap: 4px;
     margin: 0 0 8px;
     padding-left: 20px;
   }
