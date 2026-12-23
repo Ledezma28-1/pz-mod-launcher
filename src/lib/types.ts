@@ -426,6 +426,20 @@ export interface Imported {
   ignored: string[];
 }
 
+export interface ServerPreview {
+  name: string;
+  mods: number;
+  maps: number;
+  installed: number;
+  missing_items: number;
+  skipped: number;
+}
+
+export interface ServerItems {
+  missing: number[];
+  downloading: number;
+}
+
 export interface Backup {
   name: string;
   reason: string;

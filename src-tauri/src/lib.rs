@@ -1,5 +1,6 @@
 mod commands_sandbox;
 mod commands_saves;
+mod commands_server_import;
 mod commands_update;
 mod commands_workshop;
 mod dto;
@@ -3275,6 +3276,13 @@ fn profile_share(id: String) -> R<String> {
     Ok(path.display().to_string())
 }
 
+fn save_new(a: &ProfileStore, p: &Profile) -> R<()> {
+    a.save(p).map_err(|e| {
+        let _ = trash::delete(a.folder(&p.id));
+        err(e)
+    })
+}
+
 #[tauri::command]
 async fn profile_import(app: AppHandle, text: String) -> R<Imported> {
     in_thread(move || {
@@ -3335,10 +3343,7 @@ async fn profile_import(app: AppHandle, text: String) -> R<Imported> {
             .collect();
         let (launch, ignored) = c.launch.from_foreign();
         p.launch = launch;
-        if let Err(e) = a.save(&p) {
-            let _ = trash::delete(a.folder(&p.id));
-            return Err(err(e));
-        }
+        save_new(&a, &p)?;
         logging::info(&format!(
             "profile imported: “{}” ({} mods, {} not downloaded)",
             p.name,
@@ -3692,6 +3697,10 @@ pub fn run() {
             commands_saves::save_copy_check,
             commands_saves::save_copy_restore,
             commands_saves::save_thumb,
+            commands_server_import::server_preview,
+            commands_server_import::server_import,
+            commands_server_import::server_items,
+            commands_server_import::server_items_forget,
             environment,
             os_name,
             choose_game,

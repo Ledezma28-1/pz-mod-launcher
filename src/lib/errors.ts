@@ -1,4 +1,7 @@
 const EN: [RegExp, string][] = [
+  [/^el archivo es demasiado grande para ser el \.ini de un servidor$/, 'The file is too big to be a server’s .ini'],
+  [/^no es el \.ini de un servidor$/, 'It isn’t a server’s .ini'],
+  [/^ese servidor no tiene mods$/, 'That server has no mods'],
   [/^cierra el juego antes de desinstalar ZombieBuddy$/, 'Close the game before uninstalling ZombieBuddy'],
   [/^cierra el juego antes de restaurar$/, 'Close the game before restoring'],
   [/^cierra el juego para usar el Workshop desde aquí$/, 'Close the game to use the Workshop from here'],

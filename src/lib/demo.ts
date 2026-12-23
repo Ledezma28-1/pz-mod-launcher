@@ -5,6 +5,8 @@ import type { PlaceView, SaveCopy, SaveInfo, UpdateStatus, AppSettingsData, Bise
 const state = new URLSearchParams(location.search).get('state') ?? 'normal';
 const zbDemo = new URLSearchParams(location.search).get('zb');
 
+let itemsDemo = new URLSearchParams(location.search).get('items');
+
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const environment: Environment = {
@@ -954,7 +956,19 @@ export async function demo<T>(cmd: string, args: Record<string, unknown>): Promi
     case 'workshop_search':
       if (state === 'ws-error') throw 'Steam no está abierto: ábrelo para usar el Workshop desde aquí';
       return r({ items: (args.query as { collections: boolean }).collections ? [] : wsItems, total: 640, page: 1, from_cache: false });
+    case 'server_preview':
+      if (!/^(Mods|WorkshopItems)=/m.test(String(args.text))) throw 'no es el .ini de un servidor';
+      return r({ name: (args.file as string | null) ?? '', mods: 280, maps: 4, installed: 8, missing_items: 242, skipped: 2 });
+    case 'server_import':
+      itemsDemo = 'missing';
+      return r(profiles[0]);
+    case 'server_items':
+      return r({ missing: itemsDemo && itemsDemo !== 'downloading' ? Array.from({ length: 242 }, (_, i) => 3100000000 + i) : [], downloading: itemsDemo === 'downloading' ? 12 : 0 });
+    case 'server_items_forget':
+      itemsDemo = null;
+      return r(undefined);
     case 'workshop_details':
+      if ((args.ids as number[]).length > 200) return r(itemsDemo === 'gone' ? [] : (args.ids as number[]).slice(3).map((id, i) => ({ ...wsItems[0], id, size: i ? 78_000_000 : 0 })));
       return r((args.ids as number[]).map((id) => ({ ...(wsItems.find((e) => e.id === id) ?? wsItems[0]), description: 'Descripción de demostración.', bbcode: '[h1]Mod de demostración[/h1]\nTexto con [b]negrita[/b], [i]cursiva[/i] y un [url=https://steamcommunity.com]enlace[/url].\n\n[h2]Qué hace[/h2]\n[list][*]Primera cosa[*]Segunda cosa con [u]subrayado[/u][/list]\n[quote=Autor]Una cita de ejemplo.[/quote]\n[code]require=\\ZombieBuddy[/code]\nFinal con [spoiler]un spoiler[/spoiler].', created: 1780000000 })));
     case 'workshop_states':
       return r(

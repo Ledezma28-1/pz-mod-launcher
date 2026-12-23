@@ -35,6 +35,7 @@
   import ConflictBanner from './lib/components/ConflictBanner.svelte';
   import GameListBanner from './lib/components/GameListBanner.svelte';
   import SavesBanner from './lib/components/SavesBanner.svelte';
+  import ServerItemsBanner from './lib/components/ServerItemsBanner.svelte';
   import { api, logUiError, message } from './lib/api';
 
   let gamePath = $state('');
@@ -262,6 +263,7 @@
               <div class="place-list" role="tabpanel" id="profile-panel" aria-labelledby="tab-{app.tab}" inert={app.showDetail}>
                 <svelte:boundary onerror={logUiError} {failed}>
                   {#if app.tab === 'order' && app.gameList && !(app.session && !app.session.finished)}<GameListBanner />{/if}
+                  {#if app.tab === 'order' && app.serverItems && app.serverItems.missing.length + app.serverItems.downloading > 0 && !(app.session && !app.session.finished)}<ServerItemsBanner />{/if}
                   {#if app.tab === 'order' && app.saveGaps.length > 0 && !(app.session && !app.session.finished)}<SavesBanner />{/if}
                   {#if app.tab === 'order' && app.view.counts.blocks > 0}<ConflictBanner />{/if}
                   {#if app.tab === 'order'}

@@ -1031,6 +1031,22 @@ pub struct Imported {
     pub ignored: Vec<String>,
 }
 
+#[derive(Serialize)]
+pub struct ServerPreview {
+    pub name: String,
+    pub mods: usize,
+    pub maps: usize,
+    pub installed: usize,
+    pub missing_items: usize,
+    pub skipped: usize,
+}
+
+#[derive(Serialize, Default)]
+pub struct ServerItems {
+    pub missing: Vec<u64>,
+    pub downloading: usize,
+}
+
 #[derive(Serialize, Clone)]
 pub struct ConsoleLines {
     pub profile: String,

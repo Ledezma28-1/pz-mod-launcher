@@ -15,6 +15,7 @@
   import Layers from '@lucide/svelte/icons/layers';
   import Users from '@lucide/svelte/icons/users';
   import StopButton from './StopButton.svelte';
+  import ImportProfile from './ImportProfile.svelte';
   import UpdateNotices from './UpdateNotices.svelte';
   import { api, message } from '../api';
   import { app } from '../state.svelte';
@@ -87,19 +88,13 @@
     creating = false;
   }
   function openCreate() {
+    importing = false;
     creating = true;
     do_import = firstTime || (app.settings?.new_profile.import_game_mods ?? false);
     queueMicrotask(() => document.getElementById('home-name')?.focus());
   }
 
-  let file: HTMLInputElement | undefined = $state();
-  async function importFile(e: Event) {
-    const input = e.currentTarget as HTMLInputElement;
-    const f = input.files?.[0];
-    input.value = '';
-    if (!f) return;
-    await app.importProfile(await f.text());
-  }
+  let importing = $state(new URLSearchParams(location.search).has('import'));
 
   async function showConflicts(id: string) {
     await app.chooseProfile(id);
@@ -206,12 +201,12 @@
       {/if}
     </div>
 
-    {#if firstTime && !creating}
+    {#if firstTime && !creating && !importing}
       <div class="welcome">
         <p class="explains">{t('empty.profiles.text')}</p>
         <div class="actions">
           <button class="btn primary huge" onclick={openCreate}><Plus size={18} strokeWidth={2} />{t('home.create_first')}</button>
-          <button class="btn big" onclick={() => file?.click()}><FileUp size={15} strokeWidth={1.75} />{t('share.import')}</button>
+          <button class="btn big" onclick={() => (importing = true)}><FileUp size={15} strokeWidth={1.75} />{t('share.import')}</button>
         </div>
       </div>
     {:else if !firstTime}
@@ -262,10 +257,10 @@
           </div>
         {/each}
       </div>
-        {#if !creating}
+        {#if !creating && !importing}
           <div class="adds">
             <button class="btn subtle" onclick={openCreate}><Plus size={14} strokeWidth={2} />{t('nav.new')}</button>
-            <button class="btn subtle" onclick={() => file?.click()}><FileUp size={14} strokeWidth={1.75} />{t('share.import')}</button>
+            <button class="btn subtle" onclick={() => (importing = true)}><FileUp size={14} strokeWidth={1.75} />{t('share.import')}</button>
           </div>
         {/if}
       </div>
@@ -286,7 +281,7 @@
         <button class="btn big" type="button" onclick={() => (creating = false)}>{t('common.cancel')}</button>
       </form>
     {/if}
-    <input bind:this={file} class="hidden" type="file" accept=".pzprofile,.json" tabindex="-1" aria-hidden="true" onchange={importFile} />
+    {#if importing}<ImportProfile onclose={() => (importing = false)} />{/if}
   </header>
 
   <div class="body">
@@ -871,9 +866,6 @@
   .a-detail {
     margin: 2px 0 0;
     font-size: var(--t-s);
-  }
-  .hidden {
-    display: none;
   }
 
   @media (max-width: 1180px) {

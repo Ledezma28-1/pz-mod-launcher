@@ -31,6 +31,7 @@ pub mod save_copies;
 pub mod saves;
 pub mod scripts;
 pub mod sections;
+pub mod server_list;
 pub mod steam;
 pub mod steam_profile;
 pub mod steamworks;

@@ -10,7 +10,7 @@ import { applyMotion, readMotion, type Motion } from './motion';
 import { readText, writeText } from './stored';
 import { DISCLAIMER_VERSION, shouldShow } from './disclaimer';
 import { updateMoment } from './update';
-import type { SaveCopyProgress, Trial, Layout, Removed, SaveGap, SteamProfile, AppSettingsData, BisectAnswer, BisectView, Fix, Environment, GameListChange, Issue, SessionState, OrderProposal, ProfileSummary, ProfileView, ViewProgress, WorkshopState, MeterView, MeterEvent } from './types';
+import type { ServerItems, SaveCopyProgress, Trial, Layout, Removed, SaveGap, SteamProfile, AppSettingsData, BisectAnswer, BisectView, Fix, Environment, GameListChange, Issue, SessionState, OrderProposal, ProfileSummary, ProfileView, ViewProgress, WorkshopState, MeterView, MeterEvent } from './types';
 
 export const ZB_IDS: Record<Channel, number> = { estable: 3619862853, beta: 3812624292 };
 
@@ -253,6 +253,7 @@ class State extends UpdateState {
     const id = this.profileId;
     if (!id) return;
     void this.loadSaveGaps();
+    void this.loadServerItems();
     const c = await api.gameList(id).catch(() => null);
     if (id === this.profileId) this.gameList = c;
   }
@@ -263,6 +264,22 @@ class State extends UpdateState {
     if (!id) return;
     const g = await api.savesGaps(id).catch(() => []);
     if (id === this.profileId) this.saveGaps = g;
+  }
+
+  serverItems = $state<ServerItems | null>(null);
+  async loadServerItems() {
+    const id = this.profileId;
+    if (!id) return;
+    const s = await api.serverItems(id).catch(() => null);
+    if (id === this.profileId) this.serverItems = s;
+  }
+
+  subscribing = $state(false);
+  async subscribeServer(ids: number[]) {
+    this.subscribing = true;
+    await this.subscribe(ids, null);
+    this.subscribing = false;
+    await this.loadServerItems();
   }
 
   async run(f: () => Promise<unknown>, success?: string, undo?: () => Promise<unknown>): Promise<boolean> {
@@ -573,7 +590,20 @@ class State extends UpdateState {
     }
   }
 
-  async importProfile(text: string) {
+  async importServer(text: string, name: string): Promise<string | null> {
+    try {
+      const p = await api.serverImport(text, name);
+      await this.loadProfiles();
+      await this.chooseProfile(p.id);
+      this.tab = 'order';
+      this.notify(t('share.imported', { p: p.name }));
+      return null;
+    } catch (e) {
+      return message(e);
+    }
+  }
+
+  async importProfile(text: string): Promise<boolean> {
     try {
       const r = await api.importProfile(text);
       this.profileId = r.profile.id;
@@ -589,8 +619,10 @@ class State extends UpdateState {
       } else {
         this.notify(ignored + t('share.imported', { p: r.profile.name }), r.ignored.length ? 'error' : 'ok');
       }
+      return true;
     } catch (e) {
       this.notify(message(e), 'error');
+      return false;
     }
   }
 

@@ -198,6 +198,12 @@ pub struct Profile {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub server_excluded_maps: Vec<String>,
+    #[serde(
+        default,
+        rename = "elementos_servidor",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub server_items: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -413,6 +419,7 @@ impl Profile {
             accepted_overrides: Vec::new(),
             sections: Vec::new(),
             server_excluded_maps: Vec::new(),
+            server_items: Vec::new(),
         }
     }
 

@@ -71,9 +71,9 @@ export const TOPICS: Topic[] = [
   },
   {
     id: 'share',
-    words: 'compartir exportar importar pzprofile amigo share export import friend',
+    words: 'compartir exportar importar pzprofile amigo servidor ini share export import friend server',
     steps: [tab('export'), {}, screen('home')],
-    details: 1,
+    details: 2,
     see: ['server', 'profiles'],
   },
   {
@@ -99,7 +99,7 @@ export const TOPICS: Topic[] = [
   },
   { id: 'zb', words: 'java parche patch', steps: [screen('zb', 'nav.zombiebuddy'), {}], details: 2, see: ['backups', 'play'] },
   { id: 'console', words: 'log console.txt lua traza debug error trace', steps: [tab('console'), {}, {}], details: 2, see: ['crash', 'report'] },
-  { id: 'server', words: 'ini sandboxvars opciones preset options', steps: [tab('sandbox'), tab('export')], details: 3, see: ['maps', 'share'] },
+  { id: 'server', words: 'ini sandboxvars opciones preset options', steps: [tab('sandbox'), tab('export')], details: 4, see: ['maps', 'share'] },
   {
     id: 'saves',
     words: 'guardar guardado partida perdida recuperar restaurar copia backup save saves lost restore copy',
