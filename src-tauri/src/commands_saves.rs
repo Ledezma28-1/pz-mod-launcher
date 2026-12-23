@@ -101,18 +101,20 @@ fn folders(e: &AppState) -> R<Vec<Folder>> {
         .into_iter()
         .collect();
     let a = store()?;
-    for p in a.list() {
-        let dir = a.folder(&p.id);
-        if dir.join(WITHOUT_FILE).exists() || dir.join(BISECT_FILE).exists() {
-            continue;
-        }
-        out.push(Folder {
-            cache: a.cache(&p.id),
-            place: Place::Profile(p.id),
-            name: Some(p.name),
-        });
-    }
+    out.extend(a.list().into_iter().filter_map(|p| folder_with(&a, p)));
     Ok(out)
+}
+
+fn folder_with(a: &ProfileStore, p: Profile) -> Option<Folder> {
+    let dir = a.folder(&p.id);
+    if dir.join(WITHOUT_FILE).exists() || dir.join(BISECT_FILE).exists() {
+        return None;
+    }
+    Some(Folder {
+        cache: a.cache(&p.id),
+        place: Place::Profile(p.id),
+        name: Some(p.name),
+    })
 }
 
 fn all_saves(e: &AppState) -> R<Vec<Save>> {
@@ -123,7 +125,19 @@ fn all_saves(e: &AppState) -> R<Vec<Save>> {
 }
 
 fn folder_of(e: &AppState, place: &Place) -> R<Option<Folder>> {
-    Ok(folders(e)?.into_iter().find(|f| f.place == *place))
+    match place {
+        Place::Game => Ok(
+            game::user_folder_of(game(e).ok().as_ref()).map(|cache| Folder {
+                place: Place::Game,
+                name: None,
+                cache,
+            }),
+        ),
+        Place::Profile(id) => {
+            let a = store()?;
+            Ok(a.load(id).ok().and_then(|p| folder_with(&a, p)))
+        }
+    }
 }
 
 fn save_of(e: &AppState, key: &str) -> R<Save> {
@@ -546,9 +560,7 @@ pub(crate) async fn save_thumb(app: AppHandle, key: String) -> R<Option<String>>
                 .map(picture));
         }
         let root = root()?;
-        let copy = save_copies::list(&root)
-            .into_iter()
-            .find(|c| c.key() == key);
+        let copy = save_copies::copies_of(&root, &key).into_iter().next();
         Ok(copy
             .and_then(|c| save_copies::thumb(&root, &c.id))
             .map(picture))

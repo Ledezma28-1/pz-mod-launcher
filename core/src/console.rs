@@ -331,6 +331,9 @@ pub fn attribute(issues: &mut [Issue], mods: &[ModSource], budget: std::time::Du
         }
     }
     if complete && let Ok(mut c) = cache.lock() {
+        if c.len() > 500 {
+            c.clear();
+        }
         for (n, found, known) in &wanted {
             if !known {
                 c.insert((n.clone(), set), found.clone());

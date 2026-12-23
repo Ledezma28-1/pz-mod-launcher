@@ -46,6 +46,14 @@ struct AppState {
     settings: Mutex<AppSettings>,
     last_scan: Mutex<Option<LastScan>>,
     map_sources: Mutex<std::collections::HashMap<String, PathBuf>>,
+    maps_view: Mutex<Option<KeptMaps>>,
+}
+
+struct KeptMaps {
+    of: String,
+    mods: Arc<Vec<ScannedMod>>,
+    media: Arc<std::collections::BTreeSet<String>>,
+    json: String,
 }
 
 struct LastScan {
@@ -380,6 +388,7 @@ async fn choose_game(app: AppHandle, path: String) -> R<()> {
 fn forget_mods(e: &AppState) {
     *lock(&e.mods) = None;
     *lock(&e.sandbox) = None;
+    *lock(&e.maps_view) = None;
     pzmm_core::maps::forget();
     lock(&e.counts).clear();
 }
@@ -1277,15 +1286,29 @@ async fn profile_export(app: AppHandle, id: String) -> R<Export> {
 }
 
 #[tauri::command]
-async fn profile_maps_view(app: AppHandle, id: String, language: String) -> R<maps_view::MapsView> {
+async fn profile_maps_view(
+    app: AppHandle,
+    id: String,
+    language: String,
+) -> R<tauri::ipc::Response> {
     in_thread(move || {
         let e = app.state::<AppState>();
         let j = game(&e)?;
         let media = game_media(&e)?;
         let vis = profile_mods(&e, &id)?;
         let p = store()?.load(&id).map_err(err)?;
+        let of =
+            serde_json::to_string(&(&p.id, &p.mods, &p.maps, &p.server_excluded_maps, &language))
+                .map_err(err)?;
+        if let Some(k) = lock(&e.maps_view).as_ref()
+            && k.of == of
+            && Arc::ptr_eq(&k.mods, &vis)
+            && Arc::ptr_eq(&k.media, &media)
+        {
+            return Ok(tauri::ipc::Response::new(k.json.clone()));
+        }
         let resolved = entries_to_analyze(&e, &p, &vis);
-        Ok(maps_view::build(
+        let view = maps_view::build(
             &j.folder,
             &media,
             &vis,
@@ -1293,7 +1316,15 @@ async fn profile_maps_view(app: AppHandle, id: String, language: String) -> R<ma
             &resolved,
             &language,
             &e.map_sources,
-        ))
+        );
+        let json = serde_json::to_string(&view).map_err(err)?;
+        *lock(&e.maps_view) = Some(KeptMaps {
+            of,
+            mods: vis.clone(),
+            media,
+            json: json.clone(),
+        });
+        Ok(tauri::ipc::Response::new(json))
     })
     .await
 }
@@ -3034,7 +3065,7 @@ fn console_file_path(id: &str) -> R<PathBuf> {
 type ConsoleCache = Option<(PathBuf, u64, Vec<u8>, String)>;
 static CONSOLE_TEXT: Mutex<ConsoleCache> = Mutex::new(None);
 
-fn read_console_profile(id: &str) -> R<String> {
+fn read_console_profile(id: &str, playing: bool) -> R<String> {
     use std::io::{Read, Seek};
     let path = console_file_path(id)?;
     let mut f = match std::fs::File::open(&path) {
@@ -3063,7 +3094,7 @@ fn read_console_profile(id: &str) -> R<String> {
     let mut all = Vec::new();
     f.read_to_end(&mut all).map_err(err)?;
     let text = String::from_utf8_lossy(&all).into_owned();
-    *c = Some((path, all.len() as u64, head, text.clone()));
+    *c = playing.then(|| (path, all.len() as u64, head, text.clone()));
     Ok(text)
 }
 
@@ -3102,10 +3133,11 @@ fn known_mods(app: &AppHandle, id: Option<&str>) -> R<Vec<pzmm_core::console::Kn
 }
 
 #[tauri::command]
-async fn console_read(id: String) -> R<Vec<String>> {
+async fn console_read(app: AppHandle, id: String) -> R<Vec<String>> {
     in_thread(move || {
+        let playing = lock(&app.state::<AppState>().session).is_some();
         Ok(pzmm_core::console::last_lines(
-            &read_console_profile(&id)?,
+            &read_console_profile(&id, playing)?,
             CONSOLE_LINES,
         ))
     })
@@ -3115,8 +3147,8 @@ async fn console_read(id: String) -> R<Vec<String>> {
 #[tauri::command]
 async fn console_issues(app: AppHandle, id: String) -> R<Vec<pzmm_core::console::Issue>> {
     in_thread(move || {
-        let text = read_console_profile(&id)?;
         let playing = lock(&app.state::<AppState>().session).is_some();
+        let text = read_console_profile(&id, playing)?;
         let budget = Duration::from_millis(if playing { 0 } else { 300 });
         let v = issues_of(&app, Some(&id), &text, budget)?;
         finish_attribution(&app, Some(id), v.clone());
@@ -3629,6 +3661,7 @@ fn sync_webview_visibility(window: &tauri::Window) {
     if let Some(visible) = visibility_change(*g, minimized) {
         *g = Some(visible);
         webview_visible(window.app_handle(), visible);
+        memory_level(window.app_handle(), !visible);
     }
 }
 

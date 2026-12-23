@@ -1,3 +1,4 @@
+
 import { api, inTauri, message, onUpdateStatus } from './api';
 import { t } from './i18n.svelte';
 import { readText, writeText } from './stored';
@@ -119,7 +120,7 @@ export abstract class UpdateState {
 
   async releaseNotes(version: string): Promise<ReleaseNote[]> {
     if (!this.releases || (needsRefetch(this.releases, version) && this.releasesFor !== version)) {
-      this.releases = inTauri ? await fetchReleases() : (await import('./demo')).demoReleases;
+      this.releases = inTauri || !__DEMO__ ? await fetchReleases() : (await import('./demo')).demoReleases;
       this.releasesFor = version;
     }
     return this.releases;

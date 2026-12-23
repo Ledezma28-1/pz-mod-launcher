@@ -68,6 +68,11 @@ export class TileCache {
     this.limit = limit;
   }
 
+  fit(drawn: number) {
+    this.limit = Math.max(48, drawn * 2);
+    this.trim();
+  }
+
   get(url: string): HTMLImageElement | undefined {
     const img = this.items.get(url);
     if (img) {
@@ -80,6 +85,10 @@ export class TileCache {
   put(url: string, img: HTMLImageElement) {
     this.items.delete(url);
     this.items.set(url, img);
+    this.trim();
+  }
+
+  private trim() {
     while (this.items.size > this.limit) {
       const oldest = this.items.keys().next().value;
       if (oldest === undefined) break;

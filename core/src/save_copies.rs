@@ -246,29 +246,50 @@ pub fn list(root: &Path) -> Vec<CopyInfo> {
         };
         for (mode, dir) in folders(&dir) {
             for (name, dir) in folders(&dir) {
-                let mut ids: Vec<String> = fs::read_dir(&dir)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.extension().is_some_and(|x| x == "zip" || x == "json"))
-                    .filter_map(|p| Some(p.file_stem()?.to_string_lossy().to_string()))
-                    .collect();
-                ids.sort();
-                ids.dedup();
-                out.extend(ids.into_iter().map(|stem| {
-                    let id = format!("{place_name}/{mode}/{name}/{stem}");
-                    read_copy(root, id, place.clone(), &mode, &name)
-                }));
+                out.extend(read_copies(root, &dir, &place, &mode, &name));
             }
         }
     }
-    out.sort_by(|a, b| b.made.cmp(&a.made).then_with(|| b.id.cmp(&a.id)));
+    newest_first(&mut out);
+    out
+}
+
+fn newest_first(v: &mut [CopyInfo]) {
+    v.sort_by(|a, b| b.made.cmp(&a.made).then_with(|| b.id.cmp(&a.id)));
+}
+
+fn read_copies(root: &Path, dir: &Path, place: &Place, mode: &str, name: &str) -> Vec<CopyInfo> {
+    let mut ids: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "zip" || x == "json"))
+        .filter_map(|p| Some(p.file_stem()?.to_string_lossy().to_string()))
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids.into_iter()
+        .map(|stem| {
+            let id = format!("{}/{stem}", key(place, mode, name));
+            read_copy(root, id, place.clone(), mode, name)
+        })
+        .collect()
+}
+
+pub fn copies_of(root: &Path, save: &str) -> Vec<CopyInfo> {
+    let Some((place, mode, name)) = split_key(save) else {
+        return Vec::new();
+    };
+    let dir = root.join(place.folder()).join(&mode).join(&name);
+    let mut out = read_copies(root, &dir, &place, &mode, &name);
+    newest_first(&mut out);
     out
 }
 
 pub fn find(root: &Path, id: &str) -> CoreResult<CopyInfo> {
-    list(root)
+    let save = id.rsplit_once('/').map_or("", |(save, _)| save);
+    copies_of(root, save)
         .into_iter()
         .find(|c| c.id == id)
         .ok_or_else(|| Error::NotFound(format!("la copia {id}")))

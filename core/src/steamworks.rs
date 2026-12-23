@@ -599,6 +599,7 @@ impl Steamworks {
                 .unwrap_or(false);
             let fresh = self.read_query(h, 1, o, uncached)?.items;
             if let Ok(mut c) = cards().lock() {
+                c.retain(|_, (_, when, _)| when.elapsed() < TTL_CARD);
                 for e in &fresh {
                     let overrides = o.long
                         || c.get(&e.id)

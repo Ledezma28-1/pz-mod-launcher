@@ -61,6 +61,7 @@ async function call<T>(cmd: string, args?: Args): Promise<T> {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke<T>(cmd, args);
   }
+  if (!__DEMO__) throw new Error('outside Tauri');
   const { demo } = await import('./demo');
   return demo<T>(cmd, args ?? {});
 }

@@ -6,7 +6,7 @@ const version: string = JSON.parse(readFileSync(new URL('./src-tauri/tauri.conf.
 
 export default defineConfig({
   plugins: [svelte()],
-  define: { __VERSION__: JSON.stringify(version) },
+  define: { __VERSION__: JSON.stringify(version), __DEMO__: JSON.stringify(!process.env.TAURI_ENV_PLATFORM) },
   clearScreen: false,
   server: {
     port: 5173,

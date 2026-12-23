@@ -675,7 +675,7 @@
     {:else if collection}
       {@const c = collection.collection}
       {@const already = collection.items.filter((h) => (states[h.id] ?? h.state).subscribed).length}
-      {#if c.preview_view}<img class="big" src={c.preview_view} alt="" referrerpolicy="no-referrer" use:still />{/if}
+      {#if c.preview_view}<img class="big" src={image(c.preview_view, c.updated, 1024)} alt="" referrerpolicy="no-referrer" use:still />{/if}
       <h2>{c.title}</h2>
       <p class="sub">{#if c.author}{`${c.author} · `}{/if}{t('ws.n_mods', { n: c.children.length })} · {t('ws.already_subscribed', { n: already })}</p>
       {#if collection.missing.length}<p class="sub severity-warning">{t('ws.missing_many', { n: collection.missing.length })}</p>{/if}
@@ -689,7 +689,7 @@
           <li>
             <label>
               <input type="checkbox" checked={chosen.has(h.id)} onchange={() => (chosen = chosen.has(h.id) ? new Set([...chosen].filter((x) => x !== h.id)) : new Set([...chosen, h.id]))} />
-              {#if h.preview_view}<img class="pic" src={h.preview_view} alt="" loading="lazy" referrerpolicy="no-referrer" use:still />{:else}<span class="gap"></span>{/if}
+              {#if h.preview_view}<img class="pic" src={image(h.preview_view, h.updated, 128)} alt="" loading="lazy" referrerpolicy="no-referrer" use:still />{:else}<span class="gap"></span>{/if}
               <span class="name">{h.title}</span>
             </label>
             {#if hs.subscribed}<span class="ok row-icon" title={t('ws.subscribed')}><Check size={12} strokeWidth={2} /></span>{/if}

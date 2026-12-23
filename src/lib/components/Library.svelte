@@ -14,6 +14,7 @@
   import { untrack } from 'svelte';
   import { app } from '../state.svelte';
   import { t, kindText, i18n } from '../i18n.svelte';
+  import { paintedRows } from '../painted';
   import { detailsCache } from '../steam.svelte';
   import type { LibraryMod, ModKind } from '../types';
 
@@ -115,6 +116,18 @@
     if (sortBy === 'name') return shown;
     const sign = sortBy === 'newest' ? -1 : 1;
     return shown.sort((a, b) => (a.added === null ? 1 : 0) - (b.added === null ? 1 : 0) || sign * ((a.added ?? 0) - (b.added ?? 0)));
+  });
+
+  const ROW = 32;
+  let table: HTMLDivElement | undefined = $state();
+  let up = $state(0);
+  let height = $state(700);
+  let focused = $state<string | null>(null);
+  const painted = $derived(paintedRows(up, height, list.length, [list.findIndex((m) => m.key === focused)], ROW));
+  $effect(() => {
+    void [search, kind, source, onlyAct, sortBy];
+    if (table) table.scrollTop = 0;
+    up = 0;
   });
 
   function mark(e: MouseEvent, i: number) {
@@ -266,7 +279,14 @@
     </div>
   {/if}
 
-  <div class="table">
+  <div
+    class="table"
+    bind:this={table}
+    bind:clientHeight={height}
+    onscroll={() => (up = table?.scrollTop ?? 0)}
+    onfocusin={(e) => (focused = (e.target as HTMLElement).closest<HTMLElement>('[data-row]')?.dataset.row ?? null)}
+    onfocusout={() => (focused = null)}
+  >
     {#if error}
       <p class="msg severity-blocks with-icon"><CircleX size={14} strokeWidth={2} class="err-icon" />{error}</p>
     {:else if !mods}
@@ -285,9 +305,11 @@
           >{t('lib.added')}{#if sortBy === 'newest'}<ArrowDown size={12} strokeWidth={2} />{:else if sortBy === 'oldest'}<ArrowUp size={12} strokeWidth={2} />{/if}</button
         ><span></span>
       </div>
-      {#each list as m, i (m.key)}
+      <div class="rows" style:height="{list.length * ROW}px">
+      {#each painted as i (list[i].key)}
+        {@const m = list[i]}
         {@const inside = inProfile.has(m.key)}
-        <label class="row" class:inside class:chosen={chosen.has(m.key)}>
+        <label class="row" class:inside class:chosen={chosen.has(m.key)} data-row={m.key} style:top="{i * ROW}px">
           <input type="checkbox" disabled={!m.id} checked={chosen.has(m.key)} onclick={(e) => mark(e, i)} />
           <span class="name">
             <span title={m.name}>{m.name}</span>
@@ -330,9 +352,9 @@
             </Confirm>
           </span>
         </label>
-      {:else}
-        <p class="msg">{t('lib.without_results')}</p>
       {/each}
+      </div>
+      {#if list.length === 0}<p class="msg">{t('lib.without_results')}</p>{/if}
     {/if}
   </div>
 </section>
@@ -472,6 +494,14 @@
     height: 32px;
     border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
     cursor: pointer;
+  }
+  .rows {
+    position: relative;
+  }
+  .rows .row {
+    position: absolute;
+    left: 0;
+    right: 0;
   }
   .row:hover {
     background: color-mix(in srgb, var(--surface-2) 60%, transparent);

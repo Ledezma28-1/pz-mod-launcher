@@ -38,7 +38,8 @@
   } = $props();
 
   const TILE_BASE = $derived(mapBase(i18n.os));
-  const tiles = new TileCache(200);
+  const tiles = new TileCache(48);
+  let drawn = 0;
   const pending = new Set<string>();
 
   let box: HTMLDivElement;
@@ -81,6 +82,7 @@
     const level = levelFor(view.scale, p.levels);
     for (const l of level === coarse ? [coarse] : [coarse, level]) {
       for (const tl of visibleTiles(view, w, h, p, l)) {
+        drawn++;
         const img = tile(p.source, l, tl.x, tl.y);
         if (img) ctx.drawImage(img, tl.left, tl.top, (img.naturalWidth / 256) * tl.size, (img.naturalHeight / 256) * tl.size);
       }
@@ -150,12 +152,14 @@
     const ww = (wx1 - wx0 + 1) * CELL * view.scale;
     const wh = (wy1 - wy0 + 1) * CELL * view.scale;
     const show = layers.game && inTauri;
+    drawn = 0;
     if (!(show && data.vanilla)) {
       ctx.fillStyle = color('--surface');
       ctx.fillRect(wl, wt, ww, wh);
     }
     if (show && data.vanilla) drawPyramid(ctx, data.vanilla);
     if (show) for (const m of [...data.maps.filter((x) => x.active), ...previews]) if (m.pyramid) drawPyramid(ctx, m.pyramid);
+    tiles.fit(drawn);
 
     const accent = color('--accent');
     const warn = color('--warn');

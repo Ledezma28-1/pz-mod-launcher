@@ -55,6 +55,7 @@
     up = 0;
   });
 
+  const PICTURES = 80;
   let thumbs = $state<Record<string, string | null>>({});
   const asked = new Set<string>();
   $effect(() => {
@@ -66,6 +67,14 @@
         .saveThumb(r.id)
         .then((x) => (thumbs[r.id] = x))
         .catch(() => {});
+    }
+    if (asked.size <= PICTURES) return;
+    const inView = new Set(painted.map((k) => rows[k].id));
+    for (const id of asked) {
+      if (asked.size <= PICTURES) break;
+      if (inView.has(id)) continue;
+      asked.delete(id);
+      delete thumbs[id];
     }
   });
 
