@@ -55,7 +55,9 @@ The GIFs and screenshots use sample data.
 - A live view of the game console, a summary of why a session failed, and a search that splits the mod list in halves to find the mod that breaks it.
 - An editor for server and sandbox options, and the `Mods=`, `WorkshopItems=` and `Map=` lines ready to paste into an `.ini`.
 - Sharing a profile as a `.pzprofile` file and importing it on another PC.
-- A performance meter: choose one in a profile's settings (Lua, or Java with ZombieBuddy) and the Performance tab shows how many milliseconds each mod's Lua takes while you play, the slow frames and what caused them, and a comparison between two sessions.
+- A profile from a server's `.ini`: its mods, load order and maps, and the option to subscribe to the Workshop items you are missing.
+- Copies of your single-player saves: when the game closes, the app copies the save you played with its mod list. Restoring a copy creates a new save and never overwrites one.
+- A performance meter: choose one in a profile's settings (Lua, or Java with ZombieBuddy) and the Performance tab shows how many milliseconds each mod's Lua takes while you play, a chart of the slow frames and what caused them, and a comparison between two sessions.
 - Updates: the app downloads a new version and installs it when you close it, or asks first, or only tells you (Settings › Version). After an update it shows what changed in every version you skipped.
 
 ## What it touches on your PC
@@ -67,6 +69,8 @@ The app has to do some things that an antivirus or a code review may flag. This 
 - Steam data: it reads, without changing them, `loginusers.vdf`, `localconfig.vdf` and the avatar cache to show your name, picture and hours played. It also reads the Windows registry to find where Steam is installed.
 - Its own files: profiles go in `%USERPROFILE%\PZModManager\perfiles`, and settings, caches and logs in `%APPDATA%\PZModManager`.
 - On Linux: profiles go in `~/PZModManager/perfiles`, and settings and logs in `~/.config/PZModManager`. ZombieBuddy is only `ZombieBuddy.jar`, loaded with `-javaagent` instead of `-agentlib:zbNative`, and the Workshop uses the game's `natives/libsteam_api.so`. Steam is found in `~/.steam`, `~/.local/share/Steam` or its Flatpak folder, not in the registry.
+- Saves: when the game closes, it reads the single-player save you played, also in the game's own `Zomboid/Saves` folder, and keeps the last five copies in `PZModManager/copias-partidas`, inside your user folder. It writes to a saves folder only when you restore a copy, always as a new save, and in the game's own folder it asks first. You can turn the copies off in Settings.
+- Server passwords: when you edit a server's options, its passwords are written only to that server's `.ini`, where the game needs them. Importing a server's `.ini` reads its mods, Workshop items, maps and name, and nothing else is stored.
 - Performance meter: only in a profile where you turn it on. It puts a small Lua mod, or with ZombieBuddy a Java mod that ZombieBuddy asks you to approve, in that profile's own folder and first in its mod list, and saves Java's flight recording there. Nothing goes in the game folder, and turning it off takes it out.
 - Network: it talks to Steam (through the running Steam client) and loads Workshop page images from wherever they are hosted. A minute after it opens and once a day it asks this repository's releases on GitHub for a new version. Depending on Settings › Version it downloads the new installer, checks its signature against a key built into the app and installs it when you close the app; it never installs while the game is running. You can turn the check off. There is no telemetry and no server of its own.
 
