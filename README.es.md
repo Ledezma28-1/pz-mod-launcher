@@ -12,10 +12,6 @@ La interfaz está en español y en inglés.
 
 Descarga el instalador desde [Releases](https://github.com/Ledezma28-1/pz-mod-launcher/releases/latest). La app también tiene [página en el Workshop de Steam](https://steamcommunity.com/sharedfiles/filedetails/?id=3851172125); suscribirse no añade nada al juego.
 
-La interfaz está hecha con Slint:
-
-[![Hecho con Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
-
 Cada instalador lo compila [GitHub Actions](.github/workflows/release.yml) a partir del código etiquetado de este repositorio, no el PC de nadie. Las notas de la versión traen su SHA-256, y GitHub firma un registro de dónde se compiló, que puedes comprobar con [GitHub CLI](https://cli.github.com):
 
 ```bash
@@ -119,3 +115,5 @@ MIT, ver [LICENSE](LICENSE), salvo:
 
 - `native/vendor`: código de Slint, con sus propias licencias (en la carpeta `LICENSES` de cada crate).
 - `native/ui/icons`: iconos de [Lucide](https://lucide.dev), con licencia ISC ([texto](native/ui/icons/LICENSE)).
+
+<a href="https://slint.dev"><img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" alt="Hecho con Slint" width="120"></a>
