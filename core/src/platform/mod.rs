@@ -92,6 +92,45 @@ pub(crate) fn downloads_from(home: &Path, user_dirs: Option<&str>) -> PathBuf {
     set.unwrap_or_else(|| home.join("Downloads"))
 }
 
+pub fn pick_file(title: &str, endings: &[&str]) -> Result<Option<PathBuf>, String> {
+    os::pick_file(title, endings)
+}
+
+pub fn open_address(url: &str) -> Result<(), String> {
+    os::open_address(url)
+}
+
+pub fn animations() -> bool {
+    os::animations()
+}
+
+pub fn can_download() -> bool {
+    os::can_download()
+}
+
+pub fn https_get(url: &str, most: usize) -> Result<Vec<u8>, String> {
+    allowed(url)?;
+    os::https_get(url, most, None)
+}
+
+pub fn https_download(
+    url: &str,
+    most: usize,
+    mut progress: impl FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>, String> {
+    allowed(url)?;
+    os::https_get(url, most, Some(&mut progress))
+}
+
+pub(crate) type Progress<'a> = &'a mut dyn FnMut(u64, Option<u64>);
+
+fn allowed(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://") || url.contains(|c: char| c.is_whitespace() || c.is_control()) {
+        return Err("solo se descarga por https".into());
+    }
+    Ok(())
+}
+
 pub fn is_link(path: &Path) -> bool {
     os::is_link(path)
 }
@@ -250,6 +289,23 @@ pub fn show_window(title: &str) -> bool {
         let _ = title;
         false
     }
+}
+
+pub fn local_time(seconds: i64) -> Option<[u16; 6]> {
+    #[cfg(windows)]
+    return windows::local_time(seconds);
+    #[cfg(not(windows))]
+    linux::local_time(seconds)
+}
+
+pub fn speaks_spanish() -> bool {
+    #[cfg(windows)]
+    return windows::speaks_spanish();
+    #[cfg(not(windows))]
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|v| std::env::var(v).ok().filter(|v| !v.is_empty()))
+        .is_some_and(|v| v.starts_with("es"))
 }
 
 pub fn same_name(a: &str, b: &str) -> bool {

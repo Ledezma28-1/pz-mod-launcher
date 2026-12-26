@@ -1,0 +1,88 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Press, Ring, Field, Area, Fluid } from "base.slint";
+
+export struct NewsLine { item: bool, text: string }
+export struct NewsVersion { version: string, date: string, open: bool, lines: [NewsLine] }
+
+export global News {
+    in property <int> kind;
+    in property <string> title; in property <string> versions; in property <bool> important; in property <bool> downloading; in property <float> percent; in property <bool> ready; in property <string> said; in property <bool> unsaved; in property <bool> game-open; in property <bool> retrying; in property <bool> page; in property <string> hint;
+    in property <int> notes-state; in property <[NewsVersion]> notes;
+    callback open-panel(); callback install(); callback retry(); callback later(); callback dismiss(); callback understood(); callback fold(string); callback star(bool);
+    callback open-page(string);
+}
+
+component Frame inherits Rectangle {
+    in property <bool> important; height: inside.preferred-height; vertical-stretch: 0; accessible-role: AccessibleRole.groupbox;
+    Plate { at: root.absolute-position; w: root.width; h: root.height; border-radius: 4px; border-width: Theme.hair; border-color: root.important ? Theme.c.danger : Theme.c.line_strong; background: Theme.c.surface; }
+    inside := VerticalLayout { x: 0; y: 0; width: root.width; height: self.preferred-height; padding: 13px; padding-left: 15px; padding-right: 15px; spacing: 8px; alignment: start; @children }
+}
+component Said inherits T { size: 12.5px; wrap: true; tone: Theme.c.ink_2; }
+component Out inherits Press {
+    in property <string> text; name: text; width: t.natural + 16px; height: 18.125px; horizontal-stretch: 0; vertical-stretch: 0;
+    t := Ink { x: 0; y: 0; width: self.natural; text: root.text; size: 12.5px; tone: Theme.c.accent; } Icon { x: t.natural + 4px; y: (18.125px - 12px) / 2; size: 12px; source: @image-url("icons/external-link-1_75.svg"); tint: Theme.c.accent; } if root.ring : Ring { }
+}
+component Head inherits Rectangle {
+    in property <image> icon; in property <color> tint; property <bool> marked: icon.width > 0; height: t.height; property <length> from: marked ? 24px : 0px;
+    if marked : Icon { x: 0; y: (parent.height - 16px) / 2; size: 16px; source: root.icon; tint: root.tint; }
+    t := T { x: root.from; y: 0; width: root.width - root.from - (v.text != "" ? v.width + 8px : 0px); text: News.title; size: 15px; weight: 600; wrap: true; }
+    in property <string> versions; v := T { visible: self.text != ""; x: parent.width - self.width; y: (parent.height - self.height) / 2; width: self.natural; text: root.versions; mono: true; size: 12.5px; tone: Theme.c.ink_2; }
+}
+component Warned inherits Rectangle { height: 12px + t.height; border-radius: 4px; background: Theme.c.warn_soft; t := T { x: 10px; y: 6px; width: parent.width - 20px; text: Tr.t("update.panel.unsaved"); wrap: true; tone: Theme.c.warn; } }
+
+component Notes inherits Rectangle {
+    in property <length> w; height: News.notes-state == 3 ? min(260px, all.preferred-height) : one.height; vertical-stretch: 0;
+    one := Rectangle { visible: News.notes-state < 3; x: 0; y: 0; width: root.w; height: max(18.125px, words.height); words := Said { x: 0; y: 0; width: min(self.natural-line + 0.1px, root.w - 12px); text: News.notes-state == 0 ? Tr.t("whatsnew.loading") : News.notes-state == 1 ? Tr.t("update.notes_offline") : News.notes-state == 2 ? Tr.t("update.notes_none") : ""; }
+        if News.notes-state == 1 || News.notes-state == 2 : Out { x: words.width + 3.45px; y: words.height - 18.125px; text: Tr.t("update.notes_github"); clicked => { News.open-page(""); } } }
+    list := Fluid { visible: News.notes-state == 3; width: root.w; height: root.height; content: News.notes-state == 3 ? all.preferred-height : 0px;
+        all := VerticalLayout { x: 0; y: 0; width: list.inner; height: self.preferred-height; alignment: start;
+            for n[i] in News.notes : VerticalLayout { alignment: start; if i > 0 : Line { }
+                fold := Press { height: 30.125px; name: n.version; accessible-expandable: true; accessible-expanded: n.open; clicked => { News.fold(n.version); } v := Ink { x: 0; y: 6px; width: self.natural; text: n.version; mono: true; size: 11.96px; weight: 600; } Ink { x: v.width + 10px; y: 6px; width: self.natural; text: n.date; size: 12.5px; tone: Theme.c.ink_2; } if self.ring : Ring { out: -2px; } }
+                if n.open && n.lines.length == 0 : Left { padding-bottom: 8px; Out { text: Tr.t("update.notes_github"); clicked => { News.open-page(n.version); } } }
+                if n.open && n.lines.length > 0 : VerticalLayout { padding-bottom: 8px; alignment: start;
+                    for l[k] in n.lines : VerticalLayout { padding-top: l.item ? (k > 0 && !n.lines[k - 1].item ? 4px : 2px) : k > 0 && n.lines[k - 1].item ? 2px : k > 0 ? 4px : 0px; padding-left: l.item ? 18px : 0px; T { width: list.inner - (l.item ? 18px : 0px); text: l.text; wrap: true;
+                        if l.item : Rectangle { x: -14px; y: 7px; width: 5px; height: 5px; border-radius: 2.5px; background: Theme.c.ink; } } } } } } }
+}
+
+export component AppNotice inherits Rectangle {
+    height: News.kind == 0 ? 0px : box.height; vertical-stretch: 0; property <length> w: self.width - 30px;
+    box := Rectangle { x: 0; y: 0; width: root.width; height: inside.preferred-height; inside := VerticalLayout { x: 0; y: 0; width: root.width; height: self.preferred-height;
+    if News.kind == 1 : Frame { accessible-label: News.title;
+        Head { width: root.w; icon: @image-url("icons/triangle-alert-2.svg"); tint: Theme.c.warn; }
+        if News.unsaved : Warned { width: root.w; }
+        Left { spacing: 8px; Btn { text: News.unsaved ? Tr.t("update.panel.unsaved_go") : Tr.t("update.retry"); enabled: !News.retrying && !News.game-open; clicked => { News.retry(); } } Btn { subtle: true; text: Tr.t("update.download_it"); after: @image-url("icons/external-link-1_75.svg"); clicked => { News.open-page("update"); } } if News.game-open : Mid { Said { wrap: false; width: self.natural; text: Tr.t("update.panel.reason.game_open"); } } } }
+    if News.kind == 2 : Frame { important: News.important; accessible-label: News.title;
+        Head { width: root.w; icon: News.important ? @image-url("icons/triangle-alert-2.svg") : @image-url("icons/download-1_75.svg"); tint: News.important ? Theme.c.danger : Theme.c.accent; versions: News.versions; }
+        if News.important : T { width: root.w; text: Tr.t("update.important"); weight: 600; wrap: true; tone: Theme.c.danger; }
+        if News.downloading : Rectangle { width: root.w; height: 4px; border-radius: 2px; background: Theme.c.line; clip: true; accessible-role: AccessibleRole.progress-indicator; accessible-label: News.title; accessible-value: round(News.percent); Rectangle { x: 0; width: parent.width * News.percent / 100; background: Theme.c.accent_fill; animate width { duration: Theme.dur; easing: cubic-bezier(0.16, 1, 0.3, 1); } } }
+        if News.said != "" : Said { width: root.w; text: News.said; }
+        if News.ready : Left { spacing: 6px; Mid { Icon { size: 14px; source: @image-url("icons/shield-check-1_75.svg"); tint: Theme.c.ok; } } T { text: Tr.t("update.panel.verified"); size: 12.5px; tone: Theme.c.ok; } }
+        Notes { width: root.w; w: root.w; }
+        if News.unsaved : Warned { width: root.w; }
+        HorizontalLayout { spacing: 8px;
+            if News.page : Btn { primary: true; text: Tr.t("update.panel.download_page"); after: @image-url("icons/external-link-1_75.svg"); clicked => { News.open-page("update"); } }
+            if !News.page : Btn { primary: true; enabled: !News.game-open && !News.downloading; text: News.unsaved ? Tr.t("update.panel.unsaved_go") : News.ready ? Tr.t("update.panel.install") : Tr.t("update.panel.download_install"); clicked => { News.install(); } }
+            Mid { horizontal-stretch: 1; min-width: 0px; preferred-width: 0px; T { text: News.hint; size: 12.5px; tone: Theme.c.ink_2; } }
+            Btn { subtle: true; text: Tr.t("update.panel.later"); clicked => { News.later(); } } if !News.important : Btn { subtle: true; text: Tr.t("update.panel.dismiss"); clicked => { News.dismiss(); } } } }
+    if News.kind == 3 : Frame { accessible-label: News.title; Head { width: root.w; } Notes { width: root.w; w: root.w; } Left { Btn { primary: true; text: Tr.t("whatsnew.ok"); clicked => { News.understood(); } } } }
+    if News.kind == 4 : Frame { Rectangle { width: root.w; height: max(28px, ask.height); Icon { x: 0; y: (parent.height - 16px) / 2; size: 16px; source: @image-url("icons/star-1_75.svg"); tint: Theme.c.accent; } ask := T { x: 24px; y: (parent.height - self.height) / 2; width: give.x - 40px; text: Tr.t("star.text"); wrap: true; }
+        give := Btn { x: never.x - 8px - self.width; y: (parent.height - 28px) / 2; width: self.preferred-width; text: Tr.t("star.give"); clicked => { News.star(true); } } never := Btn { x: parent.width - self.width; y: (parent.height - 28px) / 2; width: self.preferred-width; subtle: true; text: Tr.t("star.never"); clicked => { News.star(false); } } } } } }
+}
+
+export global Import {
+    in-out property <string> text; in-out property <string> name; in property <string> error; in property <bool> busy; in property <bool> previewed; in property <string> facts; in property <string> skipped;
+    callback opened(); callback close(); callback choose(); callback write(string); callback submit();
+}
+export component ImportForm inherits VerticalLayout {
+    in property <length> room; property <length> w: min(560px, room); padding-top: 12px; spacing: 8px; alignment: start; init => { Import.opened(); }
+    T { width: root.w; text: Tr.t("share.import"); size: 15px; weight: 600; }
+    if !Import.previewed : Left { spacing: 8px; Btn { icon: @image-url("icons/file-up-1_75.svg"); text: Tr.t("import.file"); enabled: !Import.busy; clicked => { Import.choose(); } init => { self.take-focus(); } } Mid { T { text: Tr.t("import.hint"); size: 12.5px; tone: Theme.c.ink_2; } } }
+    T { width: root.w; text: Import.previewed ? Tr.t("home.name_profile") : Tr.t("import.paste"); size: 12.5px; wrap: true; tone: Theme.c.ink_2; }
+    if !Import.previewed : Area { width: root.w; name: Tr.t("import.paste"); least: 88px; mono: true; pad: 6px; hint: "Mods=…\nWorkshopItems=…\nMap=…"; value: Import.text; write(t) => { Import.write(t); } }
+    if Import.previewed : Left { Field { width: min(320px, root.w); height: 32px; name: Tr.t("home.name_profile"); text <=> Import.name; accepted => { Import.submit(); } cancelled => { Import.close(); } init => { self.take-focus(); self.select-all(); } } }
+    if Import.previewed : T { width: root.w; text: Import.facts; num: true; wrap: true; }
+    if Import.previewed && Import.skipped != "" : T { width: root.w; text: Import.skipped; size: 12.5px; wrap: true; tone: Theme.c.warn; }
+    if Import.previewed : T { width: root.w; text: Tr.t("import.only_mods"); size: 12.5px; wrap: true; tone: Theme.c.ink_2; }
+    if Import.error != "" : T { width: root.w; text: Import.error; size: 12.5px; wrap: true; tone: Theme.c.danger; accessible-role: AccessibleRole.text; }
+    Left { padding-top: 4px; spacing: 8px; if Import.previewed : Btn { primary: true; icon: @image-url("icons/plus-2.svg"); text: Tr.t("home.create"); enabled: !Import.busy; clicked => { Import.submit(); } } if !Import.previewed : Btn { primary: true; text: Tr.t("import.continue"); enabled: !Import.busy && Import.text != ""; clicked => { Import.submit(); } } Btn { text: Tr.t("common.cancel"); clicked => { Import.close(); } } }
+}

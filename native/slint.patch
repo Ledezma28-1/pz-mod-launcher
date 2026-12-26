@@ -1,0 +1,990 @@
+diff -ru --strip-trailing-cr i-slint-core-1.19.1/graphics/image/animated.rs b/i-slint-core-1.19.1/graphics/image/animated.rs
+--- i-slint-core-1.19.1/graphics/image/animated.rs
++++ b/i-slint-core-1.19.1/graphics/image/animated.rs
+@@ -228,8 +228,8 @@
+         // Every frame is composited onto a full-size RGBA canvas. The WebP decoder ignores
+         // `set_limits` for animations, so check the canvas here.
+         let (width, height) = decoder.dimensions();
+-        image::Limits::default().reserve_buffer(width, height, image::ColorType::Rgba8)?;
+-        decoder.set_limits(image::Limits::default())?;
++        super::super::pzmm_limits().reserve_buffer(width, height, image::ColorType::Rgba8)?;
++        decoder.set_limits(super::super::pzmm_limits())?;
+         Ok(decoder)
+     }
+ 
+diff -ru --strip-trailing-cr i-slint-core-1.19.1/graphics/image/svg.rs b/i-slint-core-1.19.1/graphics/image/svg.rs
+--- i-slint-core-1.19.1/graphics/image/svg.rs
++++ b/i-slint-core-1.19.1/graphics/image/svg.rs
+@@ -126,7 +126,22 @@
+         })
+     }
+ 
+-    sharedfontique::svg::options(find_font)
++    let mut options = sharedfontique::svg::options(find_font);
++    // pzmm: a picture from the web does not open files of this computer or of the network, as in a browser
++    options.image_href_resolver.resolve_string = alloc::boxed::Box::new(|_, _| None);
++    // pzmm: and an SVG inside another one has its letters too
++    let others = usvg::ImageHrefResolver::default_data_resolver();
++    options.image_href_resolver.resolve_data = alloc::boxed::Box::new(move |mime, data, opts| {
++        if mime != "image/svg+xml" {
++            return others(mime, data, opts);
++        }
++        let mut inside = sharedfontique::svg::options(find_font);
++        inside.image_href_resolver.resolve_string = alloc::boxed::Box::new(|_, _| None);
++        // pictures no deeper than this
++        inside.image_href_resolver.resolve_data = alloc::boxed::Box::new(|_, _, _| None);
++        usvg::Tree::from_data(&data, &inside).ok().map(usvg::ImageKind::SVG)
++    });
++    options
+ }
+ 
+ #[cfg(all(
+diff -ru --strip-trailing-cr i-slint-core-1.19.1/graphics/image.rs b/i-slint-core-1.19.1/graphics/image.rs
+--- i-slint-core-1.19.1/graphics/image.rs
++++ b/i-slint-core-1.19.1/graphics/image.rs
+@@ -810,10 +810,14 @@
+         }) {
+             return Ok(image);
+         }
+-        let image = match format {
+-            Some(format) => image::load_from_memory_with_format(&data, format),
+-            None => image::load_from_memory(&data),
+-        }?;
++        // pzmm: with a lower limit of memory, as the pictures come from anyone
++        let mut reader = image::ImageReader::new(std::io::Cursor::new(&*data));
++        match format {
++            Some(format) => reader.set_format(format),
++            None => reader = reader.with_guessed_format()?,
++        }
++        reader.limits(pzmm_limits());
++        let image = reader.decode()?;
+         Ok(ImageInner::EmbeddedImage {
+             cache_key,
+             buffer: dynamic_image_to_shared_image_buffer(image),
+@@ -821,6 +825,14 @@
+     }
+ }
+ 
++/// pzmm: one of 8K, instead of the 512 MB that `image` allows.
++#[cfg(feature = "image-decoders")]
++fn pzmm_limits() -> image::Limits {
++    let mut limits = image::Limits::default();
++    limits.max_alloc = Some(7680 * 4320 * 4);
++    limits
++}
++
+ /// Convert `image::DynamicImage` to `SharedImageBuffer`
+ #[cfg(feature = "image-decoders")]
+ fn dynamic_image_to_shared_image_buffer(dynamic_image: image::DynamicImage) -> SharedImageBuffer {
+diff -ru --strip-trailing-cr i-slint-core-1.19.1/graphics.rs b/i-slint-core-1.19.1/graphics.rs
+--- i-slint-core-1.19.1/graphics.rs
++++ b/i-slint-core-1.19.1/graphics.rs
+@@ -133,7 +133,11 @@
+         query.set_families(
+             self.family
+                 .as_ref()
+-                .map(|family| fontique::QueryFamily::from(family.as_str()))
++                .map(|family| {
++                    // pzmm: "monospace" and "system-ui" are the ones the system chose
++                    let family = family.as_str().trim_end_matches(":tnum");
++                    fontique::GenericFamily::parse(family).map_or(family.into(), fontique::QueryFamily::Generic)
++                })
+                 .into_iter()
+                 .chain(
+                     sharedfontique::FALLBACK_FAMILIES
+diff -ru --strip-trailing-cr i-slint-core-1.19.1/input.rs b/i-slint-core-1.19.1/input.rs
+--- i-slint-core-1.19.1/input.rs
++++ b/i-slint-core-1.19.1/input.rs
+@@ -276,6 +276,9 @@
+                 history: TouchHistory { history: Default::default() },
+             },
+             BackendMouseEvent::Wheel { position, delta_x, delta_y, phase } => {
++                // pzmm: a notch of the wheel moves 100 px, as in the browser, and not 60
++                #[cfg(windows)]
++                let (delta_x, delta_y) = (delta_x * 100. / 60., delta_y * 100. / 60.);
+                 Self::Wheel { position, delta_x, delta_y, phase }
+             }
+             BackendMouseEvent::PinchGesture { position, delta, phase } => {
+diff -ru --strip-trailing-cr i-slint-core-1.19.1/items/text.rs b/i-slint-core-1.19.1/items/text.rs
+--- i-slint-core-1.19.1/items/text.rs
++++ b/i-slint-core-1.19.1/items/text.rs
+@@ -197,6 +197,12 @@
+ }
+ 
+ impl RenderText for ComplexText {
++    // pzmm: see `page_selection`
++    #[cfg(feature = "shared-parley")]
++    fn selection(self: Pin<&Self>) -> Option<crate::item_rendering::TextSelection> {
++        crate::page_selection::of(self.get_ref() as *const _ as *const u8)
++    }
++
+     fn target_size(self: Pin<&Self>) -> LogicalSize {
+         LogicalSize::from_lengths(self.width(), self.height())
+     }
+@@ -515,7 +521,9 @@
+         crate::items::WindowItem::resolved_font_request(
+             self_rc,
+             self.default_font_family(),
+-            Default::default(),
++            // pzmm: a negative `max-lines` says the height of a line (see `line_height_factor`) and,
++            // past a million, that the text is semibold
++            if self.max_lines() <= -1_000_000 { 600 } else { Default::default() },
+             self.default_font_size(),
+             Default::default(),
+             Default::default(),
+@@ -535,6 +543,12 @@
+     fn link_color(self: Pin<&Self>) -> Color {
+         self.link_color()
+     }
++
++    // pzmm: in hundred thousandths of the font's own
++    fn line_height_factor(self: Pin<&Self>) -> Option<f32> {
++        let n = -self.max_lines() % 1_000_000;
++        (n > 0).then_some(n as f32 / 100_000.)
++    }
+ }
+ 
+ impl RenderText for StyledTextItem {
+@@ -565,6 +579,10 @@
+     }
+ 
+     fn selection(self: Pin<&Self>) -> Option<crate::item_rendering::TextSelection> {
++        #[cfg(feature = "shared-parley")]
++        if let Some(page) = crate::page_selection::of(self.get_ref() as *const _ as *const u8) {
++            return Some(page); // pzmm
++        }
+         Some(crate::item_rendering::TextSelection {
+             range: self.selection_range()?,
+             background: self.selection_background_color(),
+@@ -1037,7 +1055,7 @@
+                     (min, unwrapped_width)
+                 }
+             };
+-            LayoutInfo { min: min.ceil(), preferred: preferred.ceil(), ..LayoutInfo::default() }
++            LayoutInfo { min: min.ceil(), preferred: (preferred * 64 as Coord).ceil() / 64 as Coord, ..LayoutInfo::default() } // pzmm: in 1/64 px, as the browser does
+         }
+         Orientation::Vertical => {
+             let h = match wrap {
+diff -ru --strip-trailing-cr i-slint-core-1.19.1/layout.rs b/i-slint-core-1.19.1/layout.rs
+--- i-slint-core-1.19.1/layout.rs
++++ b/i-slint-core-1.19.1/layout.rs
+@@ -1519,6 +1519,8 @@
+         /// Create a new flexbox layout tree from item constraints
+         pub fn new(params: FlexboxLayoutParams) -> Self {
+             let mut taffy = TaffyTree::<usize>::new();
++            // pzmm: lines of text keep their height, as in the browser
++            taffy.disable_rounding();
+ 
+             // The container's content box on each axis (the outer size minus that
+             // axis' padding), against which percentage constraints resolve.
+diff -ru --strip-trailing-cr i-slint-core-1.19.1/lib.rs b/i-slint-core-1.19.1/lib.rs
+--- i-slint-core-1.19.1/lib.rs
++++ b/i-slint-core-1.19.1/lib.rs
+@@ -57,6 +57,8 @@
+ pub mod menus;
+ pub mod model;
+ pub mod once_box;
++#[cfg(feature = "shared-parley")]
++pub mod page_selection; // pzmm
+ pub mod partial_renderer;
+ pub mod platform;
+ pub mod properties;
+diff -ru --strip-trailing-cr i-slint-core-1.19.1/styled_text.rs b/i-slint-core-1.19.1/styled_text.rs
+--- i-slint-core-1.19.1/styled_text.rs
++++ b/i-slint-core-1.19.1/styled_text.rs
+@@ -51,6 +51,47 @@
+         }
+     }
+ 
++    /// pzmm: the colours of the text selected on the window (`page_selection`).
++    #[cfg(feature = "shared-parley")]
++    pub fn page_colors(background: crate::Color, foreground: crate::Color) {
++        crate::page_selection::set_colors(background, foreground);
++    }
++
++    /// pzmm: the text selected on the window.
++    #[cfg(feature = "shared-parley")]
++    pub fn page_text() -> alloc::string::String {
++        crate::page_selection::copied().unwrap_or_default()
++    }
++
++    /// pzmm: a paragraph from its spans, without going through markdown. Each style is the sum of 1 strong,
++    /// 2 italics, 4 underlined and 8 struck through.
++    pub fn from_spans(
++        text: &str,
++        styles: &[(core::ops::Range<usize>, u8)],
++        links: &[(core::ops::Range<usize>, alloc::string::String)],
++    ) -> Self {
++        use i_slint_common::styled_text::{FormattedSpan, Style, StyledTextParagraph};
++        let mut formatting = alloc::vec::Vec::new();
++        for (range, bits) in styles {
++            for (bit, style) in [
++                (1, Style::Strong),
++                (2, Style::Emphasis),
++                (4, Style::Underline),
++                (8, Style::Strikethrough),
++            ] {
++                if bits & bit != 0 {
++                    formatting.push(FormattedSpan { range: range.clone(), style });
++                }
++            }
++        }
++        formatting.extend(
++            links.iter().map(|(range, _)| FormattedSpan { range: range.clone(), style: Style::Link }),
++        );
++        let paragraph =
++            StyledTextParagraph { text: text.into(), formatting, links: links.to_vec() };
++        Self { paragraphs: [paragraph].into() }
++    }
++
+     /// Parses markdown into styled text.
+     pub fn from_markdown(markdown: &str) -> Result<Self, StyledTextFromMarkdownError> {
+         let (paragraphs, errors) = i_slint_common::styled_text::parse_interpolated::<
+diff -ru --strip-trailing-cr i-slint-core-1.19.1/textlayout/sharedparley/draw.rs b/i-slint-core-1.19.1/textlayout/sharedparley/draw.rs
+--- i-slint-core-1.19.1/textlayout/sharedparley/draw.rs
++++ b/i-slint-core-1.19.1/textlayout/sharedparley/draw.rs
+@@ -9,6 +9,9 @@
+ use super::shaping::{Brush, TextParagraph};
+ use super::*;
+ 
++// pzmm: a `Text` that is being drawn underlined whole
++std::thread_local!(pub(super) static ALL_UNDERLINED: core::cell::Cell<bool> = const { core::cell::Cell::new(false) });
++
+ /// Outline drawn around a rectangle filled via [`GlyphRenderer::fill_rectangle`].
+ #[derive(Clone)]
+ pub struct RectangleBorder<Brush> {
+@@ -682,9 +685,19 @@
+             )
+         };
+ 
+-        if glyph_run.style().underline.is_some() {
++        if glyph_run.style().underline.is_some() || ALL_UNDERLINED.get() {
++            // pzmm: the one of a link goes two pixels under the letters, and that of a whole text three,
++            // without the space a line ends with
++            let whole = ALL_UNDERLINED.get();
++            let under = if whole { 3. } else { 2. };
++            let link = glyph_run.style().brush.link_color.is_some() || whole;
++            let offset = if link { -under * item_renderer.scale_factor().get() } else { metrics.underline_offset };
++            let mut line = decoration(item_renderer, offset, metrics.underline_size);
++            if whole && let Some(space) = run.visual_clusters().last().filter(|c| c.is_space_or_nbsp()) {
++                line.size.width -= space.advance();
++            }
+             item_renderer.fill_rectangle(
+-                decoration(item_renderer, metrics.underline_offset, metrics.underline_size),
++                line,
+                 fill_brush.clone(),
+                 PhysicalLength::zero(),
+                 None,
+diff -ru --strip-trailing-cr i-slint-core-1.19.1/textlayout/sharedparley/shaping.rs b/i-slint-core-1.19.1/textlayout/sharedparley/shaping.rs
+--- i-slint-core-1.19.1/textlayout/sharedparley/shaping.rs
++++ b/i-slint-core-1.19.1/textlayout/sharedparley/shaping.rs
+@@ -98,11 +98,22 @@
+                 &font_request.family
+             {
+                 let mut iter =
+-                    core::iter::once(parley::style::FontFamilyName::named(family.as_str()))
++                    core::iter::once({
++                        // pzmm: "Family:tnum" asks for figures of one width; "monospace" and
++                        // "system-ui" are the ones the system chose
++                        let family = family.as_str().trim_end_matches(":tnum");
++                        parley::style::GenericFamily::parse(family).map_or_else(
++                            || parley::style::FontFamilyName::named(family),
++                            parley::style::FontFamilyName::Generic,
++                        )
++                    })
++                        // pzmm: what the system offers for a script is one font, and the one for Han
++                        // may not have the simplified characters; nor any of them the letters and signs of the last one
++                        .chain(["Microsoft YaHei UI", "Malgun Gothic", "Segoe UI Symbol"].map(parley::style::FontFamilyName::named))
+                         .chain(fallback_family_iter);
+                 &core::array::from_fn::<
+                     _,
+-                    { sharedfontique::FALLBACK_FAMILIES.as_slice().len() + 1 },
++                    { sharedfontique::FALLBACK_FAMILIES.as_slice().len() + 4 },
+                     _,
+                 >(|_| iter.next().unwrap())
+             } else {
+@@ -115,9 +126,15 @@
+                 font_families,
+             )));
+ 
++            if font_request.family.as_ref().is_some_and(|f| f.ends_with(":tnum")) {
++                builder.push_default(parley::StyleProperty::FontFeatures(
++                    parley::style::FontFeatures::Source(std::borrow::Cow::Borrowed("\"tnum\" 1")),
++                ));
++            }
+             if let Some(weight) = font_request.weight {
+                 builder.push_default(parley::StyleProperty::FontWeight(
+-                    parley::style::FontWeight::new(weight as f32),
++                    // pzmm: for 500 the browser picks the semibold of the interface's font
++                    parley::style::FontWeight::new(if weight == 500 { 600. } else { weight as f32 }),
+                 ));
+             }
+             if let Some(letter_spacing) = font_request.letter_spacing {
+@@ -178,6 +195,25 @@
+         LAYOUT_CONTEXT.with_borrow_mut(|layout_ctx| {
+             let mut builder = self.ranged_builder(layout_ctx, font_context, text);
+ 
++            // pzmm: and the regular of the fonts for other scripts, which have no semibold
++            if self.font_request.as_ref().is_some_and(|f| f.weight == Some(500)) && !text.is_ascii() {
++                let other = |c: char| c >= '\u{0e00}' && !('\u{1e00}'..'\u{2e80}').contains(&c);
++                let mut from = None;
++                for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
++                    match (from, other(c)) {
++                        (None, true) => from = Some(i),
++                        (Some(start), false) => {
++                            builder.push(
++                                parley::StyleProperty::FontWeight(parley::style::FontWeight::NORMAL),
++                                start..i,
++                            );
++                            from = None;
++                        }
++                        _ => {}
++                    }
++                }
++            }
++
+             // filter empty ranges otherwise parley will panic on assert
+             for span in formatting.into_iter().filter(|s| !s.range.is_empty()) {
+                 match span.style {
+diff -ru --strip-trailing-cr i-slint-core-1.19.1/textlayout/sharedparley.rs b/i-slint-core-1.19.1/textlayout/sharedparley.rs
+--- i-slint-core-1.19.1/textlayout/sharedparley.rs
++++ b/i-slint-core-1.19.1/textlayout/sharedparley.rs
+@@ -298,9 +298,11 @@
+                         selection.range,
+                         selection.background,
+                         selection.foreground,
++                        if text.max_lines() < 0 { LogicalLength::new(4.) * scale_factor } else { PhysicalLength::zero() },
+                         &mut selection_spans,
+                     )
+                 });
++                draw::ALL_UNDERLINED.set(stroke_width.get() < -1.5 as _); // pzmm: see `page_selection`
+                 layout.draw(
+                     item_renderer,
+                     platform_fill_brush,
+@@ -308,6 +310,7 @@
+                     text_color,
+                     selection.as_ref(),
+                 );
++                draw::ALL_UNDERLINED.set(false);
+             }
+ 
+             if text_overflow == TextOverflow::Clip || clip_overflowing_first_line {
+@@ -389,6 +392,7 @@
+     range: core::ops::Range<usize>,
+     background: Color,
+     foreground: Color,
++    radius: PhysicalLength,
+     spans: &'a mut SelectionSpans,
+ ) -> Option<SelectionRendering<'a, R>> {
+     // When a piece of text is first selected, it gets an empty range like `1..1`. If the text
+@@ -407,7 +411,10 @@
+     // Inside the clip, like the glyphs it sits under: a line box taller than the item would
+     // otherwise paint the highlight over whatever follows the item.
+     for rect in spans.backgrounds() {
+-        item_renderer.fill_rectangle_with_color(rect, background);
++        // pzmm: a covered part of a description has round corners
++        if let Some(brush) = item_renderer.platform_brush_for_color(&background) {
++            item_renderer.fill_rectangle(rect, brush, radius, None);
++        }
+     }
+     // Selected glyphs are recolored by clipping, not by restyling the layout, so that a boundary
+     // landing inside a ligature cuts the glyph instead of recoloring all of it.
+@@ -523,6 +530,7 @@
+                     selection_range,
+                     selection_background,
+                     selection_foreground,
++                    PhysicalLength::zero(),
+                     &mut selection_spans,
+                 );
+ 
+diff -ru --strip-trailing-cr i-slint-core-1.19.1/window.rs b/i-slint-core-1.19.1/window.rs
+--- i-slint-core-1.19.1/window.rs
++++ b/i-slint-core-1.19.1/window.rs
+@@ -1081,11 +1081,31 @@
+                         || (!mouse_inside_popup && pressed_event)
+                 }
+                 PopupClosePolicy::CloseOnClickOutside => !mouse_inside_popup() && pressed_event,
+-                PopupClosePolicy::NoAutoClose => false,
++                // pzmm: closed by a press outside too, which also reaches what is under it (as a web page's menu)
++                PopupClosePolicy::NoAutoClose => !mouse_inside_popup() && pressed_event,
+             }
+             .then_some(popup.popup_id)
+         });
+ 
++        // pzmm: selecting the text of the page, along with whatever else the mouse does
++        #[cfg(feature = "shared-parley")]
++        let selecting = {
++            use crate::page_selection as page;
++            let alone = active_popups.borrow().is_empty();
++            match &event {
++                MouseEvent::Pressed { position, button: PointerEventButton::Left, click_count, .. } if alone => {
++                    page::pressed(self, &window_adapter, *position, *click_count);
++                    false
++                }
++                MouseEvent::Moved { position, .. } => page::moved(self, &window_adapter, *position),
++                MouseEvent::Released { button: PointerEventButton::Left, .. } => {
++                    page::released();
++                    false
++                }
++                _ => false,
++            }
++        };
++
+         let grab_result =
+             crate::input::handle_mouse_grab(&event, &window_adapter, &mut mouse_input_state);
+         let grab_accepted = grab_result.accepted;
+@@ -1122,6 +1142,10 @@
+                     break;
+                 }
+ 
++                if matches!(popup.close_policy, PopupClosePolicy::NoAutoClose) {
++                    item_tree = self.component.borrow().upgrade(); // pzmm: see above
++                    break;
++                }
+                 if !matches!(popup.window_kind, WindowKind::Menu) {
+                     break;
+                 } else if popup_to_close.is_some() {
+@@ -1201,7 +1225,23 @@
+ 
+         if last_top_item != mouse_input_state.top_item_including_delayed() {
+             self.click_state.reset();
+-            self.click_state.check_repeat(event, self.context());
++            self.click_state.check_repeat(event.clone(), self.context());
++        }
++
++        #[cfg(feature = "shared-parley")]
++        if let MouseEvent::Pressed { position, button: PointerEventButton::Left, .. } = &event
++            && active_popups.borrow().is_empty()
++            && mouse_input_state.top_item_including_delayed().is_none_or(|i| {
++                i.downcast::<crate::items::FocusScope>().is_some()
++            })
++        {
++            crate::page_selection::pressed_beside(self, &window_adapter, *position);
++        }
++        #[cfg(feature = "shared-parley")]
++        if let MouseEvent::Moved { position, .. } = &event
++            && (selecting || (!accepted && active_popups.borrow().is_empty() && crate::page_selection::over(self, *position)))
++        {
++            mouse_input_state.cursor = MouseCursorInner::BuiltIn(BuiltInMouseCursor::Text);
+         }
+ 
+         if !had_delay && mouse_input_state.has_delayed_event() {
+@@ -1424,6 +1464,19 @@
+             return crate::input::KeyEventResult::EventAccepted;
+         }
+ 
++        // pzmm: Ctrl+C with text selected on the page
++        #[cfg(feature = "shared-parley")]
++        if internal_key_event.event_type == KeyEventType::KeyPressed
++            && internal_key_event.key_event.modifiers.control
++            && internal_key_event.key_event.text.eq_ignore_ascii_case("c")
++            && let Some(text) = crate::page_selection::copied()
++        {
++            self.context()
++                .platform()
++                .set_clipboard_text(&text, crate::platform::Clipboard::DefaultClipboard);
++            return crate::input::KeyEventResult::EventAccepted;
++        }
++
+         let mut item = self.focus_item.borrow().clone().upgrade();
+ 
+         // A hidden item loses the focus. An item that a Flickable only scrolled out of view
+@@ -2446,7 +2499,15 @@
+                 let _ = adapter.set_visible(false);
+             }
+         }
+-        if let Some(focus) = current_popup.focus_item_in_parent.upgrade() {
++        // pzmm: not when a press outside already took the keyboard somewhere else
++        let focused = self.focus_item.borrow().upgrade();
++        let elsewhere = focused.is_some_and(|item| {
++            let top = core::iter::successors(Some(item), |i| {
++                i.parent_item(ParentItemTraversalMode::StopAtPopups)
++            });
++            top.last().is_some_and(|i| !vtable::VRc::ptr_eq(i.item_tree(), &current_popup.component))
++        });
++        if let Some(focus) = current_popup.focus_item_in_parent.upgrade().filter(|_| !elsewhere) {
+             self.set_focus_item(&focus, true, FocusReason::PopupActivation);
+         }
+     }
+diff -ru --strip-trailing-cr i-slint-renderer-skia-1.19.1/Cargo.toml b/i-slint-renderer-skia-1.19.1/Cargo.toml
+--- i-slint-renderer-skia-1.19.1/Cargo.toml
++++ b/i-slint-renderer-skia-1.19.1/Cargo.toml
+@@ -43,8 +43,8 @@
+ 
+ [features]
+ default = [
++    # pzmm: without "wgpu-30", we draw with the processor
+     "softbuffer",
+-    "wgpu-30",
+ ]
+ image-pixel-format-gray8 = ["i-slint-core/image-pixel-format-gray8"]
+ image-pixel-format-rgb565 = ["i-slint-core/image-pixel-format-rgb565"]
+diff -ru --strip-trailing-cr i-slint-renderer-skia-1.19.1/itemrenderer.rs b/i-slint-renderer-skia-1.19.1/itemrenderer.rs
+--- i-slint-renderer-skia-1.19.1/itemrenderer.rs
++++ b/i-slint-renderer-skia-1.19.1/itemrenderer.rs
+@@ -598,10 +598,10 @@
+         let Some(device_to_local) = local_to_device.invert() else {
+             return false;
+         };
+-        let mut target_point = local_to_device.map_point(to_skia_point(anchor));
++        let target_point = local_to_device.map_point(to_skia_point(anchor));
+ 
+-        target_point.x = target_point.x.round();
+-        target_point.y = target_point.y.round();
++        // pzmm: text starts at any fraction of a pixel across, as the browser draws it, and each line
++        // goes to its own whole pixel (Skia's baseline snap), not all of them with the first one
+ 
+         self.canvas.save();
+ 
+@@ -1275,6 +1275,8 @@
+         };
+         let mut font = skia_safe::Font::from_typeface(type_face, font_size.get());
+         font.set_subpixel(true);
++        // pzmm: ClearType, as the browser draws it
++        font.set_edging(skia_safe::font::Edging::SubpixelAntiAlias);
+         // The typeface itself is cached (keyed on blob + variation settings, not synthesis), so
+         // faux styling has to be applied to this per-draw-call `Font` instead: skewing or
+         // emboldening the cached typeface would leak into every other run drawn with it.
+diff -ru --strip-trailing-cr i-slint-renderer-skia-1.19.1/lib.rs b/i-slint-renderer-skia-1.19.1/lib.rs
+--- i-slint-renderer-skia-1.19.1/lib.rs
++++ b/i-slint-renderer-skia-1.19.1/lib.rs
+@@ -182,7 +182,7 @@
+         &target_info,
+         None,
+         skia_safe::gpu::SurfaceOrigin::TopLeft,
+-        None,
++        Some(&pzmm_props()),
+         false,
+         None,
+     )
+@@ -201,7 +201,7 @@
+         SharedPixelBuffer::<i_slint_core::graphics::Rgba8Pixel>::new(size.width, size.height);
+     // `Rgba8Pixel` is straight alpha, so Skia unpremultiplies while reading back.
+     if !target.read_pixels(
+-        &target.image_info().with_alpha_type(skia_safe::AlphaType::Unpremul),
++        &target.image_info().with_alpha_type(skia_safe::AlphaType::Unpremul).with_color_type(skia_safe::ColorType::RGBA8888),
+         pixels.make_mut_bytes(),
+         size.width as usize * 4,
+         (0, 0),
+@@ -570,6 +570,20 @@
+         )
+     }
+ 
++    // pzmm: without wgpu, what the winit backend names of it draws with the processor.
++    #[cfg(not(skia_backend_wgpu))]
++    pub fn default_vulkan(context: &SkiaSharedContext) -> Self {
++        Self::default_software(context)
++    }
++    #[cfg(not(skia_backend_wgpu))]
++    pub fn default_direct3d(context: &SkiaSharedContext) -> Self {
++        Self::default_software(context)
++    }
++    #[cfg(not(skia_backend_wgpu))]
++    pub fn default_wgpu_30(context: &SkiaSharedContext) -> Self {
++        Self::default_software(context)
++    }
++
+     #[cfg(feature = "wgpu-29")]
+     /// Creates a new SkiaRenderer that will always use Skia's WGPU 29.x renderer.
+     pub fn default_wgpu_29(context: &SkiaSharedContext) -> Self {
+@@ -1111,11 +1125,11 @@
+         let mut target = skia_safe::surfaces::raster(
+             &image_info(
+                 (size.width as i32, size.height as i32),
+-                skia_safe::ColorType::RGBA8888,
++                skia_safe::ColorType::N32,
+                 skia_safe::AlphaType::Premul,
+             ),
+             None,
+-            None,
++            Some(&pzmm_props()),
+         )
+         .ok_or_else(|| "Error creating a Skia surface for the snapshot".to_string())?;
+ 
+@@ -1265,3 +1279,13 @@
+         self.internal_render_transformed(rotation_angle_degrees, translation, surface_size)
+     }
+ }
++
++/// pzmm: red, green and blue side by side, with Windows' text contrast and gamma.
++pub(crate) fn pzmm_props() -> skia_safe::SurfaceProps {
++    skia_safe::SurfaceProps::new_with_text_properties(
++        skia_safe::SurfacePropsFlags::empty(),
++        skia_safe::PixelGeometry::RGBH,
++        1.0,
++        0.0,
++    )
++}
+diff -ru --strip-trailing-cr i-slint-renderer-skia-1.19.1/opengl_surface.rs b/i-slint-renderer-skia-1.19.1/opengl_surface.rs
+--- i-slint-renderer-skia-1.19.1/opengl_surface.rs
++++ b/i-slint-renderer-skia-1.19.1/opengl_surface.rs
+@@ -509,7 +509,7 @@
+             skia_safe::gpu::SurfaceOrigin::BottomLeft,
+             skia_safe::ColorType::RGBA8888,
+             crate::attachment_color_space(crate::TextureEncoding::Unorm),
+-            None,
++            Some(&crate::pzmm_props()),
+         ) {
+             Some(surface) => Ok(surface),
+             None => {
+diff -ru --strip-trailing-cr i-slint-renderer-skia-1.19.1/software_surface.rs b/i-slint-renderer-skia-1.19.1/software_surface.rs
+--- i-slint-renderer-skia-1.19.1/software_surface.rs
++++ b/i-slint-renderer-skia-1.19.1/software_surface.rs
+@@ -208,7 +208,7 @@
+                 let row_bytes = pixels.len() / height.get() as usize;
+                 let row_bytes = (row_bytes >= image_info.min_row_bytes()).then_some(row_bytes);
+                 let mut surface_borrow =
+-                    skia_safe::surfaces::wrap_pixels(&image_info, pixels, row_bytes, None)
++                    skia_safe::surfaces::wrap_pixels(&image_info, pixels, row_bytes, Some(&crate::pzmm_props()))
+                         .ok_or_else(|| {
+                             "Error wrapping target buffer for rendering into with Skia".to_string()
+                         })?;
+--- /dev/null
++++ b/i-slint-core-1.19.1/page_selection.rs
+@@ -0,0 +1,346 @@
++// Copyright © SixtyFPS GmbH <info@slint.dev>
++// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
++
++//! pzmm: the texts of a window are selected with the mouse and copied with Ctrl+C, as on a web page.
++//!
++//! A `Text` says so with a negative `stroke-width`, which draws nothing: -1px it can be selected, -2px it
++//! is underlined, -3px both. A `StyledText` always can. What is inside something to press (its cursor is
++//! the hand) is left out, as the text of a button.
++
++use crate::Color;
++use crate::item_rendering::{RenderText, TextSelection};
++use crate::item_tree::{ItemRc, ItemVisitorResult, ItemWeak, TraversalOrder, visit_items};
++use crate::items::{ComplexText, Flickable, ItemRef, StyledTextItem, TouchArea};
++use crate::lengths::{LogicalPoint, LogicalRect, LogicalVector};
++use crate::window::{WindowAdapter, WindowInner};
++use alloc::rc::Rc;
++use alloc::string::String;
++use alloc::vec::Vec;
++use core::cell::RefCell;
++use core::pin::Pin;
++
++/// A stretch of one text; `whole` is what the text said when it was selected.
++struct Part {
++    item: ItemWeak,
++    range: core::ops::Range<usize>,
++    whole: String,
++    area: LogicalRect,
++    line: usize,
++}
++
++#[derive(Default)]
++struct Page {
++    /// Where the button went down on a text, and how many clicks in a row.
++    from: Option<(ItemWeak, usize, LogicalPoint, u8)>,
++    dragging: bool,
++    parts: Vec<Part>,
++    colors: (Color, Color),
++}
++
++std::thread_local!(static PAGE: RefCell<Page> = RefCell::default());
++
++/// The colours of what is selected: behind the letters, and theirs.
++pub fn set_colors(background: Color, foreground: Color) {
++    PAGE.with_borrow_mut(|p| p.colors = (background, foreground));
++}
++
++fn marks(text: Pin<&ComplexText>) -> i32 {
++    -(text.stroke_width().get().min(0 as _)) as i32
++}
++
++pub fn underlined(text: Pin<&ComplexText>) -> bool {
++    marks(text) & 2 != 0
++}
++
++/// What of a text is selected, for drawing it.
++pub fn of(text: *const u8) -> Option<TextSelection> {
++    PAGE.with_borrow(|p| {
++        p.parts.iter().find_map(|part| {
++            let item = part.item.upgrade()?;
++            let (at, now) = with_text(&item, |t, raw| (t, raw))?;
++            (at == text && now == part.whole).then(|| TextSelection {
++                range: part.range.clone(),
++                background: p.colors.0,
++                foreground: p.colors.1,
++            })
++        })
++    })
++}
++
++/// The address and the letters of a text that can be selected.
++fn with_text<R>(item: &ItemRc, f: impl FnOnce(*const u8, String) -> R) -> Option<R> {
++    let item = item.borrow();
++    if let Some(t) = ItemRef::downcast_pin::<ComplexText>(item) {
++        return (marks(t) & 1 != 0).then(|| f(t.get_ref() as *const _ as *const u8, t.text().into()));
++    }
++    let t = ItemRef::downcast_pin::<StyledTextItem>(item)?;
++    Some(f(
++        t.get_ref() as *const _ as *const u8,
++        crate::styled_text::get_raw_text(&t.text()).into_owned(),
++    ))
++}
++
++struct Found {
++    item: ItemRc,
++    area: LogicalRect,
++    /// What is seen of it.
++    seen: LogicalRect,
++    /// The part of the page that moves on its own where it is.
++    pane: usize,
++}
++
++/// The texts in view that can be selected.
++fn texts(window: &WindowInner) -> Vec<Found> {
++    let mut found = Vec::new();
++    let Some(root) = window.try_component() else { return found };
++    #[derive(Clone, Copy)]
++    struct At {
++        origin: LogicalVector,
++        clip: LogicalRect,
++        pane: usize,
++    }
++    let whole = LogicalRect::new(
++        LogicalPoint::default(),
++        crate::lengths::LogicalSize::new(100_000 as _, 100_000 as _),
++    );
++    let _ = visit_items(
++        &root,
++        TraversalOrder::BackToFront,
++        |tree, item, index, at: &At| {
++            let rc = ItemRc::new(tree.clone(), index);
++            let area = rc.geometry().translate(at.origin);
++            let mut here = At { origin: area.origin.to_vector(), ..*at };
++            if item.as_ref().clips_children() {
++                match here.clip.intersection(&area) {
++                    Some(c) => here.clip = c,
++                    None => return ItemVisitorResult::SkipChildren,
++                }
++            }
++            if ItemRef::downcast_pin::<Flickable>(item).is_some() {
++                here.pane = found.len() + 1 + index as usize * 100_000;
++            }
++            if ItemRef::downcast_pin::<TouchArea>(item).is_some_and(|t| {
++                t.enabled()
++                    && t.mouse_cursor()
++                        == crate::cursor::MouseCursorInner::BuiltIn(
++                            crate::items::BuiltInMouseCursor::Pointer,
++                        )
++            }) {
++                return ItemVisitorResult::SkipChildren;
++            }
++            if let Some(seen) = here.clip.intersection(&area)
++                && with_text(&rc, |_, text| !text.is_empty()) == Some(true)
++            {
++                found.push(Found { item: rc, area, seen, pane: here.pane });
++            }
++            ItemVisitorResult::Continue(here)
++        },
++        At { origin: LogicalVector::default(), clip: whole, pane: 0 },
++    );
++    found
++}
++
++fn offset(f: &Found, p: LogicalPoint, adapter: &Rc<dyn WindowAdapter>) -> usize {
++    let p = LogicalPoint::from(p - f.area.origin.to_vector());
++    let window = WindowInner::from_pub(adapter.window());
++    let scale = window.scale_factor();
++    let at = |text: Pin<&dyn RenderText>| {
++        crate::textlayout::sharedparley::byte_offset_under_cursor(
++            crate::lengths::ScaleFactor::new(scale),
++            text,
++            &f.item,
++            f.area.size,
++            p * crate::lengths::ScaleFactor::new(scale),
++            adapter.window(),
++            None,
++        )
++    };
++    let item = f.item.borrow();
++    let n = if let Some(t) = ItemRef::downcast_pin::<ComplexText>(item) {
++        at(t)
++    } else if let Some(t) = ItemRef::downcast_pin::<StyledTextItem>(item) {
++        at(t)
++    } else {
++        None
++    };
++    let text = with_text(&f.item, |_, t| t).unwrap_or_default();
++    let mut n = n.unwrap_or_default().min(text.len());
++    while !text.is_char_boundary(n) {
++        n -= 1;
++    }
++    n
++}
++
++fn repaint(adapter: &Rc<dyn WindowAdapter>, areas: impl Iterator<Item = LogicalRect>) {
++    for a in areas {
++        adapter.renderer().mark_dirty_region(a.inflate(2 as _, 2 as _).into());
++    }
++    adapter.request_redraw();
++}
++
++fn put(page: &mut Page, parts: Vec<Part>, adapter: &Rc<dyn WindowAdapter>) {
++    let old = core::mem::replace(&mut page.parts, parts);
++    if !old.is_empty() || !page.parts.is_empty() {
++        repaint(adapter, old.iter().chain(&page.parts).map(|p| p.area));
++    }
++}
++
++/// The button went down: what was selected no longer is, and a drag may start.
++pub fn pressed(window: &WindowInner, adapter: &Rc<dyn WindowAdapter>, at: LogicalPoint, clicks: u8) {
++    let hit = texts(window).into_iter().find(|f| f.seen.contains(at));
++    let from = hit.map(|f| {
++        let n = offset(&f, at, adapter);
++        (f, n)
++    });
++    PAGE.with_borrow_mut(|page| {
++        put(page, Vec::new(), adapter);
++        page.dragging = false;
++        page.from = from.as_ref().map(|(f, n)| (f.item.downgrade(), *n, at, clicks));
++        // twice, the word; three times, all of it
++        if let Some((f, n)) = from.filter(|_| clicks > 0) {
++            let whole = with_text(&f.item, |_, t| t).unwrap_or_default();
++            let range = if clicks % 3 == 1 { word(&whole, n) } else { 0..whole.len() };
++            let part = Part { item: f.item.downgrade(), range, whole, area: f.area, line: 0 };
++            put(page, alloc::vec![part], adapter);
++        }
++    });
++}
++
++/// The button went down where there is no text and nothing took it: a drag starts from the nearest one.
++pub fn pressed_beside(window: &WindowInner, adapter: &Rc<dyn WindowAdapter>, at: LogicalPoint) {
++    if PAGE.with_borrow(|p| p.from.is_some()) {
++        return;
++    }
++    let all = texts(window);
++    let near = all.iter().min_by(|a, b| far(&a.seen, at).total_cmp(&far(&b.seen, at)));
++    let from = near.map(|f| (f.item.downgrade(), offset_near(f, at, adapter), at, 0));
++    PAGE.with_borrow_mut(|p| p.from = from);
++}
++
++/// How far a text is, the lines above and below counting more.
++fn far(r: &LogicalRect, at: LogicalPoint) -> f32 {
++    let out = |v: f32, a: f32, b: f32| (a - v).max(v - b).max(0.);
++    out(at.y, r.min_y(), r.max_y()) * 1000. + out(at.x, r.min_x(), r.max_x())
++}
++
++/// Its start or its end, from above or below it.
++fn offset_near(f: &Found, at: LogicalPoint, adapter: &Rc<dyn WindowAdapter>) -> usize {
++    if at.y < f.area.min_y() {
++        0
++    } else if at.y > f.area.max_y() {
++        usize::MAX
++    } else {
++        offset(f, at, adapter)
++    }
++}
++
++fn word(text: &str, at: usize) -> core::ops::Range<usize> {
++    let letter = |c: &char| c.is_alphanumeric() || *c == '_';
++    let start = text[..at].chars().rev().take_while(letter).map(char::len_utf8).sum::<usize>();
++    let end = text[at..].chars().take_while(letter).map(char::len_utf8).sum::<usize>();
++    at - start..at + end
++}
++
++/// The mouse moved: true while it is selecting.
++pub fn moved(window: &WindowInner, adapter: &Rc<dyn WindowAdapter>, at: LogicalPoint) -> bool {
++    let Some((item, n, start, clicks)) = PAGE.with_borrow(|p| {
++        p.from.as_ref().and_then(|f| Some((f.0.upgrade()?, f.1, f.2, f.3)))
++    }) else {
++        return false;
++    };
++    let started = PAGE.with_borrow(|p| p.dragging);
++    if clicks > 0 || (!started && (at - start).length() < 3 as _) {
++        return started;
++    }
++    let all = texts(window);
++    let Some(pane) = all.iter().find(|f| f.item == item).map(|f| f.pane) else { return started };
++    let mut all: Vec<_> = all.into_iter().filter(|f| f.pane == pane).collect();
++    // in lines, from the top; the ones of a line, from the left
++    all.sort_by(|a, b| a.area.min_y().total_cmp(&b.area.min_y()));
++    let mut lines: Vec<Vec<Found>> = Vec::new();
++    for f in all {
++        match lines.last_mut() {
++            Some(l) if f.area.center().y < l.iter().map(|x| x.area.max_y()).fold(0 as _, f32::max) => {
++                l.push(f)
++            }
++            _ => lines.push(alloc::vec![f]),
++        }
++    }
++    let mut all = Vec::new();
++    for (i, mut l) in lines.into_iter().enumerate() {
++        l.sort_by(|a, b| a.area.min_x().total_cmp(&b.area.min_x()));
++        all.extend(l.into_iter().map(|f| (i, f)));
++    }
++    let nearest = (0..all.len())
++        .min_by(|a, b| far(&all[*a].1.seen, at).total_cmp(&far(&all[*b].1.seen, at)));
++    let (Some(a), Some(b)) = (all.iter().position(|f| f.1.item == item), nearest) else {
++        return started;
++    };
++    let m = offset_near(&all[b].1, at, adapter);
++    let ((first, from), (last, to)) =
++        if (a, n) <= (b, m) { ((a, n), (b, m)) } else { ((b, m), (a, n)) };
++    let parts = (first..=last)
++        .filter_map(|i| {
++            let (line, f) = &all[i];
++            let whole = with_text(&f.item, |_, t| t)?;
++            let range = if i == first { from.min(whole.len()) } else { 0 }
++                ..if i == last { to.min(whole.len()) } else { whole.len() };
++            (!range.is_empty()).then(|| Part {
++                item: f.item.downgrade(),
++                range,
++                whole,
++                area: f.area,
++                line: *line,
++            })
++        })
++        .collect();
++    PAGE.with_borrow_mut(|page| {
++        page.dragging = true;
++        put(page, parts, adapter);
++    });
++    true
++}
++
++pub fn released() {
++    PAGE.with_borrow_mut(|p| {
++        p.from = None;
++        p.dragging = false;
++    });
++}
++
++/// Whether the mouse is on a text that can be selected.
++pub fn over(window: &WindowInner, at: LogicalPoint) -> bool {
++    texts(window).iter().any(|f| f.seen.contains(at))
++}
++
++/// What is selected, to copy it.
++pub fn copied() -> Option<String> {
++    PAGE.with_borrow(|p| {
++        let mut text = String::new();
++        let mut line = None;
++        for part in p.parts.iter().filter(|p| p.item.upgrade().is_some()) {
++            match line {
++                Some(l) if l == part.line => text.push(' '),
++                Some(_) => text.push('\n'),
++                None => {}
++            }
++            text.push_str(&part.whole[part.range.clone()]);
++            line = Some(part.line);
++        }
++        // pzmm: the mark that `bbcode.rs` puts after a bar to keep a word whole
++        text.retain(|c| c != '\u{2060}');
++        (!text.is_empty()).then_some(text)
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::word;
++
++    #[test]
++    fn the_word_under_the_mouse() {
++        assert_eq!(word("pide Año_1 más", 7), 5..11);
++        assert_eq!(word("a  b", 2), 2..2);
++        assert_eq!(word("fin", 3), 0..3);
++    }
++}

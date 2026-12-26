@@ -1,0 +1,177 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Press, Ring, Box, Check, Field, Select, Scroll, Ask, Tips, Measure, Keyed } from "base.slint";
+import { Search } from "order.slint";
+import { Shell } from "shell.slint";
+
+export struct LibraryRow {
+    name: string, id: string, can: bool, author: string, source: string, usual: bool, kind: string, java: bool, version: string, added: string, added-tip: string,
+    error: string, pending: bool, inside: bool, workshop: bool, chosen: bool, ask: string,
+}
+export struct WaitingItem { id: string, title: string }
+
+export global Library {
+    in-out property <string> search; in-out property <int> kind; in-out property <int> source; in property <int> sort; in-out property <bool> only-pending;
+    in property <bool> reading; in property <string> error; in property <[LibraryRow]> rows; in property <int> total; in property <string> count; in-out property <length> top;
+    in property <int> all; in property <int> chosen; in property <string> chosen-text; in property <string> add-text; in property <bool> busy;
+    in property <[string]> targets; in property <int> target; in property <[string]> sections; in-out property <int> section; in property <bool> with-sections;
+    in property <string> news; in property <string> waiting; in property <[WaitingItem]> waiting-items; in property <bool> asked; in property <string> download-error;
+    callback entered(); callback changed(); callback set-sort(int); callback mark(int, bool); callback mark-all(); callback clear(); callback set-target(int); callback add(bool);
+    callback uninstall(int); callback open-steam(int); callback open-waiting(string); callback download();
+}
+
+component Waiting inherits Rectangle {
+    background: Theme.c.surface; height: 12px + Theme.hair + 28px + items.preferred-height + 6px + (Library.download-error != "" ? 28px : 0px);
+    Icon { x: 16px; y: 13px; source: @image-url("icons/download-1_75.svg"); tint: Theme.c.ink_2; }
+    T { x: 37px; y: 6px + (28px - self.height) / 2; width: go.x - 44px; text: Library.waiting; size: 12.5px; }
+    go := Btn { x: root.width - 16px - self.width; y: 6px; width: self.preferred-width; text: Tr.t("lib.download_now"); enabled: !Library.asked && !Library.busy; clicked => { Library.download(); } }
+    items := FlexboxLayout { x: 37px; y: 34px; width: root.width - 53px; height: self.preferred-height; spacing-horizontal: 16px; spacing-vertical: 4px; cross-axis-alignment: start; cross-axis-line-alignment: start; alignment: start;
+        for w in Library.waiting-items : Rectangle { width: title.natural + 6px + id.natural; height: 18.67px;
+            link := Press { x: 0; y: 0; width: title.natural; height: 18.125px; name: w.title + " " + w.id; clicked => { Library.open-waiting(w.id); }
+                title := Ink { width: self.natural; text: w.title; size: 12.5px; } Rectangle { y: title.base + 2px; width: title.natural; height: 1px; background: Theme.c.ink; } if link.ring : Ring { } }
+            id := T { x: title.natural + 6px; y: title.base - self.base; width: self.natural; text: w.id; size: 11.5px; mono: true; tone: Theme.c.ink_3; } } }
+    if Library.download-error != "" : Icon { x: 16px; y: root.height - 7px - 21px; source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; }
+    if Library.download-error != "" : T { x: 37px; y: root.height - 7px - 28px + (28px - self.height) / 2; width: root.width - 53px; text: Library.download-error; size: 12.5px; tone: Theme.c.danger; }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+
+component News inherits Rectangle {
+    height: 40px + Theme.hair; background: Theme.c.surface;
+    Icon { x: 16px; y: 13px; source: @image-url("icons/download-1_75.svg"); tint: Theme.c.ink_2; }
+    T { x: 37px; y: 6px + (28px - self.height) / 2; width: root.width - 53px; text: Library.news; size: 12.5px; }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+
+component Kinds inherits Select { name: Tr.t("table.kind"); options: [Tr.t("lib.all"), Tr.t("kind.java"), Tr.t("kind.lua"), Tr.t("kind.map"), Tr.t("kind.vehicle")]; current: Library.kind; picked(i) => { Library.kind = i; Library.top = 0px; Library.changed(); } }
+component Sources inherits Select { name: Tr.t("table.source"); options: [Tr.t("lib.sources"), Tr.t("lib.f_workshop"), Tr.t("lib.f_local")]; current: Library.source; picked(i) => { Library.source = i; Library.top = 0px; Library.changed(); } }
+component Sorts inherits Select { name: Tr.t("lib.sort"); options: [Tr.t("lib.sort_name"), Tr.t("lib.sort_newest"), Tr.t("lib.sort_oldest")]; current: Library.sort; picked(i) => { Library.top = 0px; Library.set-sort(i); } }
+
+component FilterBar inherits Rectangle {
+    property <length> inner: self.width - 32px; property <length> others: kinds.preferred-width + sources.preferred-width + sorts.preferred-width + updated.preferred-width + (Library.total > 0 ? count.natural + 8px : 0px) + 32px;
+    property <bool> one: inner - others >= 150px;
+    property <length> second: sorts.preferred-width + 8px + updated.preferred-width;
+    height: (one ? 44px : 80px) + Theme.hair;
+    Search { x: 16px; y: 8px; width: root.one ? min(260px, root.inner - root.others) : min(260px, max(150px, root.inner - kinds.width - sources.width - 16px)); placeholder: Tr.t("lib.search"); name: Tr.t("lib.search"); text <=> Library.search; changed-text => { Library.top = 0px; Library.changed(); }
+        property <length> end: self.x + self.width; }
+    property <length> after: 16px + (root.one ? min(260px, root.inner - root.others) : min(260px, max(150px, root.inner - kinds.width - sources.width - 16px))) + 8px;
+    kinds := Kinds { x: root.after; y: 8px; width: self.preferred-width; }
+    sources := Sources { x: kinds.x + kinds.width + 8px; y: 8px; width: self.preferred-width; }
+    sorts := Sorts { x: root.one ? sources.x + sources.width + 8px : 16px; y: root.one ? 8px : 44px; width: self.preferred-width; }
+    updated := Check { x: sorts.x + sorts.width + 8px; y: sorts.y + (28px - self.height) / 2; width: self.preferred-width; text: Tr.t("lib.with_update"); gap: 6px; on: Library.only-pending; toggled(v) => { Library.only-pending = v; Library.top = 0px; Library.changed(); } }
+    count := T { visible: Library.total > 0; x: root.width - 16px - self.natural; y: sorts.y + (28px - self.height) / 2; width: self.natural; text: Library.count; num: true; size: 12.5px; tone: Theme.c.ink_3; }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+
+component Take inherits Rectangle {
+    property <length> hint-room: right.x - 24px;
+    height: max(43px, 12px + (Library.chosen > 0 ? 28px : hint.height)) + Theme.hair; background: Library.chosen > 0 ? Theme.c.accent_soft : Theme.c.surface_2; accessible-role: groupbox; accessible-label: Tr.t("lib.batch");
+    property <length> middle: (self.height - Theme.hair) / 2;
+    many := T { visible: Library.chosen > 0; x: 16px; y: root.middle - self.height / 2; width: self.natural; text: Library.chosen-text; num: true; size: 12.5px; weight: 600; }
+    if Library.chosen > 0 : Press { x: 24px + many.natural; y: root.middle - 14px; width: 28px; height: 28px; name: Tr.t("batch.clear"); tip: Tr.t("batch.clear"); clicked => { Library.clear(); }
+        if self.hover : Rectangle { border-radius: 4px; background: Theme.c.surface_2; } Icon { x: 7px; y: 7px; source: @image-url("icons/x-2.svg"); } if self.ring : Ring { } }
+    hint := T { visible: Library.chosen == 0; x: 16px; y: root.middle - self.height / 2; width: min(self.natural, root.hint-room); text: Tr.t("lib.hint"); size: 12.5px; wrap: true; tone: Theme.c.ink_2; }
+    right := HorizontalLayout { x: root.width - 16px - self.width; y: root.middle - 14px; width: self.preferred-width; height: 28px; spacing: 8px;
+        HorizontalLayout { spacing: 6px; Mid { T { text: Tr.t("lib.target"); size: 12.5px; tone: Theme.c.ink_2; } } to := Select { size: 12.5px; max-width: 220px; name: Tr.t("lib.target"); options: Library.targets; current: Library.target; picked(i) => { Library.set-target(i); } } }
+        if Library.with-sections : Select { size: 12.5px; max-width: 220px; name: Tr.t("sections.move_to"); options: Library.sections; current: Library.section; picked(i) => { Library.section = i; } }
+        Btn { text: Tr.t("lib.without_enable"); enabled: Library.chosen > 0 && !Library.busy; clicked => { Library.add(false); } }
+        Btn { primary: true; icon: @image-url("icons/plus-2.svg"); icon-size: 15px; text: Library.add-text; enabled: Library.chosen > 0 && !Library.busy; clicked => { Library.add(true); } } }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+
+component Sorter inherits Press {
+    in property <string> text; in property <bool> on; in property <image> arrow;
+    name: text; width: label.natural + (arrow.width > 0 ? 15px : 0px); height: 18.67px;
+    label := Ink { y: 1px; width: self.natural; text: root.text; size: 11.5px; weight: 600; tone: root.on || root.hover ? Theme.c.ink : Theme.c.ink_2; }
+    if root.arrow.width > 0 : Icon { x: label.natural + 3px; y: 3.33px; size: 12px; source: root.arrow; } if root.ring : Ring { }
+}
+
+component Shelf inherits Rectangle {
+    background: Theme.c.surface; clip: true;
+    property <int> n: Library.rows.length; property <bool> narrow: self.width <= 900px; property <bool> table: !Library.reading && Library.error == "" && Library.total > 0;
+    property <length> w: list.inner; property <length> x-end: w - 44px; property <length> x-added: x-end - 104px; property <length> x-version: x-added - 84px; property <length> x-kind: x-version - 80px; property <length> x-source: x-kind - 150px; property <length> x-author: x-source - 160px; property <length> name-w: max(narrow ? 200px : 220px, (narrow ? x-source : x-author) - 36px);
+    accessible-role: AccessibleRole.list; accessible-label: Tr.t("lib.title"); accessible-item-count: n;
+    if Library.error != "" : HorizontalLayout { x: 16px; y: 24px; width: root.width - 32px; spacing: 6px; VerticalLayout { padding-top: 2px; alignment: start; Icon { source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.ink_2; } } T { horizontal-stretch: 1; text: Library.error; tone: Theme.c.ink_2; wrap: true; } }
+    if Library.reading && Library.error == "" : Rectangle { for i in 12 : Rectangle { x: 0; y: i * 32px; width: root.width; height: 32px; Rectangle { x: 36px; y: 10.5px; width: root.width - 36px - 232px; height: 10px; border-radius: 4px; background: Theme.c.surface_2; } Line { x: 0; y: 31px; width: parent.width; tone: Theme.c.line.with-alpha(0.55); } } }
+    if !Library.reading && Library.error == "" && Library.total == 0 : T { x: 16px; y: 24px; width: root.width - 32px; text: Tr.t("lib.empty"); wrap: true; tone: Theme.c.ink_2; }
+    property <int> at: -1; property <int> part; property <int> asking: -1; property <bool> ring;
+    list := Scroll { keyed: false; visible: root.table; width: root.width; height: root.height; content: root.table ? 28px + root.n * 32px : 0px; top <=> Library.top;
+        property <int> slots: ceil((root.height - 28px) / 32px) + 2; property <int> first: max(0, floor(-self.top / 32px));
+        for i in slots : Rectangle {
+            property <int> k: list.first + mod(i - mod(list.first, list.slots) + list.slots, list.slots); property <LibraryRow> m: Library.rows[k]; property <bool> there: k < root.n; property <length> tall: 32px - Theme.hair;
+            x: 0; y: 28px + k * 32px; width: list.inner; height: 32px; visible: there;
+            accessible-role: checkbox; accessible-checkable: true; accessible-checked: m.chosen; accessible-label: m.name; accessible-action-default => { Library.mark(k, false); }
+            if m.chosen || over.has-hover : Plate { at: parent.absolute-position; w: parent.width; h: 32px; background: m.chosen ? Theme.c.accent_soft : Theme.c.surface_2.with-alpha(0.6); }
+            Line { x: 0; y: tall; width: parent.width; tone: Theme.c.line.with-alpha(0.55); }
+            over := TouchArea { mouse-cursor: pointer; enabled: there;
+                property <string> tip: self.mouse-x > root.x-added && self.mouse-x < root.x-end ? m.added-tip : ""; property <bool> shown: self.has-hover && tip != "";
+                changed shown => { if (shown) { Tips.over(tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(m.added-tip); } }
+                pointer-event(e) => { if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.has-hover && self.mouse-y >= 0px && self.mouse-y < self.height) { Keyed.on = false; root.at = k; root.part = 0; keys.focus(); if (m.can) { Library.mark(k, e.modifiers.shift); } } }
+                Box { x: 11.5px; y: (32px - Theme.hair - 14px) / 2; on: m.chosen; opacity: m.can ? 1 : 0.5; pace: 0ms; if root.ring && root.at == k && root.part == 0 : Ring { } }
+                property <length> tag-w: m.inside ? tag.natural + 10px + 2 * Theme.hair + 8px : 0px; property <length> id-w: m.id != "" ? id.natural + 8px : 0px; property <length> error-w: m.error != "" ? 17px + 8px + why.natural : 0px;
+                name := T { x: 36px; y: (tall - (m.inside ? 1px : 0px) - self.height) / 2 + (m.inside ? 0.5px : 0px); width: max(0px, min(self.natural, root.name-w - 12px - tag-w - id-w - error-w)); text: m.name; }
+                id := T { visible: m.id != ""; x: name.x + name.width + 8px; y: name.y + name.base - self.base; width: min(self.natural, max(0px, 36px + root.name-w - 12px - self.x)); text: m.id; size: 11.5px; mono: true; tone: Theme.c.ink_3; }
+                if m.inside : Rectangle { x: name.x + name.width + id-w + 8px; y: name.y + name.base - tag.base - Theme.hair; width: tag.natural + 10px + 2 * Theme.hair; height: 16px + 2 * Theme.hair; Plate { at: parent.absolute-position; w: parent.width; h: parent.height; border-width: Theme.hair; border-radius: 4px; border-color: Theme.c.line_strong; } }
+                tag := T { visible: m.inside; x: name.x + name.width + id-w + 8px + 5px + Theme.hair; y: name.y + name.base - self.base; width: self.natural; text: Tr.t("lib.in_profile"); size: 11.5px; weight: 600; lh: 16px; tone: Theme.c.ink_2; }
+                if m.error != "" : Icon { x: name.x + name.width + id-w + tag-w + 8px; y: (tall - 12px) / 2; size: 12px; source: @image-url("icons/triangle-alert-2.svg"); tint: Theme.c.warn; }
+                why := T { visible: m.error != ""; x: name.x + name.width + id-w + tag-w + 25px; y: name.y + name.base - self.base; width: min(self.natural, max(0px, 36px + root.name-w - 12px - self.x)); text: m.error; size: 11.5px; tone: Theme.c.warn; }
+                if !root.narrow : T { x: root.x-author; y: (tall - self.height) / 2; width: 160px; text: m.author; size: 12.5px; tone: Theme.c.ink_2; }
+                if !m.pending : T { x: root.x-source; y: (tall - self.height) / 2; width: 142px; text: m.source; size: 12.5px; tone: m.usual ? Theme.c.ink_3 : Theme.c.ink_2; }
+                if m.pending : Icon { x: root.x-source; y: (tall - 13px) / 2; size: 13px; source: @image-url("icons/download-2.svg"); }
+                if m.pending : T { x: root.x-source + 17px; y: (tall - self.height) / 2; width: 125px; text: Tr.t("lib.pending"); size: 12.5px; weight: 600; }
+                T { x: root.x-kind; y: (tall - self.height) / 2; width: 80px; text: m.kind; size: 11.5px; weight: m.java ? 600 : 400; tone: m.java ? Theme.c.accent : Theme.c.ink_2; }
+                T { x: root.x-version; y: (tall - self.height) / 2; width: 84px; text: m.version; size: 12.5px; mono: true; tone: Theme.c.ink_2; }
+                T { x: root.x-added; y: (tall - self.height) / 2; width: 104px; text: m.added; num: true; size: 12.5px; tone: Theme.c.ink_2; }
+                if m.workshop : steam := Press { tab: false; x: list.inner - 66px; y: (tall - 24px) / 2; width: 28px; height: 24px; name: Tr.t("lib.steam_remove"); tip: Tr.t("lib.steam_remove"); clicked => { Library.open-steam(k); }
+                    if steam.hover : Rectangle { border-radius: 4px; background: Theme.c.surface_2; } Icon { x: 7px; y: 5px; source: @image-url("icons/external-link-1_75.svg"); } if root.ring && root.at == k && root.part == 1 : Ring { } }
+                question := Ask { of: m.id + "/" + m.name + "/" + m.source; x: list.inner - 38px; y: (tall - 24px) / 2; width: 28px; height: 24px; text: m.ask; yes: m.workshop ? Tr.t("detail.unsubscribe") : Tr.t("detail.trash"); accepted => { Library.uninstall(k); }
+                    property <int> asked: root.asking; changed asked => { if (self.asked == k && there) { root.asking = -1; question.ask(); } }
+                    property <bool> here: root.ring && root.at == k && root.part == 2;
+                    gone := Press { tab: false; width: 28px; height: 24px; name: question.yes; tip: question.yes; clicked => { question.ask(); }
+                        if gone.hover : Rectangle { border-radius: 4px; background: Theme.c.surface_2; } Icon { x: 7px; y: 5px; source: @image-url("icons/package-x-1_75.svg"); tint: gone.hover || question.here ? Theme.c.danger : Theme.c.ink_3; } if question.here : Ring { } } } } }
+        if root.n == 0 : T { x: 16px; y: 28px + 24px; width: list.inner - 32px; text: Tr.t("lib.without_results"); tone: Theme.c.ink_2; } }
+    if root.table : Rectangle { x: 0; y: 0; width: list.inner; height: 28px; property <length> tall: 28px - Theme.hair;
+        Plate { at: parent.absolute-position; w: parent.width; h: 28px; background: Theme.c.surface_2; } Line { x: 0; y: 28px - self.height; width: parent.width; } TouchArea { }
+        all := Press { x: 0; y: 0; width: 36px; height: 27px; name: Tr.t("lib.all_visible"); tip: Tr.t("lib.all_visible"); accessible-role: checkbox; accessible-checkable: true; accessible-checked: Library.all == 1; clicked => { Library.mark-all(); } Box { x: 11.5px; y: (tall - 14px) / 2; on: Library.all > 0; some: Library.all == 2; if all.ring : Ring { } } }
+        Sorter { x: 36px; y: (tall - self.height) / 2; text: Tr.t("table.name"); tip: Tr.t("lib.sort_name"); on: Library.sort == 0; clicked => { Library.top = 0px; Library.set-sort(0); } }
+        if !root.narrow : T { x: root.x-author; y: (tall - self.height) / 2; width: 160px; text: Tr.t("detail.author"); size: 11.5px; weight: 600; tone: Theme.c.ink_2; }
+        T { x: root.x-source; y: (tall - self.height) / 2; width: 150px; text: Tr.t("table.source"); size: 11.5px; weight: 600; tone: Theme.c.ink_2; }
+        T { x: root.x-kind; y: (tall - self.height) / 2; width: 80px; text: Tr.t("table.kind"); size: 11.5px; weight: 600; tone: Theme.c.ink_2; }
+        T { x: root.x-version; y: (tall - self.height) / 2; width: 84px; text: Tr.t("table.version"); size: 11.5px; weight: 600; tone: Theme.c.ink_2; }
+        Sorter { x: root.x-added; y: (tall - self.height) / 2; text: Tr.t("lib.added"); tip: Library.sort == 1 ? Tr.t("lib.sort_oldest") : Tr.t("lib.sort_newest"); on: Library.sort > 0; arrow: Library.sort == 1 ? @image-url("icons/arrow-down-2.svg") : Library.sort == 2 ? @image-url("icons/arrow-up-2.svg") : @image-url(""); clicked => { Library.top = 0px; Library.set-sort(Library.sort == 1 ? 2 : 1); } } }
+    keys := FocusScope { focus-on-click: true; enabled: root.table && root.n > 0;
+        function step(by: int) -> bool {
+            let m = Library.rows[root.at];
+            if (by > 0) {
+                if (root.part == 0 && m.workshop) { root.part = 1; return true; } if (root.part < 2) { root.part = 2; return true; }
+                if (root.at + 1 >= root.n) { return false; } root.at += 1; root.part = Library.rows[root.at].can ? 0 : Library.rows[root.at].workshop ? 1 : 2;
+            } else {
+                if (root.part == 2 && m.workshop) { root.part = 1; return true; } if (root.part > 0 && m.can) { root.part = 0; return true; }
+                if (root.at <= 0) { return false; } root.at -= 1; root.part = 2;
+            }
+            show(); return true;
+        }
+        function show() { list.top = max(min(list.top, -root.at * 32px), min(0px, root.height - 28px - (root.at + 1) * 32px)); }
+        focus-gained(why) => { root.ring = Keyed.ring(why);
+            if (why == FocusReason.tab-navigation) { if (Keyed.back) { root.at = root.n - 1; root.part = 2; } else { root.at = 0; root.part = Library.rows[0].can ? 0 : Library.rows[0].workshop ? 1 : 2; } self.show(); } }
+        focus-lost => { root.ring = false; }
+        key-pressed(e) => {
+            if (root.at >= 0 && root.at < root.n) {
+                if (e.text == Key.Tab) { return self.step(1) ? accept : reject; } if (e.text == Key.Backtab) { return self.step(-1) ? accept : reject; }
+                if (e.text == " " && root.part == 0) { root.ring = true; Library.mark(root.at, e.modifiers.shift); return accept; }
+                if (e.text == " " || e.text == Key.Return) { if (root.part == 1) { Library.open-steam(root.at); return accept; } if (root.part == 2) { root.asking = root.at; return accept; } }
+            }
+            return list.key(e) ? accept : reject;
+        } }
+}
+
+export component LibraryScreen inherits VerticalLayout {
+    init => { Library.entered(); }
+    Rectangle { height: 26px + big.height + 3px + text.height + Theme.hair; vertical-stretch: 0; background: Theme.c.surface;
+        big := T { x: 16px; y: 14px; width: self.natural; text: Tr.t("lib.title"); size: 24px; weight: 600; }
+        text := T { x: 16px; y: 14px + big.height + 3px; width: min(self.natural, parent.width - 32px); text: Tr.t("lib.text"); size: 12.5px; wrap: true; tone: Theme.c.ink_2; }
+        Line { x: 0; y: parent.height - self.height; width: parent.width; } }
+    if Library.waiting != "" : Waiting { vertical-stretch: 0; }
+    if Library.news != "" : News { vertical-stretch: 0; }
+    FilterBar { vertical-stretch: 0; }
+    if Library.targets.length > 0 : Take { vertical-stretch: 0; }
+    Shelf { vertical-stretch: 1; }
+}

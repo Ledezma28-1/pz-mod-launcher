@@ -1,0 +1,88 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Line, Icon, Mid, Left, Press, Ring, Field, Scroll, Tips } from "base.slint";
+import { Shell, Screen } from "shell.slint";
+import { News } from "notices-app.slint";
+
+component Entry inherits Press {
+    in property <string> text; in property <image> icon; in property <string> count; in property <bool> on; in property <bool> out; in property <bool> warned; in property <bool> strong; in property <color> ink: Theme.c.shell_ink; in property <color> icon-ink: Theme.c.shell_ink_2;
+    name: text; height: 30px;
+    accessible-item-selected: on;
+    Rectangle { border-radius: 4px; background: root.on ? Theme.c.shell_3 : root.hover ? Theme.c.shell_2 : transparent; animate background { duration: Theme.dur; easing: cubic-bezier(0.16, 1, 0.3, 1); } }
+    HorizontalLayout { padding-left: 8px; padding-right: 8px; spacing: 9px;
+        if root.icon.width > 0 : Mid { Icon { source: root.icon; tint: root.icon-ink; size: 16px; } }
+        Mid { horizontal-stretch: 1; Ink { text: root.text; tone: root.ink; weight: root.on || root.strong ? 600 : 400; } }
+        if root.warned : Mid { Icon { source: @image-url("icons/triangle-alert-2.svg"); tint: Theme.c.shell_danger;
+            TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } changed has-hover => { if (self.has-hover) { Tips.over(Shell.zb-warning, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(Shell.zb-warning); } } } } }
+        if root.count != "" : Mid { Ink { text: root.count; num: true; size: 11.5px; tone: Theme.c.shell_ink_2; weight: root.on ? 600 : 400; } }
+        if root.out : Mid { Icon { source: @image-url("icons/external-link-1_75.svg"); tint: Theme.c.shell_ink_2; size: 13px; } } }
+    if root.ring : Ring { }
+}
+
+export component Sidebar inherits Rectangle {
+    accessible-role: groupbox; accessible-label: Tr.t("nav.main");
+    background: Theme.c.shell;
+    property <bool> creating;
+    property <length> foot-h: Theme.hair + 106px + (Shell.update != "" ? 30px : 0px) + (Shell.version != "" ? ver-h : 0px);
+    property <length> ver-h: 6px + floor(11.5 * 1.45 * 64 * 1px / 1phx + 0.001) / 64 * 1phx;
+    property <length> list-h: Theme.hair + 166px;
+    property <length> w: 232px - Theme.hair;
+    Rectangle { x: w; width: Theme.hair; background: Theme.c.shell_line; }
+    Line { tone: Theme.c.shell_line; x: 0; y: 44px - Theme.hair; width: w; }
+    Icon { x: 14px; y: (44px - Theme.hair - 18px) / 2; size: 18px; source: @image-url("icons/mark.svg"); tint: Theme.c.shell_ink; }
+    Icon { x: 14px; y: (44px - Theme.hair - 18px) / 2; size: 18px; source: @image-url("icons/mark-line.svg"); tint: Theme.c.shell_accent; }
+    T { x: 40px; y: (44px - Theme.hair - self.height) / 2; width: 140px; text: Tr.t("app.name"); weight: 600; spacing: 0.13px; tone: Theme.c.shell_ink; }
+
+    who := Press { visible: Shell.account.shown; tab: Shell.account.shown; enabled: Shell.account.shown;
+        x: w - 38px; y: 10px; width: 24px; height: 24px; border-radius: 12px; border-width: Theme.hair; border-color: self.hover ? Theme.c.shell_ink_2 : Theme.c.shell_line; background: Theme.c.shell_3; name: Shell.account.name + " · " + Tr.t("steam.open_profile");
+        clicked => { Shell.open-account(); }
+        if Shell.account.picture.width > 0 : Rectangle { x: 1px; y: 1px; width: 22px; height: 22px; border-radius: 11px; clip: true; Image { width: 100%; height: 100%; image-fit: cover; source: Shell.account.picture; accessible-role: none; } }
+        if Shell.account.picture.width == 0 : Ink { y: (parent.height - self.height) / 2 - 0.5px; width: 100%; text: Shell.account.initial; size: 11.5px; weight: 600; align: center; tone: Theme.c.shell_ink; }
+        if who.ring : Ring { radius: 15px; }
+    }
+
+    Entry { x: 8px; y: 54px; width: w - 16px; text: Tr.t("nav.home"); icon: @image-url("icons/house-1_75.svg"); on: Shell.screen == Screen.home; clicked => { Shell.go(Screen.home); } }
+
+    T { x: 16px; y: 94px + (24px - self.height) / 2; width: 160px; text: Tr.t("nav.profiles"); size: 11.5px; weight: 600; tone: Theme.c.shell_ink_2; }
+    add := Press {
+        x: w - 38px; y: 94px; width: 24px; height: 24px; border-radius: 4px; background: self.hover ? Theme.c.shell_3 : transparent; name: Tr.t("nav.new"); tip: Tr.t("nav.new");
+        clicked => { creating = !creating; }
+        Icon { x: 6px; y: 4.5px; source: @image-url("icons/plus-1_75.svg"); size: 15px; tint: add.hover ? Theme.c.shell_ink : Theme.c.shell_ink_2; }
+        if add.ring : Ring { }
+    }
+    list := Scroll {
+        x: 0; y: 124px; width: w; height: root.height - 124px - root.list-h - root.foot-h; content: (creating ? 34px : 0px) + Shell.profiles.length * 30px + 6px;
+        if creating : Field {
+            x: 12px; y: 0px; width: list.inner - 24px; placeholder: Tr.t("empty.profiles.name_empty"); name: Tr.t("nav.new"); fill: Theme.c.shell_2; line: Theme.c.shell_3; ink: Theme.c.shell_ink;
+            init => { self.take-focus(); }
+            accepted => { if (self.text != "") { Shell.create(self.text); creating = false; } }
+            cancelled => { creating = false; }
+        }
+        for p[i] in Shell.profiles : Entry { x: 8px; y: (creating ? 34px : 0px) + i * 30px; width: list.inner - 16px; text: p.name; count: p.active; on: Shell.screen == Screen.profile && Shell.profile == p.id; clicked => { Shell.open-profile(p.id); } }
+    }
+
+    Line { tone: Theme.c.shell_line; x: 0; y: root.height - root.foot-h - root.list-h; width: w; }
+    VerticalLayout { x: 8px; y: root.height - root.foot-h - 156px; width: w - 16px; height: 150px;
+        Entry { text: Tr.t("nav.library"); icon: @image-url("icons/library-1_75.svg"); on: Shell.screen == Screen.library; clicked => { Shell.go(Screen.library); } }
+        Entry { text: Tr.t("nav.saves"); icon: @image-url("icons/save-1_75.svg"); on: Shell.screen == Screen.saves; clicked => { Shell.go(Screen.saves); } }
+        Entry { text: Tr.t("nav.workshop"); icon: @image-url("icons/compass-1_75.svg"); on: Shell.screen == Screen.workshop; clicked => { Shell.go(Screen.workshop); } }
+        Entry { text: Tr.t("nav.zombiebuddy"); icon: @image-url("icons/puzzle-1_75.svg"); on: Shell.screen == Screen.zb; warned: Shell.zb-warning != ""; accessible-description: Shell.zb-warning != "" ? Tr.t("nav.zb_warning").replace-all("{a}", Shell.zb-warning) : ""; clicked => { Shell.go(Screen.zb); } }
+        Entry { text: Tr.t("nav.install"); icon: @image-url("icons/hard-drive-1_75.svg"); on: Shell.screen == Screen.install; clicked => { Shell.go(Screen.install); } }
+    }
+    Line { tone: Theme.c.shell_line; x: 0; y: root.height - root.foot-h; width: w; }
+    VerticalLayout { x: 8px; y: root.height - root.foot-h + 6px + Theme.hair; width: w - 16px; alignment: start;
+        Entry { text: Tr.t("nav.settings"); icon: @image-url("icons/settings-1_75.svg"); on: Shell.screen == Screen.settings; clicked => { Shell.go(Screen.settings); } }
+        Entry { text: Tr.t("nav.help"); icon: @image-url("icons/circle-question-mark-1_75.svg"); on: Shell.screen == Screen.help; clicked => { Shell.go(Screen.help); } }
+        Entry { text: Tr.t("nav.coffee"); icon: @image-url("icons/coffee-1_75.svg"); out: true; tip: Tr.t("nav.coffee_help"); clicked => { Shell.coffee(); } }
+        if Shell.update != "" : Entry { text: Shell.update; icon: Shell.update-important ? @image-url("icons/triangle-alert-2.svg") : @image-url("icons/download-1_75.svg"); strong: true; ink: Shell.update-important ? Theme.c.shell_danger : Theme.c.shell_accent; tip: Shell.update-important ? Tr.t("update.important") : Tr.t("update.sidebar_help"); clicked => { News.open-panel(); } }
+        if Shell.version != "" : Rectangle { height: ver-h; T { x: 8px; y: 6px; width: parent.width - 16px; text: Shell.version; size: 11.5px; mono: true; tone: Theme.c.shell_ink_2; }
+            TouchArea { changed has-hover => { if (self.has-hover) { Tips.over(Shell.version-tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(Shell.version-tip); } } } }
+    }
+    if who.hover || who.ring : Rectangle {
+        x: w - 8px - self.width; y: 39px; width: max(190px, card.preferred-width); height: card.preferred-height; border-width: Theme.hair; border-color: Theme.c.shell_line; border-radius: 4px; background: Theme.c.shell_2;
+        drop-shadow-offset-y: 6px; drop-shadow-blur: 16px; drop-shadow-color: Theme.dark ? #00000073 : #22222224;
+        card := VerticalLayout { padding: 9px; padding-left: 11px; padding-right: 11px; spacing: 2px;
+            T { text: Shell.account.name; size: 12.5px; weight: 600; tone: Theme.c.shell_ink; }
+            if Shell.account.hours != "" : T { text: Shell.account.hours; size: 12.5px; num: true; tone: Theme.c.shell_ink_2; }
+            if Shell.account.last != "" : T { text: Shell.account.last; size: 12.5px; tone: Theme.c.shell_ink_2; } }
+    }
+}

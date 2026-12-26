@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::mod_list::ModList;
 use crate::modinfo::normalize_id;
@@ -11,7 +11,7 @@ use crate::{CoreResult, Error};
 
 const IGNORED: &str = "pzmm-saves-ignored.json";
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SaveGap {
     pub dir: String,
     pub name: String,

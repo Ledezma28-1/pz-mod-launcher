@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::class_file;
 use crate::game::Depot;
@@ -137,7 +137,7 @@ pub fn jar_version(jar: &Path) -> Option<String> {
     v
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
 pub struct JavaPatch {
     pub class_name: String,
     pub method_name: String,
@@ -832,7 +832,7 @@ pub fn signer(jar: &Path) -> Option<u64> {
         .and_then(|s| s.parse().ok())
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ApprovalState {
     Approved,
     Denied,

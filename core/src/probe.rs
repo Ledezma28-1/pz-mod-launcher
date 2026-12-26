@@ -137,7 +137,7 @@ pub fn asked(cache: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct Mismatch {
     pub name: String,
     pub predicted: String,

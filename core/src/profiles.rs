@@ -206,7 +206,7 @@ pub struct Profile {
     pub server_items: Vec<u64>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GameListChange {
     pub enabled: Vec<String>,
     pub disabled: Vec<String>,
@@ -692,10 +692,14 @@ pub fn write_atomic(path: &Path, text: &str) -> CoreResult<()> {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_extension(format!("pzmm-tmp-{}-{n}", std::process::id()));
-    fs::File::create(&tmp)
+    let written = fs::File::create(&tmp)
         .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()))
-        .map_err(Error::io(&tmp))?;
-    fs::rename(&tmp, path).map_err(Error::io(path))
+        .map_err(Error::io(&tmp))
+        .and_then(|()| fs::rename(&tmp, path).map_err(Error::io(path)));
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written
 }
 
 pub const MIN_OPTIONS: &str = "version=8\n";

@@ -1,0 +1,195 @@
+import { Theme, Tr, Colors } from "theme.slint";
+import { T, Ink, Line, Plate, Icon, Mid, Left, Btn, Press, Ring, Tips, Win, Measure, Rich, Word, Moving, Keys, Keyed, Field, Scroll } from "base.slint";
+import { Shell, Screen, ProfileEntry, Account, Notice, Copying } from "shell.slint";
+import { Profile, Tab, Run, Header, Empty, Reading, RowsShape } from "profile.slint";
+import { Order, OrderRow, Stroke, Dot, Add, AddRow, OrderTable } from "order.slint";
+import { Notices, BlockLine, SaveRow, ProposalRow, Over } from "notices.slint";
+import { Conflicts, ConflictRow, ConflictLine, FixButton, Keep, ConflictsTab } from "conflicts.slint";
+import { Library, LibraryRow, WaitingItem, LibraryScreen } from "library.slint";
+import { Exports, ExportEntry, ExportTab } from "export.slint";
+import { ProfileForm, ProfileDraft, ProfileSettingsTab } from "profile-settings.slint";
+import { Details, Dep, PatchLine, Fact, FindingRow, DetailPanel } from "details.slint";
+import { Settings, SettingsScreen, Swatch, Draft } from "settings.slint";
+import { Log, LogLine, TraceStep, IssueLine, IssueGroup, SuspectRow, LastGame, Hunt, ConsoleView, ConsolePanel } from "console.slint";
+import { Perf, PerfBlock, Cell, Cost, TableRow, Col, Figure, SpikeBar, MeterOption, Chart, PerformanceTab } from "perf.slint";
+import { Sand, SandPage, SandRow, SandboxTab } from "sandbox.slint";
+import { Maps, MapRow, MapSide, MapCell, MapMark, MapHint, World, MapShape, MapName, MapTile, MapsTab } from "maps.slint";
+import { News, NewsLine, NewsVersion, Import } from "notices-app.slint";
+import { Help, HelpBit, HelpText, HelpLink, HelpGroup, HelpStep, HelpHit, KeyRow, KeyGroup, HelpScreen } from "help.slint";
+import { Ws, WsItem, WsCard, WsReq, WsChild, BbLine, BbPiece, BbCell, BbRow, BbBlock, WorkshopScreen } from "workshop.slint";
+import { Home, HomeTab, Broken, Cover, HomeScreen } from "home.slint";
+import { Saves, SaveLine, SavesScreen } from "saves.slint";
+import { Buddy, Channel, BuddyRef, ZbScreen } from "zb.slint";
+import { Install, BackupRow, InstallScreen } from "install.slint";
+import { Sidebar } from "sidebar.slint";
+import { Disclaimer } from "disclaimer.slint";
+export global Clip { in property <string> text; }
+export { Theme, Tr, Colors, Shell, Screen, ProfileEntry, Account, Notice, Copying, Settings, Swatch, Draft, Tips, Win, Rich, Word, Moving, Keyed }
+export { Conflicts, ConflictRow, ConflictLine, FixButton, Keep, Library, LibraryRow, WaitingItem, Exports, ExportEntry, ProfileForm, ProfileDraft }
+export { Log, LogLine, TraceStep, IssueLine, IssueGroup, SuspectRow, LastGame, Hunt, Perf, PerfBlock, Cell, Cost, TableRow, Col, Figure, SpikeBar, MeterOption, Chart }
+export { Sand, SandPage, SandRow }
+export { Maps, MapRow, MapSide, MapCell, MapMark, MapHint, World, MapShape, MapName, MapTile }
+export { News, NewsLine, NewsVersion, Import }
+export { Help, HelpBit, HelpText, HelpLink, HelpGroup, HelpStep, HelpHit, KeyRow, KeyGroup }
+export { Ws, WsItem, WsCard, WsReq, WsChild, BbLine, BbPiece, BbCell, BbRow, BbBlock }
+export { Home, HomeTab, Broken, Cover, Saves, SaveLine, Buddy, Channel, BuddyRef, Install, BackupRow }
+export { Profile, Tab, Run, Order, OrderRow, Stroke, Dot, Add, AddRow, Notices, BlockLine, SaveRow, ProposalRow, Details, Dep, PatchLine, Fact, FindingRow }
+
+component Small inherits Btn { subtle: true; height: 20px; pad: 8px; size: 11.5px; }
+
+component Tip inherits Rectangle {
+    property <length> most: 420px; property <length> w: min(label.preferred-width, most) + 18px;
+    x: max(4px, min(Tips.x + 2px, Win.width - self.width - 4px)); y: Tips.y + 22px + self.height > Win.height ? Tips.y - self.height - 6px : Tips.y + 22px; width: w; height: label.preferred-height + 12px;
+    border-width: Theme.hair; border-color: Theme.c.line_strong; border-radius: 4px; background: Theme.c.surface; drop-shadow-blur: 8px; drop-shadow-offset-y: 2px; drop-shadow-color: Theme.dark ? #00000073 : #22222224;
+    label := Text { x: 9px; y: 6px; width: parent.w - 18px + 0.05px; text: Tips.text; wrap: word-wrap; font-size: 12px; color: Theme.c.ink; accessible-role: none; }
+}
+
+component Launch inherits Rectangle {
+    background: Theme.c.ground;
+    Rectangle { x: 0; y: 0; width: 232px; height: root.height; background: Theme.c.shell;
+        Rectangle { x: 14px; y: 14px; width: 122.4px; height: 12px; border-radius: 4px; background: Theme.c.shell_3; }
+        for w[i] in [70, 52, 61] : Rectangle { x: 14px; y: 56px + i * 24px; width: 204px * w / 100; height: 12px; border-radius: 4px; background: Theme.c.shell_3; } }
+    T { x: 248px; y: 22px; width: self.natural; text: Tr.t("launch.searching"); tone: Theme.c.ink_2; }
+    RowsShape { x: 248px; y: 22px + 18.85px + 18px; width: root.width - 264px; }
+}
+
+component NoGame inherits Rectangle {
+    background: Theme.c.ground;
+    ch := Ink { visible: false; width: 0px; height: 0px; text: "0000000000000000000000000000000000000000000000000000000000000000"; }
+    VerticalLayout { width: min(ch.natural, root.width); x: (root.width - self.width) / 2; y: root.height * 0.12; padding-left: 24px; padding-right: 24px; alignment: start;
+        HorizontalLayout { alignment: start; spacing: 5px;
+            Rectangle { width: 20px; Icon { y: 3.05px; size: 20px; source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; } }
+            T { text: Tr.t("error.game.title"); size: 19px; weight: 600; tone: Theme.c.danger; } }
+        Rectangle { height: 8px; vertical-stretch: 0; }
+        T { text: Tr.t("error.game.text"); lh: 20.15px; wrap: true; tone: Theme.c.ink_2; }
+        Rectangle { height: 18px; vertical-stretch: 0; }
+        Left { Btn { primary: true; big: true; text: Tr.t("error.retry"); clicked => { Shell.look-again(); } } }
+        Rectangle { height: 14px; vertical-stretch: 0; }
+        T { text: Shell.no-game; size: 11.5px; mono: true; wrap: true; tone: Theme.c.ink_3; }
+        Rectangle { height: 26px; vertical-stretch: 0; }
+        Line { }
+        Rectangle { height: 14px; vertical-stretch: 0; }
+        T { text: Tr.t("error.choose"); size: 12.5px; tone: Theme.c.ink_2; }
+        Rectangle { height: 6px; vertical-stretch: 0; }
+        HorizontalLayout { spacing: 6px; place := Field { horizontal-stretch: 1; width: parent.width - 6px - use.preferred-width; name: Tr.t("error.choose"); placeholder: Tr.t("error.example"); accepted => { if (use.enabled) { Shell.use-folder(self.text); } } }
+            use := Btn { text: Tr.t("error.use"); enabled: place.text != ""; clicked => { Shell.use-folder(place.text); } } } }
+}
+
+component Lines inherits TextInput { read-only: true; single-line: false; wrap: char-wrap; font-size: 11.5px; font-family: Theme.mono; color: Theme.c.ink_2; line-height-factor: 16.671875px / (11.5px * (Theme.mono-up + Theme.mono-down)); selection-background-color: Theme.c.accent_soft_2; selection-foreground-color: Theme.c.ink; }
+
+component LastLines inherits Rectangle {
+    in property <length> most; property <bool> open: true; property <length> whole: Theme.hair + 34.125px + (open ? words.height + 12px : 0px);
+    height: min(whole, most); vertical-stretch: 0; background: Theme.c.surface; clip: true;
+    Scroll { y: Theme.hair; width: root.width; height: root.height - Theme.hair; content: root.whole - Theme.hair;
+        head := Press { x: 0; y: 0; width: parent.width; height: 34.125px; name: Profile.end-title; accessible-expandable: true; accessible-expanded: root.open; clicked => { root.open = !root.open; }
+            Path { x: 17px; y: 13px; width: 9px; height: 9px; fit: preserve; fill: Theme.c.danger; stroke-width: 0px; commands: root.open ? "M 0 1.5 L 9 1.5 L 4.5 7.5 Z" : "M 1.5 0 L 7.5 4.5 L 1.5 9 Z"; }
+            Icon { x: 30px; y: 10.5px; size: 13px; source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; }
+            Ink { x: 47px; y: 8px; width: min(self.natural, parent.width - 63px); text: Profile.end-title; size: 12.5px; weight: 500; tone: Theme.c.danger; }
+            if head.ring : Ring { } }
+        if root.open : Lines { x: 16px; y: 34.125px; width: root.width - 32px - (root.whole > root.most ? 12px : 0px); height: words.height; text: Profile.end-lines; } }
+    Measure { words := Ink { width: root.width - 32px - 12px; text: Profile.end-lines; size: 11.5px; mono: true; wrap: true; any: true; } }
+    Line { x: 0; y: 0; width: root.width; }
+}
+
+component ProfileScreen inherits Rectangle {
+    property <Tab> tab: Profile.tab; changed tab => { Profile.entered(); } init => { Profile.entered(); }
+    if !Profile.any : Empty { title: Tr.t("empty.profiles.title"); text: Tr.t("empty.profiles.text"); Btn { primary: true; big: true; text: Tr.t("empty.profiles.import"); clicked => { Profile.first(true); } } Btn { big: true; text: Tr.t("empty.profiles.empty"); clicked => { Profile.first(false); } } }
+    if Profile.any && Profile.error != "" : Empty { title: Tr.t("error.profile"); text: Profile.error; error: true; Btn { text: Tr.t("error.profile.retry"); clicked => { Profile.reload(); } } }
+    if Profile.any && Profile.error == "" && !Profile.ready : Reading { }
+    if Profile.any && Profile.error == "" && Profile.ready : VerticalLayout {
+        Header { }
+        place := Rectangle { vertical-stretch: 1; clip: true;
+            if Profile.tab == Tab.order : VerticalLayout {
+                Over { room: place.height; }
+                if Profile.rows > 0 : OrderTable { vertical-stretch: 1; }
+                if Profile.rows == 0 : Empty { vertical-stretch: 1; title: Tr.t("empty.profile.title"); text: Tr.t("empty.profile.text"); Btn { text: Tr.t("empty.profile.action"); clicked => { Shell.go(Screen.library); } } } }
+            if Profile.tab == Tab.conflicts : ConflictsTab { }
+            if Profile.tab == Tab.export : ExportTab { }
+            if Profile.tab == Tab.settings : ProfileSettingsTab { }
+            if Profile.tab == Tab.console : ConsoleView { }
+            if Profile.tab == Tab.performance : PerformanceTab { }
+            if Profile.tab == Tab.sandbox : SandboxTab { }
+            if Profile.tab == Tab.maps : MapsTab { }
+            if Profile.show-detail && Profile.has-panel && Profile.narrow : back-keys := FocusScope { key-pressed(e) => { if (e.text == Key.Escape) { Profile.show-detail = false; return accept; } reject }
+                Rectangle { background: Theme.c.surface; TouchArea { }
+                    back := Btn { x: 12px; y: 6px; subtle: true; icon: @image-url("icons/arrow-left-1_75.svg"); text: Tr.t("detail.back"); clicked => { Profile.show-detail = false; } init => { self.take-focus(); } }
+                    Line { x: 0; y: 40px; width: parent.width; }
+                    DetailPanel { x: 0; y: 40px + Theme.hair; width: parent.width; height: parent.height - self.y; side: false; } } } }
+        if Profile.end-title != "" : LastLines { most: Win.height * 0.3; } }
+}
+
+component StatusBar inherits Rectangle {
+    background: Theme.c.surface_2;
+    height: max(26px, Shell.notice.error ? message.height + 9px : 0px);
+    Line { x: 0; y: 0; width: root.width; }
+    property <length> mid: Theme.hair + (root.height - Theme.hair) / 2;
+    console := Press { x: 8px; y: mid - 10px; width: 35px + 2 * Theme.hair + label.natural + (Log.problems > 0 ? 6px + pill.width : 0px); height: 20px; name: label.text; tip: Tr.t("console.panel_help"); accessible-checkable: true; accessible-checked: Log.panel; clicked => { Log.toggle-panel(); }
+        Rectangle { border-radius: 4px; background: Log.panel ? Theme.c.surface_3 : transparent; }
+        pill := Rectangle { visible: Log.problems > 0; x: 33px + Theme.hair + label.natural; y: 2.5px; width: 10px + number.natural; height: 15px; Plate { at: parent.absolute-position; w: parent.width; h: 15px; border-radius: 7.5px; background: Theme.c.danger_soft; } number := Ink { x: 5px; width: self.natural; text: Log.problems; num: true; size: 11.5px; weight: 600; lh: 15px; tone: Theme.c.danger; } }
+        Icon { x: 8px + Theme.hair; y: 3.5px; source: @image-url("icons/square-terminal-1_75.svg"); size: 13px; }
+        label := Ink { x: 27px + Theme.hair; y: (parent.height - self.height) / 2; width: self.natural; text: Tr.t("console.console"); size: 11.5px; weight: 500; }
+        if console.ring : Ring { } }
+    copying := HorizontalLayout { x: console.x + console.width + 12px; y: mid - 10px; width: Shell.copying.text != "" ? self.preferred-width : 0px; height: 20px; spacing: 6px; visible: Shell.copying.text != "";
+        Mid { T { text: Shell.copying.text; size: 11.5px; tone: Theme.c.ink_2; } } Mid { Ink { text: Shell.copying.percent; num: true; size: 11.5px; tone: Theme.c.ink_2; } }
+        if Shell.copying.text != "" : Small { text: Tr.t("common.cancel"); clicked => { Shell.cancel-copy(); } } }
+    property <length> from: copying.x + copying.width + (Shell.copying.text != "" ? 12px : 0px);
+    if Shell.notice.text != "" : Icon { x: root.from; y: mid - 6.5px; size: 13px; source: Shell.notice.error ? @image-url("icons/circle-x-2.svg") : @image-url("icons/check-2.svg"); tint: Shell.notice.error ? Theme.c.danger : Theme.c.ink_2; }
+    message := Ink { x: root.from + 19px; y: mid - self.height / 2; width: min(self.natural, version.x - self.x - 12px - (offers.width > 0 ? offers.width + 12px : 0px)); text: Shell.notice.text; size: 11.5px; wrap: Shell.notice.error; tone: Shell.notice.error ? Theme.c.danger : Theme.c.ink_2;
+        accessible-role: AccessibleRole.text; accessible-label: Shell.notice.text; }
+    offers := HorizontalLayout { x: message.x + message.width + 12px; y: mid - 10px; width: Shell.notice.action != "" || Shell.notice.undo ? self.preferred-width : 0px; height: 20px; spacing: 12px;
+        if Shell.notice.action != "" : Small { text: Shell.notice.action; enabled: !Profile.taken; clicked => { Shell.act(); } }
+        if Shell.notice.undo : Small { text: Tr.t("common.undo"); enabled: !Profile.taken; clicked => { Shell.undo(); } } }
+    version := T { x: root.width - 12px - self.width; y: mid - self.height / 2; width: self.natural; text: Shell.game-version; size: 10.58px; mono: true; tone: Theme.c.ink_3; }
+}
+
+export component App inherits Window {
+    title: "PZ Mod Manager";
+    icon: @image-url("../icons/128x128.png");
+    in property <float> zoom: 1;
+    min-width: 1100px / zoom; min-height: 680px / zoom; preferred-width: 1440px / zoom; preferred-height: 900px / zoom;
+    background: Theme.c.ground; default-font-family: Theme.sans; default-font-size: 13px;
+    out property <bool> system-dark: Palette.color-scheme == ColorScheme.dark;
+    changed system-dark => { root.system-dark-changed(); }
+    callback system-dark-changed();
+    property <length> hair: max(1, floor(1px / 1phx)) * 1phx;
+    changed hair => { Theme.hair = hair; }
+    init => { Theme.hair = hair; Win.width = self.width; Win.height = self.height; Profile.narrow = narrow; }
+    clip := TextInput { x: -1000px; width: 100px; height: 20px; text: Clip.text; enabled: false; accessible-role: none; }
+    public function copy-clip() { clip.select-all(); clip.copy(); }
+    property <bool> narrow: root.width < 1060px; changed narrow => { Profile.narrow = narrow; if (!narrow) { Profile.show-detail = false; } }
+    property <length> panel: !Shell.disclaimer && Shell.screen == Screen.profile && Profile.has-panel && !narrow ? (root.width <= 1240px ? 300px : 340px) : 0px;
+    public function text-width(text: string, size: length, weight: int) -> length { probe.text = text; probe.size = size; probe.weight = weight; return probe.natural; }
+    Measure { probe := Ink { } }
+    public function use-system-fonts() { Theme.sans = "system-ui"; Theme.mono = "monospace";
+        Theme.sans-up = sans-probe.font-metrics.ascent / 1000px; Theme.sans-down = abs(sans-probe.font-metrics.descent / 1000px); Theme.mono-up = mono-probe.font-metrics.ascent / 1000px; Theme.mono-down = abs(mono-probe.font-metrics.descent / 1000px); }
+    Measure { sans-probe := Text { font-family: "system-ui"; font-size: 1000px; text: ""; } mono-probe := Text { font-family: "monospace"; font-size: 1000px; text: ""; } }
+    property <length> console-tall: Log.tall * 1px; property <length> console: Log.panel && !Shell.disclaimer && !(Shell.screen == Screen.profile && Profile.tab == Tab.console) && Log.has-profile ? console-tall : 0px;
+    changed width => { Win.width = self.width; } changed height => { Win.height = self.height; }
+    keys := Keys { focus-on-tab-navigation: false; focus-on-click: false;
+        key-pressed(e) => { if (e.modifiers.control && !e.modifiers.shift && (e.text == "z" || e.text == "Z") && Shell.notice.undo) { Shell.undo(); return accept; } reject }
+        if Shell.searching : Launch { width: root.width; height: root.height; }
+        if Shell.no-game != "" : NoGame { width: root.width; height: root.height; }
+        if !Shell.searching && Shell.no-game == "" : Rectangle {
+        Sidebar { x: 0; y: 0; width: 232px; height: root.height; }
+        Rectangle { x: 232px; y: 0; width: root.width - 232px - root.panel; height: root.height - bar.height - root.console; clip: true;
+            if Shell.disclaimer : Disclaimer { }
+            if !Shell.disclaimer && Shell.screen == Screen.settings : SettingsScreen { }
+            if !Shell.disclaimer && Shell.screen == Screen.profile : ProfileScreen { }
+            if !Shell.disclaimer && Shell.screen == Screen.library : LibraryScreen { }
+            if !Shell.disclaimer && Shell.screen == Screen.home : HomeScreen { }
+            if !Shell.disclaimer && Shell.screen == Screen.saves : SavesScreen { }
+            if !Shell.disclaimer && Shell.screen == Screen.zb : ZbScreen { }
+            if !Shell.disclaimer && Shell.screen == Screen.install : InstallScreen { }
+            if !Shell.disclaimer && Shell.screen == Screen.workshop : WorkshopScreen { }
+            if !Shell.disclaimer && Shell.screen == Screen.help : HelpScreen { }
+        }
+        if root.console > 0 : under := ConsolePanel { x: 232px; y: root.height - bar.height - self.tall; width: root.width - 232px - root.panel; most: root.height - bar.height - 160px; changed tall => { root.console-tall = self.tall; } init => { root.console-tall = self.tall; } }
+        bar := StatusBar { x: 232px; y: root.height - self.height; width: root.width - 232px - root.panel; }
+        if root.panel > 0 : DetailPanel { x: root.width - root.panel; y: 0; width: root.panel; height: root.height; }
+        }
+    }
+    property <Screen> screen: Shell.screen; changed screen => { Tips.out(Tips.text); } property <Tab> tab: Profile.tab; changed tab => { Tips.out(Tips.text); }
+    Timer { interval: 600ms; running: Tips.text != "" && !Tips.on; triggered => { Tips.on = true; } }
+    if Tips.on && Tips.text != "" : Tip { }
+}
+import { Palette } from "std-widgets.slint";

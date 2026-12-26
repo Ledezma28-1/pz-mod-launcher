@@ -1,0 +1,185 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Press, Ring, Tips, Win, Measure, Fluid, Keyed } from "base.slint";
+import { Empty } from "profile.slint";
+import { Profile } from "profile.slint";
+
+export struct Cost { name: string, mono: bool, ms: string }
+export struct Cell { text: string, mono: int, num: bool, faint: string, tip: string, bar: float, radio: int, act: int, costs: [Cost] }
+export struct TableRow { cells: [Cell], id: string, chosen: bool, dim: bool }
+export struct Col { title: string, align: int, wide: int, probes: [Cell] }
+export struct Figure { label: string, value: string }
+export struct PerfBlock { kind: int, text: string, cols: [Col], rows: [TableRow], bars: bool, figures: [Figure] }
+export struct SpikeBar { x: float, height: float, lua: float }
+export struct MeterOption { name: string, text: string, why: string, on: bool }
+
+export global Perf {
+    in-out property <int> view; in-out property <bool> tight; in property <int> state; in property <string> error; in property <bool> live; in property <bool> measured;
+    in property <string> length; in property <string> which; in property <string> overhead; in property <[string]> notes; in property <[PerfBlock]> blocks; in-out property <length> top;
+    in property <[MeterOption]> options; in property <bool> can-turn-on;
+    callback changed(); callback copy(); callback to-console(); callback choose(string); callback step(int); callback act(int); callback pick-option(int); callback turn-on();
+}
+export global Chart {
+    in property <[SpikeBar]> bars; in property <int> reading; in property <[string]> scale; in property <[string]> minutes; in property <[float]> minutes-at; in property <string> headline; in property <string> split;
+    callback choose(int); callback near(float);
+    out property <duration> move: Theme.moves ? 320ms : 0ms;
+}
+
+export component Radio inherits Rectangle {
+    in property <bool> on; in property <bool> able: true; in property <length> size: 13px;
+    width: size; height: size;
+    Rectangle { width: root.size; height: root.size; border-radius: root.size / 2; border-width: root.size / 13; border-color: root.on ? Theme.c.accent : Theme.dark ? #858585 : #767676; background: Theme.dark ? #3b3b3b : #ffffff; opacity: root.able ? 1 : 0.3; }
+    if root.on : Rectangle { x: root.size * 0.2; y: root.size * 0.2; width: root.size * 0.6; height: root.size * 0.6; border-radius: self.width / 2; background: Theme.c.accent; }
+}
+
+component Views inherits Rectangle {
+    in property <bool> tight; property <bool> ring;
+    height: 38px + Theme.hair; vertical-stretch: 0; background: Theme.c.ground; clip: true; accessible-role: tab-list; accessible-label: Tr.t("perf.views");
+    function go(i: int) { Perf.view = i; Perf.top = 0px; Perf.changed(); }
+    FocusScope { focus-on-click: false; focus-gained(why) => { root.ring = Keyed.ring(why); } focus-lost => { root.ring = false; }
+        key-pressed(e) => { if (e.text == Key.RightArrow) { go(mod(Perf.view + 1, 9)); return accept; } if (e.text == Key.LeftArrow) { go(mod(Perf.view + 8, 9)); return accept; } if (e.text == Key.Home) { go(0); return accept; } if (e.text == Key.End) { go(8); return accept; } reject } }
+    HorizontalLayout { x: root.tight ? 8px : 12px; y: 6px; width: self.preferred-width; height: 26px; spacing: root.tight ? 0px : 2px;
+        for k[i] in ["summary", "mods", "calls", "spikes", "errors", "load", "memory", "system", "history"] : Rectangle { property <bool> on: Perf.view == i; property <length> pad: (root.tight ? 5px : 10px) + Theme.hair; width: label.natural + 2 * pad; horizontal-stretch: 0; accessible-role: tab; accessible-label: label.text; accessible-item-selected: on; accessible-action-default => { go(i); }
+            if on : Plate { at: parent.absolute-position; w: parent.width; h: 26px; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line; background: Theme.c.surface; }
+            label := Ink { x: pad; y: (26px - self.height) / 2; width: self.natural; text: Tr.t("perf.view." + k); size: 12.5px; weight: 500; tone: on ? Theme.c.ink : Theme.c.ink_2; }
+            TouchArea { mouse-cursor: pointer; clicked => { go(i); } } if on && root.ring : Ring { } } }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+
+component Meta inherits Rectangle {
+    in property <bool> tight;
+    height: 40px + Theme.hair; vertical-stretch: 0;
+    HorizontalLayout { x: 12px; y: 6px; width: self.preferred-width; height: 28px; spacing: 6px;
+        if Perf.live : Mid { Icon { size: 13px; source: @image-url("icons/radio-2.svg"); tint: Theme.c.accent; } } Mid { T { text: Perf.length; size: 12.5px; tone: Perf.live ? Theme.c.ink : Theme.c.ink_2; } } Mid { T { text: "·"; size: 12.5px; tone: Theme.c.ink_3; } } Mid { T { text: Perf.which; size: 12.5px; tone: Theme.c.ink_2; } }
+        if !root.tight : Mid { T { text: "·"; size: 12.5px; tone: Theme.c.ink_3; } } if !root.tight : Mid { T { text: Perf.overhead; size: 12.5px; tone: Theme.c.ink_2; } } }
+    Btn { x: root.width - 12px - self.width; y: 6px; width: self.preferred-width; subtle: true; icon-size: 13px; icon: @image-url("icons/copy-1_75.svg"); text: Tr.t("perf.copy"); clicked => { Perf.copy(); } }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+
+component Warned inherits Rectangle {
+    in property <string> text;
+    height: 12px + words.height + Theme.hair; vertical-stretch: 0; background: Theme.c.warn_soft;
+    Icon { x: 12px; y: (root.height - Theme.hair - 13px) / 2; size: 13px; source: @image-url("icons/triangle-alert-2.svg"); tint: Theme.c.warn; } words := T { x: 36px; y: 6px; width: root.width - 48px; text: root.text; size: 12.5px; wrap: true; tone: Theme.c.warn; }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+
+component CellText inherits Rectangle {
+    in property <Cell> c; in property <int> align; in property <length> left; in property <color> tone;
+    property <length> small: c.mono > 0 ? 11.96px : 13px;
+    if c.text != "" : words := Ink { free: true; x: root.align == 1 ? root.width - 10px - self.width : root.align == 2 ? (root.width - self.width) / 2 : root.left; y: root.c.mono == 1 ? 19.575px - self.base : (30px - self.height) / 2; width: min(self.natural, root.width - 10px - root.left - (root.c.faint != "" ? few.natural + 8px : 0px)); text: root.c.text; size: root.small; mono: root.c.mono > 0; num: root.c.num; tone: root.tone; }
+    few := Ink { free: true; visible: root.c.faint != "" && root.c.text != ""; x: root.left + (root.c.mono > 0 ? wide.natural : plain.natural) + 8px; y: 19.575px - self.base; width: self.natural; text: root.c.faint; size: 11.5px; tone: Theme.c.ink_3; }
+    Measure { wide := Ink { text: root.c.faint != "" ? root.c.text : ""; size: 11.96px; mono: true; } plain := Ink { text: root.c.faint != "" ? root.c.text : ""; } }
+    if c.costs.length > 0 : HorizontalLayout { x: root.left; y: 0; width: self.preferred-width; height: 30px;
+        for k[i] in root.c.costs : HorizontalLayout { if i > 0 : Rectangle { width: dot.natural; dot := Ink { free: true; y: 19.575px - self.base; width: self.natural; text: " · "; tone: root.tone; } }
+            Rectangle { width: who.natural; who := Ink { free: true; y: 19.575px - self.base; width: self.natural; text: k.name; mono: k.mono; size: k.mono ? 11.96px : 13px; tone: root.tone; } } Rectangle { width: ms.natural; ms := Ink { free: true; y: 19.575px - self.base; width: self.natural; text: " " + k.ms; num: true; tone: root.tone; } } } }
+    if c.radio > 0 : Radio { x: (root.width - 13px) / 2; y: 8.5px; on: root.c.radio == 2; accessible-role: radio-button; accessible-label: root.c.tip; accessible-checkable: true; accessible-checked: root.c.radio == 2; accessible-action-default => { Perf.act(root.c.act); } }
+    if c.radio > 0 : TouchArea { clicked => { Perf.act(root.c.act); } }
+    if c.tip != "" && c.radio == 0 : TouchArea { changed has-hover => { if (self.has-hover) { Tips.over(root.c.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(root.c.tip); } } clicked => { root.pressed(); } }
+    callback pressed();
+}
+
+component Grid inherits Rectangle {
+    in property <PerfBlock> b; in property <length> seen;
+    property <[length]> xs: [0px, 0px, 0px, 0px, 0px, 0px, 0px, 0px]; property <[length]> ws: [0px, 0px, 0px, 0px, 0px, 0px, 0px, 0px]; property <int> n: b.rows.length; property <bool> ring; property <float> grown;
+    init => { grown = 1; } animate grown { duration: Chart.move; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    height: 28px + n * 30px + 0.5px; vertical-stretch: 0; accessible-role: AccessibleRole.table; accessible-item-count: n;
+    FocusScope { enabled: root.b.rows[0].id != ""; focus-on-click: false; focus-gained(why) => { root.ring = Keyed.ring(why); } focus-lost => { root.ring = false; }
+        key-pressed(e) => { if (e.text == Key.DownArrow) { Perf.step(1); return accept; } if (e.text == Key.UpArrow) { Perf.step(-1); return accept; } if (e.text == Key.Home) { Perf.step(-1000); return accept; } if (e.text == Key.End) { Perf.step(1000); return accept; } if (e.text == Key.Return && Profile.narrow) { Profile.show-detail = true; return accept; } reject } }
+    for r[k] in root.b.rows : over := TouchArea { x: 0; y: 28px + k * 30px; width: root.width; height: 30px; accessible-role: AccessibleRole.list-item; accessible-label: r.cells[0].text + " " + r.cells[1].text; accessible-item-selected: r.chosen;
+        clicked => { if (r.id != "") { Perf.choose(r.id); } }
+        if r.chosen || over.has-hover : Plate { at: parent.absolute-position; w: parent.width; h: 30px; background: r.chosen ? Theme.c.accent_soft : Theme.c.surface_2; }
+        for c[i] in r.cells : CellText { x: root.xs[i]; y: 0; width: root.ws[i]; height: 30px; c: c; align: root.b.cols[i].align; left: i == 0 && root.b.bars ? 16px : 10px; tone: r.dim ? Theme.c.ink_2 : Theme.c.ink; pressed => { if (r.id != "") { Perf.choose(r.id); } }
+            if root.b.cols[i].wide == 3 : Plate { at: { x: parent.absolute-position.x + 10px, y: parent.absolute-position.y + 9px }; x: 10px; y: 9px; w: (parent.width - 20px) * c.bar * root.grown; h: 12px; background: Theme.c.data; } }
+        Rectangle { x: 0; y: 29.5px; width: parent.width; height: Theme.hair; Plate { at: parent.absolute-position; w: parent.width; h: Theme.hair; background: Theme.c.line.with-alpha(0.55); } }
+        if root.ring && (r.chosen || (k == 0 && r.id != "")) : Ring { out: -2px; } }
+    head := Rectangle { x: 0; y: max(0px, min(root.seen - root.absolute-position.y, root.height - 28.5px)); width: root.width; height: 28px;
+        Plate { at: parent.absolute-position; w: parent.width; h: 28px; background: Theme.c.surface_2; } TouchArea { }
+        HorizontalLayout { x: 0; y: 0; width: parent.width; height: 28px;
+            for c[i] in root.b.cols : Rectangle {
+                property <length> fit: max(title.natural, probes.preferred-width) + 20px;
+                min-width: c.wide == 0 ? fit : c.wide == 1 ? 110px : c.wide == 2 ? 150px : c.wide == 3 ? 60px : 110px; preferred-width: self.min-width; horizontal-stretch: c.wide == 1 ? (root.b.bars ? (root.width * 0.4 - 110px) / 1px : 1) : c.wide == 3 ? (root.width * 0.6 - 60px) / 1px : 0;
+                function tell() { root.xs[i] = self.x; root.ws[i] = self.width; } changed x => { tell(); } changed width => { tell(); } init => { tell(); }
+                title := Ink { free: true; x: c.align == 1 ? parent.width - 10px - self.width : c.align == 2 ? (parent.width - self.width) / 2 : i == 0 && root.b.bars ? 16px : 10px; y: (27.5px - self.height) / 2; width: min(self.natural, parent.width - 20px); text: c.title; size: 11.5px; weight: 600; tone: Theme.c.ink_2; }
+                probes := VerticalLayout { visible: false; x: 0; y: 0; width: self.preferred-width; height: 0px; for p in c.probes : Ink { text: p.text; size: p.mono > 0 ? 11.96px : 13px; mono: p.mono > 0; num: p.num; } } } }
+        Rectangle { x: 0; y: 27.5px; width: parent.width; height: Theme.hair; Plate { at: parent.absolute-position; w: parent.width; h: Theme.hair; background: Theme.c.line; } } }
+}
+
+component Figures inherits FlexboxLayout {
+    in property <[Figure]> all; in property <bool> main;
+    spacing-horizontal: 36px; spacing-vertical: main ? 8px : 10px; padding: main ? 16px : 12px; padding-top: main ? 12px : 6px; padding-bottom: main ? 16px : 14px; cross-axis-alignment: main ? end : start; cross-axis-line-alignment: start; alignment: start;
+    for f[i] in root.all : Rectangle { width: max(label.natural, value.natural); height: value.y + value.height; horizontal-stretch: 0; vertical-stretch: 0;
+        label := T { x: 0; y: 0; width: self.natural; text: f.label; size: root.main ? 12.5px : 11.5px; tone: Theme.c.ink_2; }
+        value := T { x: 0; y: label.height + (root.main ? 0px : 2px); width: self.natural; text: f.value; num: true; size: !root.main ? 15px : i == 0 ? 34px : 19px; weight: 600; lh: !root.main ? 21.75px : i == 0 ? 35.7px : 23.75px; } }
+}
+
+component SpikeChart inherits Rectangle {
+    property <length> w: self.width - 32px; property <length> plot: w - 60px; property <float> grown; property <bool> ring;
+    init => { grown = 1; } animate grown { duration: Chart.move; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    height: Theme.hair + 14px + 21.75px + 6px + 150px + max(40px, 18px + words.preferred-height); vertical-stretch: 0;
+    Line { x: 0; y: 0; width: root.width; }
+    title := T { x: 16px; y: 14px + Theme.hair; width: self.natural; text: Tr.t("perf.spike.title"); size: 15px; weight: 600; }
+    game := T { x: root.width - 16px - self.width; y: title.y + title.base - self.base; width: self.natural; text: Tr.t("perf.spike.rest"); size: 12.5px; tone: Theme.c.ink_2; } Rectangle { x: game.x - 16px; y: game.y + 4.06px; width: 10px; height: 10px; Plate { at: parent.absolute-position; w: 10px; h: 10px; border-radius: 2px; background: Theme.c.data_rest; } }
+    lua := T { x: game.x - 32px - self.width; y: game.y; width: self.natural; text: "Lua"; size: 12.5px; tone: Theme.c.ink_2; } Rectangle { x: lua.x - 16px; y: game.y + 4.06px; width: 10px; height: 10px; Plate { at: parent.absolute-position; w: 10px; h: 10px; border-radius: 2px; background: Theme.c.data; } }
+    area := Rectangle { x: 16px; y: title.y + 27.75px; width: root.w; height: 150px; border-radius: 4px; clip: true; accessible-role: slider; accessible-label: Tr.t("perf.spike.title"); accessible-value: Chart.headline + " " + Chart.split; accessible-value-minimum: 1; accessible-value-maximum: Chart.bars.length;
+        for t[k] in Chart.scale : Rectangle { y: 128px - k * 40px; height: 1px; Rectangle { x: 48px; y: -0.5px; width: root.w - 48px; height: 1px; background: Theme.c.line; } Ink { x: 40px - self.width; y: 4px - self.base; width: self.natural; text: t; num: true; size: 11px; tone: Theme.c.ink_3; } }
+        for t[k] in Chart.minutes : Ink { x: 48px + Chart.minutes-at[k] * root.plot - self.natural / 2; y: 146px - self.base; width: self.natural; text: t; num: true; size: 11px; tone: Theme.c.ink_3; }
+        Rectangle { x: 48px + Chart.bars[Chart.reading].x * root.plot - 8px; y: 8px; width: 16px; height: 120px; background: Theme.c.surface_3; }
+        for b in Chart.bars : bar := Rectangle { property <length> tall: max(2px, b.height * 120px) * root.grown; x: 48px + b.x * root.plot - 4px; y: 128px - tall; width: 8px; height: tall; border-radius: 2px; background: Theme.c.data_rest;
+            if b.lua * bar.tall >= 1px : Rectangle { x: 0; y: bar.height - self.height; width: 8px; height: b.lua * bar.tall; background: Theme.c.data; } }
+        keys := FocusScope { focus-on-click: false; focus-gained(why) => { root.ring = Keyed.ring(why); } focus-lost => { root.ring = false; }
+            key-pressed(e) => { if (e.text == Key.RightArrow) { Chart.choose(min(Chart.bars.length - 1, Chart.reading + 1)); return accept; } if (e.text == Key.LeftArrow) { Chart.choose(max(0, Chart.reading - 1)); return accept; } if (e.text == Key.Home) { Chart.choose(0); return accept; } if (e.text == Key.End) { Chart.choose(Chart.bars.length - 1); return accept; } reject } }
+        TouchArea { moved => { near.at = (self.mouse-x - 48px) / root.plot; near.go(); } clicked => { near.at = (self.mouse-x - 48px) / root.plot; near.go(); } changed has-hover => { near.at = (self.mouse-x - 48px) / root.plot; near.go(); } changed mouse-x => { if (self.has-hover) { near.at = (self.mouse-x - 48px) / root.plot; near.go(); } } }
+        near := Rectangle { visible: false; property <float> at; function go() { Chart.near(at); } }
+    }
+    if root.ring : Ring { x: 16px; y: area.y; width: area.width; height: area.height; }
+    words := HorizontalLayout { x: 16px; y: area.y + 156px; width: root.w; height: self.preferred-height; alignment: start;
+        lead := T { text: Chart.headline; num: true; size: 12.5px; weight: 600; } VerticalLayout { alignment: start; T { width: min(self.natural-line + 0.1px, root.w - lead.natural - 3.42px); text: Chart.split; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } } spacing: 3.42px; }
+}
+
+component Report inherits Rectangle {
+    clip: true;
+    Measure { ch := Ink { text: "0000000000000000000000000000000000000000000000000000000000000000"; size: 12.5px; } }
+    list := Fluid { width: root.width; height: root.height; content: all.preferred-height + 16px; top <=> Perf.top;
+        all := VerticalLayout { x: 0; y: 0; width: list.inner; height: self.preferred-height; alignment: start;
+            for b in Perf.blocks : VerticalLayout { alignment: start;
+                if b.kind == 0 : Grid { b: b; seen: root.absolute-position.y; }
+                if b.kind == 1 || b.kind == 9 : Figures { all: b.figures; main: b.kind == 9; }
+                if b.kind == 2 || b.kind == 7 : VerticalLayout { padding: 12px; padding-top: b.kind == 7 ? 24px : 12px; padding-bottom: b.kind == 7 ? 24px : 12px; T { width: min(ch.natural, list.inner) - 24px; text: b.text; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } }
+                if b.kind == 3 : VerticalLayout { padding: 12px; padding-top: 18px; padding-bottom: 6px; T { text: b.text; weight: 600; } }
+                if b.kind == 4 : Warned { text: b.text; }
+                if b.kind == 5 : SpikeChart { }
+                if b.kind == 6 : VerticalLayout { alignment: start; Line { } Rectangle { height: 14px; } HorizontalLayout { padding-left: 16px; T { text: b.text; size: 15px; weight: 600; } } Rectangle { height: 8px; } }
+                if b.kind == 8 : HorizontalLayout { padding: 12px; padding-top: 10px; padding-bottom: 10px; alignment: start; Btn { subtle: true; text: b.text; clicked => { Perf.to-console(); } } }
+                if b.kind == 10 : Rectangle { height: 16px; } } } }
+}
+
+component Choice inherits Rectangle {
+    Measure { ch := Ink { text: "0000000000000000000000000000000000000000000000000000000000000000"; } }
+    property <length> w: min(ch.natural, self.width) - 48px;
+    list := Fluid { width: root.width; height: root.height; content: all.preferred-height + from + 24px; property <length> from: Win.height * 0.1;
+        all := VerticalLayout { x: (list.inner - root.w) / 2; y: list.from; width: root.w; height: self.preferred-height; alignment: start; spacing: 14px;
+            T { text: Tr.t("perf.off.title"); size: 19px; weight: 600; }
+            VerticalLayout { padding-top: -6px; T { width: root.w; text: Tr.t("perf.off.text"); lh: 20.15px; wrap: true; tone: Theme.c.ink_2; } }
+            box := Rectangle { height: rows.preferred-height + 2 * Theme.hair; accessible-role: radio-group; accessible-label: Tr.t("perf.off.title");
+                rows := VerticalLayout { x: Theme.hair; y: Theme.hair; width: root.w - 2 * Theme.hair; height: self.preferred-height;
+                    for o[i] in Perf.options : Rectangle { property <bool> last: i == Perf.options.length - 1; property <length> room: root.w - 2 * Theme.hair - 52px; height: 20px + 18.85px + about.height + (o.why != "" ? why.height : 0px) + (last ? 0px : Theme.hair); accessible-role: radio-button; accessible-label: o.name; accessible-description: o.text + " " + o.why; accessible-checkable: true; accessible-checked: o.on; accessible-enabled: o.why == ""; accessible-action-default => { Perf.pick-option(i); }
+                        if o.on : Plate { at: parent.absolute-position; w: parent.width; h: parent.height - (last ? 0px : Theme.hair); background: Theme.c.accent_soft; }
+                        Radio { x: 14px; y: 13px; size: 16px; on: o.on; able: o.why == ""; }
+                        T { x: 40px; y: 10px; width: room; text: o.name; weight: 600; tone: o.why != "" ? Theme.c.ink_3 : Theme.c.ink; } about := T { x: 40px; y: 28.85px; width: room; text: o.text; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } why := T { visible: o.why != ""; x: 40px; y: about.y + about.height; width: room; text: o.why; size: 12.5px; wrap: true; tone: Theme.c.warn; }
+                        if !last : Line { x: 0; y: parent.height - self.height; width: parent.width; }
+                        TouchArea { mouse-cursor: o.why == "" ? pointer : default; clicked => { Perf.pick-option(i); } } } }
+                Plate { at: box.absolute-position; w: box.width; h: box.height; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line_strong; } }
+            Left { Btn { primary: true; big: true; text: Tr.t("perf.off.action"); enabled: Perf.can-turn-on && !Profile.taken; clicked => { Perf.turn-on(); } } } } }
+}
+
+export component PerformanceTab inherits Rectangle {
+    background: Theme.c.surface; clip: true;
+    property <bool> tight: self.width <= 640px; changed tight => { Perf.tight = tight; Perf.changed(); } init => { Perf.tight = tight; }
+    if Perf.state == 0 : VerticalLayout {
+        Views { tight: root.tight; }
+        if Perf.measured : Meta { tight: root.tight; }
+        if Perf.measured : VerticalLayout { vertical-stretch: 0; for n in Perf.notes : Warned { text: n; } }
+        Report { vertical-stretch: 1; } }
+    if Perf.state == 1 : Choice { }
+    if Perf.state == 2 : Empty { title: Tr.t("perf.unreadable"); text: Perf.error; error: true; }
+    if Perf.state > 2 : Empty { title: Perf.state == 4 ? Tr.t("perf.waiting.title") : Tr.t("perf.none.title"); text: Perf.state == 4 ? Tr.t("perf.waiting.text") : Tr.t("perf.none.text"); }
+}

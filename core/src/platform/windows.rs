@@ -55,17 +55,55 @@ pub(crate) fn log_number(root: HKEY, key: &str, value: &str) -> Option<u32> {
     (r == ERROR_SUCCESS).then_some(n)
 }
 
+pub(super) fn local_time(seconds: i64) -> Option<[u16; 6]> {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    let t = u64::try_from(seconds + 11_644_473_600).ok()? * 10_000_000;
+    let file = FILETIME {
+        dwLowDateTime: t as u32,
+        dwHighDateTime: (t >> 32) as u32,
+    };
+    // SAFETY: plain structures of numbers, for which zero is a value.
+    let (mut utc, mut here): (SYSTEMTIME, SYSTEMTIME) =
+        unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+    // SAFETY: the pointers are to locals that outlive the calls; null = this computer's time zone.
+    let ok = unsafe {
+        FileTimeToSystemTime(&raw const file, &raw mut utc) != 0
+            && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &raw const utc, &raw mut here) != 0
+    };
+    ok.then_some([
+        here.wYear,
+        here.wMonth,
+        here.wDay,
+        here.wHour,
+        here.wMinute,
+        here.wSecond,
+    ])
+}
+
+pub(super) fn speaks_spanish() -> bool {
+    use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
+    // SAFETY: no arguments; it only reads a setting.
+    let language = unsafe { GetUserDefaultUILanguage() };
+    const LANG_SPANISH: u16 = 0x0a;
+    language & 0x3ff == LANG_SPANISH
+}
+
 pub(super) fn show_window(title: &str) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
     };
-    let (class, title) = (width("Tauri Window"), width(title));
+    let title = width(title);
+    let classes = [width("Tauri Window"), width("Window Class")];
     // SAFETY: NUL-terminated texts that live during the call; the window handle is only passed back.
     unsafe {
-        let w = FindWindowW(class.as_ptr(), title.as_ptr());
-        if w.is_null() {
+        let found = classes
+            .iter()
+            .map(|class| FindWindowW(class.as_ptr(), title.as_ptr()))
+            .find(|w| !w.is_null());
+        let Some(w) = found else {
             return false;
-        }
+        };
         if IsIconic(w) != 0 {
             ShowWindow(w, SW_RESTORE);
         }
@@ -331,4 +369,186 @@ pub fn free_space(folder: &Path) -> Option<u64> {
         )
     };
     (ok != 0).then_some(free)
+}
+
+pub(crate) fn open_address(url: &str) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let (verb, url) = (width("open"), width(url));
+    let none = std::ptr::null();
+    // SAFETY: both texts end in 0 and outlive the call; the rest is optional.
+    let r = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            url.as_ptr(),
+            none,
+            none,
+            SW_SHOWNORMAL,
+        )
+    };
+    if r as usize > 32 {
+        Ok(())
+    } else {
+        Err(format!("Windows no pudo abrir el enlace ({})", r as usize))
+    }
+}
+
+pub(crate) fn animations() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+    let mut on: i32 = 1;
+    // SAFETY: this query writes one BOOL where it is told, and `on` outlives the call.
+    unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+    on != 0
+}
+
+pub(crate) fn can_download() -> bool {
+    true
+}
+
+pub(crate) fn pick_file(title: &str, endings: &[&str]) -> Result<Option<PathBuf>, String> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OPENFILENAMEW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let globs: Vec<String> = endings.iter().map(|e| format!("*.{e}")).collect();
+    let filter = width(&format!("{0}\0{1}\0", globs.join(", "), globs.join(";")));
+    let title = width(title);
+    let mut path = vec![0u16; 32_768];
+    let mut ask = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        // SAFETY: it only asks which window is in front, this one: the user has just clicked on it.
+        hwndOwner: unsafe { GetForegroundWindow() },
+        lpstrFilter: filter.as_ptr(),
+        lpstrFile: path.as_mut_ptr(),
+        nMaxFile: path.len() as u32,
+        lpstrTitle: title.as_ptr(),
+        Flags: OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    // SAFETY: the structure and its texts live through the call, and `nMaxFile` is the size of `path`.
+    if unsafe { GetOpenFileNameW(&mut ask) } == 0 {
+        return Ok(None);
+    }
+    let end = path.iter().position(|c| *c == 0).unwrap_or(path.len());
+    Ok(Some(PathBuf::from(String::from_utf16_lossy(&path[..end]))))
+}
+
+struct Http(*mut core::ffi::c_void);
+
+impl Drop for Http {
+    fn drop(&mut self) {
+        // SAFETY: a handle of WinHTTP that nobody else closes.
+        unsafe { windows_sys::Win32::Networking::WinHttp::WinHttpCloseHandle(self.0) };
+    }
+}
+
+pub(crate) fn https_get(
+    url: &str,
+    most: usize,
+    mut progress: Option<super::Progress>,
+) -> Result<Vec<u8>, String> {
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Networking::WinHttp::*;
+    let rest = url.trim_start_matches("https://");
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let failed = |what: &str| {
+        let code = std::io::Error::last_os_error().raw_os_error();
+        format!("{what} ({})", code.unwrap_or_default())
+    };
+    let open = |h: *mut core::ffi::c_void, what: &str| {
+        if h.is_null() {
+            Err(failed(what))
+        } else {
+            Ok(Http(h))
+        }
+    };
+    let path = if path.is_empty() { "/" } else { path };
+    let (agent, host, path, get) = (
+        width("PZModManager"),
+        width(host),
+        width(path),
+        width("GET"),
+    );
+    // SAFETY: every text ends in 0 and every buffer lives through its call, with its size; the
+    // handles are checked before they are used and closed by `Http`, the inner ones first.
+    unsafe {
+        let session = open(
+            WinHttpOpen(
+                agent.as_ptr(),
+                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                null(),
+                null(),
+                0,
+            ),
+            "WinHttpOpen",
+        )?;
+        let silence = if progress.is_some() { 60_000 } else { 15_000 };
+        WinHttpSetTimeouts(session.0, 10_000, 10_000, 15_000, silence);
+        let server = open(
+            WinHttpConnect(session.0, host.as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0),
+            "WinHttpConnect",
+        )?;
+        let request = open(
+            WinHttpOpenRequest(
+                server.0,
+                get.as_ptr(),
+                path.as_ptr(),
+                null(),
+                null(),
+                null(),
+                WINHTTP_FLAG_SECURE,
+            ),
+            "WinHttpOpenRequest",
+        )?;
+        if WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0) == 0
+            || WinHttpReceiveResponse(request.0, null_mut()) == 0
+        {
+            return Err(failed("el servidor no responde"));
+        }
+        let (mut status, mut size) = (0u32, 4u32);
+        WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            null(),
+            (&raw mut status).cast(),
+            &mut size,
+            null_mut(),
+        );
+        if status != 200 {
+            return Err(format!("HTTP {status}"));
+        }
+        let (mut total, mut size) = (0u32, 4u32);
+        let sized = WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+            null(),
+            (&raw mut total).cast(),
+            &mut size,
+            null_mut(),
+        ) != 0;
+        let total = sized.then_some(u64::from(total));
+        let (mut out, mut buf) = (Vec::new(), vec![0u8; 1 << 16]);
+        loop {
+            let mut n = 0u32;
+            if WinHttpReadData(request.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut n) == 0 {
+                return Err(failed("descarga cortada"));
+            }
+            if n == 0 {
+                return match total {
+                    Some(t) if t != out.len() as u64 => Err("descarga cortada".into()),
+                    _ => Ok(out),
+                };
+            }
+            out.extend_from_slice(&buf[..n as usize]);
+            if out.len() > most {
+                return Err(format!("pasa de {most} bytes"));
+            }
+            if let Some(p) = progress.as_mut() {
+                p(out.len() as u64, total);
+            }
+        }
+    }
 }

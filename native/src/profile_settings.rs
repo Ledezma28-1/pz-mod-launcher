@@ -1,0 +1,172 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use pzmm_app::ProfileSettings;
+use pzmm_core::meter::{MeterKind, Unavailable};
+use slint::ComponentHandle;
+
+use crate::order::list;
+use crate::profile::{self, Did};
+use crate::settings::{POLICIES, ZB_USES};
+use crate::state::{State, attempt, state};
+use crate::{ProfileDraft, ProfileForm, shell};
+
+thread_local! {
+    static OF: RefCell<Option<String>> = const { RefCell::new(None) };
+    static METERS: RefCell<Vec<(MeterKind, bool)>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn meter_name(k: MeterKind) -> &'static str {
+    match k {
+        MeterKind::Lua => "lua",
+        MeterKind::ZbStable => "zb-estable",
+        MeterKind::ZbBeta => "zb-beta",
+    }
+}
+
+pub fn show(s: &Rc<State>, entered: bool) {
+    let Some(v) = s.view() else { return };
+    if !entered && OF.with_borrow(|o| o.as_ref() == Some(&v.id)) {
+        return;
+    }
+    OF.set(Some(v.id.clone()));
+    let ui = s.ui.global::<ProfileForm>();
+    let x = &v.settings;
+    let mut names = vec![s.t("settings.meter_off")];
+    let mut meters = Vec::new();
+    for o in &x.meter_options {
+        let mut name = s.t(&format!("settings.meter.{}", meter_name(o.kind)));
+        if let Some(why) = &o.unavailable {
+            let (key, installed) = match why {
+                Unavailable::NoZombieBuddy => ("no_zombie_buddy", ""),
+                Unavailable::OtherChannel { installed } => ("other_channel", installed.as_str()),
+                Unavailable::PolicyDenyNew => ("policy_deny_new", ""),
+            };
+            name += &format!(
+                " · {}",
+                s.fill(&format!("settings.meter_why.{key}"), &[("v", installed)])
+            );
+        }
+        names.push(name);
+        meters.push((o.kind, o.unavailable.is_none()));
+    }
+    let at = |all: &[&str], x: &str| all.iter().position(|y| *y == x).unwrap_or(0) as i32;
+    ui.set_meters(list(names.into_iter().map(Into::into).collect()));
+    let meter = x
+        .meter
+        .and_then(|k| meters.iter().position(|(m, _)| *m == k))
+        .map_or(0, |i| i + 1);
+    ui.set_draft(ProfileDraft {
+        name: v.name.as_str().into(),
+        xmx: x.xmx.as_str().into(),
+        extra: x.game_extra.as_str().into(),
+        zb: at(&ZB_USES, &x.use_zb),
+        policy: at(&POLICIES, &x.policy),
+        meter: meter as i32,
+        memory: x.meter_memory,
+        probe: x.probe,
+    });
+    METERS.set(meters);
+    ui.set_java_meter(x.meter.is_some_and(MeterKind::is_java));
+    ui.set_delete_ask(s.fill("profile.delete_confirm", &[("n", &v.name)]).into());
+}
+
+fn save(s: &Rc<State>) {
+    let Some(v) = s.view() else { return };
+    let d = s.ui.global::<ProfileForm>().get_draft();
+    let meter = (d.meter as usize)
+        .checked_sub(1)
+        .and_then(|i| METERS.with_borrow(|m| m.get(i).map(|x| x.0)));
+    let settings = ProfileSettings {
+        xmx: d.xmx.into(),
+        game_extra: d.extra.into(),
+        policy: POLICIES[d.policy as usize].into(),
+        use_zb: ZB_USES[d.zb as usize].into(),
+        probe: d.probe,
+        meter,
+        meter_memory: d.memory,
+        meter_options: Vec::new(),
+    };
+    let name = d.name.trim().to_string();
+    let new = (!name.is_empty() && name != v.name).then_some(name);
+    profile::run(
+        s,
+        None,
+        move |x, id| {
+            x.profile_settings(id.into(), settings)?;
+            if let Some(name) = new {
+                x.rename(id.into(), name)?;
+            }
+            Ok(Did::default())
+        },
+        |s, ok| {
+            if !ok {
+                return;
+            }
+            if let Some(v) = s.view() {
+                if let Some(p) = s.profiles.borrow_mut().iter_mut().find(|p| p.id == v.id) {
+                    p.name.clone_from(&v.name);
+                }
+                shell::show_profiles(s);
+            }
+            show(s, true);
+            s.ui.global::<ProfileForm>().set_saved(true);
+            slint::Timer::single_shot(Duration::from_secs(2), || {
+                if let Some(s) = state() {
+                    s.ui.global::<ProfileForm>().set_saved(false);
+                }
+            });
+        },
+    );
+}
+
+pub fn connect(s: &Rc<State>) {
+    let ui = s.ui.global::<ProfileForm>();
+    ui.on_save(|| {
+        if let Some(s) = state() {
+            save(&s);
+        }
+    });
+    ui.on_pick_meter(|i| {
+        let Some(s) = state() else { return };
+        let ui = s.ui.global::<ProfileForm>();
+        let picked = (i as usize)
+            .checked_sub(1)
+            .and_then(|i| METERS.with_borrow(|m| m.get(i).copied()));
+        let mut d = ui.get_draft();
+        if picked.is_none_or(|(_, can)| can) {
+            d.meter = i;
+            ui.set_draft(d);
+            ui.set_java_meter(picked.is_some_and(|(k, _)| k.is_java()));
+        }
+    });
+    ui.on_duplicate(|| {
+        if let Some(s) = state()
+            && let Some(v) = s.view()
+        {
+            let (id, name) = (v.id.clone(), s.fill("profile.copy_of", &[("n", &v.name)]));
+            attempt(
+                move |x| x.duplicate(id, name),
+                |s, p| {
+                    s.notify(s.fill("profile.duplicated", &[("n", &p.name)]));
+                    shell::load_profiles(s, Some(p.id));
+                },
+            );
+        }
+    });
+    ui.on_delete(|| {
+        if let Some(s) = state()
+            && let Some(v) = s.view()
+        {
+            let id = v.id.clone();
+            attempt(
+                move |x| x.delete(id),
+                |s, ()| {
+                    profile::close(s);
+                    shell::load_profiles(s, None);
+                },
+            );
+        }
+    });
+}

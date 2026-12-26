@@ -1,0 +1,144 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Spinner, Mid, Left, Plate, Line, Btn, Press, Ring, Ask, Tips, Win, Keyed } from "base.slint";
+import { Shell } from "shell.slint";
+
+export enum Tab { order, conflicts, maps, export, sandbox, console, performance, settings }
+export enum Run { idle, copying, starting, playing }
+
+export global Profile {
+    in property <bool> any; in property <bool> ready; in property <string> error; in property <string> stage; in property <float> progress;
+    in property <string> name; in property <string> active; in property <string> of; in property <string> blocked; in property <string> warned; in property <string> problems-tip;
+    in property <int> rows; in property <int> blocks; in property <int> warnings; in property <int> infos;
+    in property <int> console-errors; in property <string> console-tip; in property <string> end-title; in property <string> end-lines;
+    in-out property <Tab> tab; in property <bool> taken; in-out property <bool> show-detail; in-out property <bool> narrow;
+    in property <Run> run; in property <string> run-text; in property <bool> in-game; in property <bool> can-stop; in property <bool> stopping; in property <bool> open-game;
+    callback entered();
+    callback reload(); callback sort(); callback play(); callback stop(); callback cancel-trial(); callback first(bool);
+    out property <bool> has-panel: ready && error == "" && rows > 0 && (tab == Tab.order || tab == Tab.conflicts || tab == Tab.performance);
+}
+
+component Count inherits Press {
+    in property <image> icon; in property <string> text; in property <color> tone;
+    width: 19px + label.natural; height: 18.125px; name: text; horizontal-stretch: 0;
+    Icon { x: 0; y: (root.height - 14px) / 2; source: root.icon; tint: root.tone; }
+    label := Ink { x: 19px; y: 0; width: self.natural; text: root.text; num: true; size: 12.5px; weight: 500; tone: root.tone; }
+    if root.hover : Rectangle { x: 19px; y: label.base + 3px; width: label.natural; height: 1px; background: root.tone; }
+    if root.ring : Ring { }
+}
+
+component TabButton inherits Rectangle {
+    in property <string> text; in property <string> long; in property <bool> on; in property <string> badge; in property <bool> red; in property <string> tip;
+    in property <int> room; in property <bool> ring;
+    callback picked();
+    property <length> pad: room == 2 ? 3px : room == 1 ? 8px : 12px;
+    horizontal-stretch: 0; width: 2 * pad + label.natural + (badge != "" ? 6px + pill.width : 0px); height: 32px;
+    accessible-role: tab; accessible-label: long; accessible-item-selected: on; accessible-action-default => { root.picked(); }
+    label := Ink { x: root.pad; y: (parent.height - self.height) / 2; width: self.natural; text: root.text; size: root.room == 2 ? 11.5px : 12.5px; weight: 500; tone: root.on || ta.has-hover ? Theme.c.shell_ink : Theme.c.shell_ink_2; }
+    pill := Rectangle { visible: root.badge != ""; x: root.pad + label.natural + 6px; y: (parent.height - 17px) / 2; width: number.natural + 12px; height: 17px;
+        Plate { at: parent.absolute-position; w: parent.width; h: 17px; border-radius: 8.5px; background: root.red ? Theme.c.shell_danger.with-alpha(0.22) : Theme.c.shell_3; }
+        number := Ink { x: 6px; width: self.natural; text: root.badge; num: true; size: 11.5px; weight: 500; lh: 17px; tone: root.red ? Theme.c.shell_danger : Theme.c.shell_ink_2; } }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.picked(); }
+        changed has-hover => { if (root.tip != "") { if (self.has-hover) { Tips.over(root.tip, root.absolute-position.x + self.mouse-x, root.absolute-position.y + self.mouse-y); } else { Tips.out(root.tip); } } } }
+    if root.ring : Ring { radius: 0px; }
+}
+
+component Tabs inherits Rectangle {
+    height: 32px; clip: true;
+    property <int> room: self.width <= 664px ? 2 : self.width <= 730px ? 1 : 0;
+    property <int> at: Profile.tab == Tab.order ? 0 : Profile.tab == Tab.conflicts ? 1 : Profile.tab == Tab.maps ? 2 : Profile.tab == Tab.export ? 3 : Profile.tab == Tab.sandbox ? 4 : Profile.tab == Tab.console ? 5 : Profile.tab == Tab.performance ? 6 : 7;
+    property <[Tab]> all: [Tab.order, Tab.conflicts, Tab.maps, Tab.export, Tab.sandbox, Tab.console, Tab.performance, Tab.settings];
+    property <bool> ring;
+    function go(i: int) { Profile.tab = all[i]; }
+    accessible-role: tab-list; accessible-label: Tr.t("profile.tabs");
+    property <length> line-x; property <length> line-w;
+    animate line-x, line-w { duration: Theme.dur; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    FocusScope { focus-on-click: false;
+        focus-gained(why) => { root.ring = Keyed.ring(why); } focus-lost => { root.ring = false; }
+        key-pressed(e) => {
+            if (e.text == Key.RightArrow) { go(mod(root.at + 1, 8)); return accept; } if (e.text == Key.LeftArrow) { go(mod(root.at + 7, 8)); return accept; }
+            if (e.text == Key.Home) { go(0); return accept; } if (e.text == Key.End) { go(7); return accept; }
+            reject
+        } }
+    view := Flickable { width: root.width; height: 32px; interactive: false; content-width: max(row.preferred-width, root.width); content-height: 32px;
+        row := HorizontalLayout { x: 0; width: self.preferred-width; height: 32px; spacing: root.room == 2 ? 3px : 2px;
+            for k[i] in ["order", "conflicts", "maps", "export", "sandbox", "console", "performance", "settings"] : tab := TabButton {
+                on: i == root.at; room: root.room; ring: root.ring && i == root.at;
+                long: Tr.t("profile.tab." + k); text: i == 0 || i == 7 ? Tr.t("profile.tab." + k + "_short") : self.long;
+                badge: i == 1 && Profile.blocks + Profile.warnings > 0 ? Profile.blocks + Profile.warnings : i == 5 && Profile.console-errors > 0 ? Profile.console-errors : ""; red: i == 5 || Profile.blocks > 0; tip: i == 5 && self.badge != "" ? Profile.console-tip : i == 1 && self.badge != "" ? Profile.problems-tip : i == 0 || i == 7 ? self.long : "";
+                picked => { root.go(i); }
+                property <length> from: self.x; property <length> room-taken: self.width; property <bool> here: self.on;
+                function follow() { if (here) { root.line-x = from; root.line-w = room-taken; } }
+                changed from => { follow(); } changed room-taken => { follow(); } changed here => { follow(); } init => { follow(); }
+            } }
+        Plate { at: { x: view.absolute-position.x + view.content-x + root.line-x, y: view.absolute-position.y + 30px }; x: root.line-x; y: 30px; w: round(root.line-w / 1px) * 1px; h: 2px; background: Theme.c.shell_accent; } }
+    if view.content-width + view.content-x > root.width + 1px : Rectangle { x: root.width - 32px; width: 32px; background: @linear-gradient(90deg, Theme.c.shell.transparentize(1) 0%, Theme.c.shell 100%); }
+}
+
+component Running inherits Rectangle {
+    height: 32px; horizontal-stretch: 0; vertical-stretch: 0; width: 18px + (spins ? 23px : 0px) + label.width;
+    property <bool> spins: Profile.run != Run.playing;
+    accessible-role: AccessibleRole.text; accessible-label: Profile.run-text;
+    Plate { at: root.absolute-position; w: root.width; h: 32px; border-width: Theme.hair; border-radius: 4px; border-color: Theme.c.shell_accent; }
+    if spins : Spinner { x: 12px + Theme.hair; y: 8.5px; tint: Theme.c.shell_accent; }
+    label := Ink { x: 12px + Theme.hair + (root.spins ? 23px : 0px); y: (parent.height - self.height) / 2; width: min(self.natural, 300px); text: Profile.run-text; num: true; size: 12.5px; weight: 500; tone: Theme.c.shell_accent; }
+}
+
+export component Stop inherits Rectangle {
+    in property <bool> frame: true;
+    width: button.preferred-width; height: 28px; horizontal-stretch: 0; vertical-stretch: 0;
+    question := Ask { width: root.width; height: 28px; text: Tr.t("session.close_confirm"); yes: Tr.t("session.close"); accepted => { Profile.stop(); }
+        button := Btn { frame: root.frame; width: root.width; icon: @image-url("icons/square-2.svg"); icon-size: 13px; ink: root.frame ? Theme.c.shell_danger : Theme.c.danger; line: root.frame ? Theme.c.shell_danger.mix(Theme.shell-line-strong, 45%) : Theme.c.danger.mix(Theme.c.line_strong, 45%);
+            text: Profile.in-game ? Tr.t("session.close") : Tr.t("session.stop"); tip: Profile.in-game ? Tr.t("session.close_help") : Tr.t("session.stop_help"); enabled: !Profile.stopping && Profile.can-stop;
+            clicked => { if (Profile.in-game) { question.ask(); } else { Profile.stop(); } } } }
+}
+
+export component Header inherits Rectangle {
+    height: 12px + name.height + 3px + 18.125px + 10px + 32px + Theme.hair; background: Theme.c.shell;
+    name := T { x: 16px; y: 12px; width: min(self.natural, root.width - 48px - actions.preferred-width); text: Profile.name; size: 24px; weight: 600; lh: floor(28.8 * 64px / 1phx) / 64 * 1phx; tone: Theme.c.shell_ink; accessible-role: AccessibleRole.text; }
+    HorizontalLayout { x: 16px; y: name.y + name.height + 3px; height: 18.125px; width: self.preferred-width; spacing: 14px;
+        HorizontalLayout { T { text: Profile.active + " "; num: true; size: 12.5px; tone: Theme.c.shell_ink_2; } T { text: Profile.of; num: true; size: 12.5px; tone: Theme.c.shell_ink_2; } }
+        if Profile.blocked != "" : Count { icon: @image-url("icons/circle-x-2.svg"); text: Profile.blocked; tone: Theme.c.shell_danger; clicked => { Profile.tab = Tab.conflicts; } }
+        if Profile.warned != "" : Count { icon: @image-url("icons/triangle-alert-2.svg"); text: Profile.warned; tone: Theme.c.shell_warn; clicked => { Profile.tab = Tab.conflicts; } }
+        if Profile.blocked == "" && Profile.warned == "" : HorizontalLayout { spacing: 5px; Mid { Icon { source: @image-url("icons/check-2.svg"); tint: Theme.c.shell_ok; } } T { text: Tr.t("profile.all_fine"); size: 12.5px; weight: 500; tone: Theme.c.shell_ok; } } }
+    actions := HorizontalLayout { x: root.width - 16px - self.width; y: 12px; width: self.preferred-width; height: Profile.run == Run.idle ? 40px : 32px; spacing: 8px;
+        if Profile.narrow && Profile.has-panel : Mid { Btn { frame: true; icon: @image-url("icons/panel-right-1_75.svg"); icon-size: 15px; text: Tr.t("detail.title"); clicked => { Profile.show-detail = !Profile.show-detail; } } }
+        Mid { Btn { frame: true; icon: @image-url("icons/arrow-up-down-1_75.svg"); icon-size: 15px; text: Tr.t("profile.sort"); enabled: !Profile.taken && Profile.rows > 0; clicked => { Profile.sort(); } } }
+        if Profile.run == Run.idle : Btn { primary: true; height: 40px; pad: 20px; size: 15px; weight: 600; icon: @image-url("icons/play-2.svg"); icon-size: 16px; text: Tr.t("profile.play"); clicked => { Profile.play(); } }
+        if Profile.run != Run.idle : Running { }
+        if Profile.run == Run.copying : Mid { Btn { frame: true; text: Tr.t("common.cancel"); clicked => { Profile.cancel-trial(); } } }
+        if Profile.run == Run.starting || Profile.run == Run.playing : Mid { Stop { } } }
+    Tabs { x: 16px; y: root.height - Theme.hair - 32px; width: root.width - 32px; }
+    Line { x: 0; y: root.height - self.height; width: root.width; tone: Theme.c.shell_line; }
+}
+
+export component Empty inherits Rectangle {
+    in property <string> title; in property <string> text; in property <bool> error;
+    ch := Ink { visible: false; width: 0px; height: 0px; text: "0000000000000000000000000000000000000000000000000000000000000000"; }
+    VerticalLayout { width: min(ch.natural, root.width); x: (root.width - self.width) / 2; y: Win.height * 0.12; padding-left: 24px; padding-right: 24px; alignment: start;
+        HorizontalLayout { alignment: start; spacing: 5px;
+            if root.error : Rectangle { width: 20px; Icon { y: 3.05px; size: 20px; source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; } }
+            T { text: root.title; size: 19px; weight: 600; tone: root.error ? Theme.c.danger : Theme.c.ink; } }
+        Rectangle { height: 8px; vertical-stretch: 0; }
+        if root.text != "" : T { text: root.text; lh: 20.15px; wrap: true; tone: Theme.c.ink_2; }
+        Rectangle { height: 18px; vertical-stretch: 0; }
+        HorizontalLayout { alignment: start; spacing: 8px; @children } }
+}
+
+export component RowsShape inherits Rectangle { height: 28px + 12 * 30px + 2 * Theme.hair; border-width: Theme.hair; border-color: Theme.c.line; background: Theme.c.surface;
+    Rectangle { x: Theme.hair; y: Theme.hair; width: parent.width - 2 * Theme.hair; height: 28px; background: Theme.c.surface_2; Line { x: 0; y: 27px; width: parent.width; } }
+    for w[i] in [72, 58, 81, 64, 77, 52, 69, 83, 60, 74, 56, 79] : Rectangle { x: Theme.hair; y: Theme.hair + 28px + i * 30px; width: parent.width - 2 * Theme.hair; height: 30px;
+        property <length> name: self.width - 282px;
+        Rectangle { x: 30px; y: 7.5px; width: 14px; height: 14px; border-radius: 4px; background: Theme.c.surface_3; }
+        Rectangle { x: 58px; y: 10px; width: 16px; height: 9px; border-radius: 4px; background: Theme.c.surface_3; }
+        Rectangle { x: 102px; y: 10px; width: min(w * 3px, name * 0.9); height: 9px; border-radius: 4px; background: Theme.c.surface_3; }
+        Rectangle { x: 102px + name; y: 10px; width: 34px; height: 9px; border-radius: 4px; background: Theme.c.surface_3; }
+        Rectangle { x: 190px + name; y: 10px; width: 40px; height: 9px; border-radius: 4px; background: Theme.c.surface_3; }
+        Line { x: 0; y: 29px; width: parent.width; tone: Theme.c.line.with-alpha(0.55); } } }
+
+export component Reading inherits Rectangle {
+    property <bool> staged: Profile.stage != ""; property <length> wide: min(520px, root.width - 32px);
+    T { x: 16px; y: 22px; width: root.wide; text: Tr.t("profile.loading"); tone: Theme.c.ink_2; }
+    if root.staged : Rectangle { x: 16px; y: 54.85px; width: root.wide; height: 4px; border-radius: 2px; background: Theme.c.surface_3; clip: true; Rectangle { x: 0; width: parent.width * Profile.progress; background: Theme.c.accent; animate width { duration: Theme.dur; } } }
+    if root.staged : T { x: 16px; y: 66.85px; width: root.wide; text: Profile.stage; size: 11.5px; num: true; tone: Theme.c.ink_3; }
+    RowsShape { x: 16px; y: root.staged ? 101.52px : 58.85px; width: root.width - 32px; }
+}

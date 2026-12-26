@@ -1,0 +1,144 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Press, Ring, Check, Scroll, Flow, Rich, Word, Ask, Tips } from "base.slint";
+import { Profile, Tab } from "profile.slint";
+
+export struct BlockLine { words: Rich, tip: string, select: string, to-conflicts: bool, fix: string, fix-tip: string }
+export struct SaveRow { dir: string, name: string, meta: string, missing: string, tip: string, on: bool }
+export struct ProposalRow { kind: int, name: string, places: string, reason: string, tip: string, down: bool, first: bool, last: bool }
+
+export global Notices {
+    in property <bool> game; in property <Rich> game-text; in property <string> game-ids; in property <string> game-tip; in property <bool> game-emptied;
+    callback take-game-list(); callback discard-game-list();
+    in property <bool> server; in property <Rich> server-text; in property <bool> server-missing; in property <bool> preparing; in property <bool> subscribing; in property <string> ask; in property <bool> ask-blocked; in-out property <int> asks;
+    callback prepare-server(); callback subscribe-server(); callback forget-server();
+    in property <bool> saves; in property <Rich> saves-text; in property <[SaveRow]> save-rows; in property <string> saves-note; in property <int> saves-picked;
+    callback toggle-save(string); callback add-to-saves(); callback ignore-saves();
+    in property <string> blocks-title; in property <string> names; in property <[BlockLine]> lines; in-out property <string> open-in;
+    callback toggle-blocks(); callback fix(int); callback choose(string);
+    in property <bool> proposal; in property <string> proposal-title; in property <string> proposal-help; in property <int> moves; in property <[ProposalRow]> cycles; in property <[ProposalRow]> proposal-rows;
+    callback apply-order(); callback discard-order();
+}
+
+component Notice inherits Rectangle {
+    in property <color> line: Theme.c.warn.mix(Theme.c.line, 45%); in property <color> fill: Theme.c.warn_soft;
+    Plate { at: root.absolute-position; w: root.width; h: root.height; border-width: Theme.hair; border-radius: 4px; border-color: root.line; background: root.fill; }
+}
+
+component Hint inherits TouchArea {
+    in property <string> tip;
+    changed has-hover => { if (self.has-hover) { Tips.over(root.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(root.tip); } }
+}
+
+component GameList inherits Notice {
+    property <length> room: self.width - 22px - 23px - 8px - buttons.preferred-width; property <length> text-h: text.height + (Notices.game-ids != "" ? ids.height : 0px);
+    height: 14px + 2 * Theme.hair + max(28px, text-h); accessible-role: groupbox; accessible-label: Tr.t("gamelist.title");
+    Icon { x: 10px + Theme.hair; y: (root.height - 15px) / 2; size: 15px; source: @image-url("icons/list-restart-2.svg"); tint: Theme.c.warn; }
+    text := Flow { x: 33px + Theme.hair; y: (root.height - root.text-h) / 2; width: root.room; rich: Notices.game-text; }
+    ids := T { visible: Notices.game-ids != ""; x: text.x; y: text.y + text.height; width: root.room; text: Notices.game-ids; size: 12.5px; mono: true; tone: Theme.c.ink_2; Hint { tip: Notices.game-tip; } }
+    buttons := HorizontalLayout { x: root.width - 10px - Theme.hair - self.width; y: (root.height - 28px) / 2; width: self.preferred-width; height: 28px; spacing: 4px;
+        if !Notices.game-emptied : Btn { text: Tr.t("gamelist.take"); enabled: !Profile.taken; clicked => { Notices.take-game-list(); } }
+        Btn { subtle: true; text: Tr.t("gamelist.discard"); tip: Tr.t("gamelist.discard_help"); enabled: !Profile.taken; clicked => { Notices.discard-game-list(); } } }
+}
+
+component ServerItems inherits Notice {
+    property <length> room: self.width - 22px - 23px - 8px - buttons.preferred-width;
+    height: 14px + 2 * Theme.hair + max(28px, text.height); accessible-role: groupbox; accessible-label: Tr.t("srvitems.title");
+    Icon { x: 10px + Theme.hair; y: (root.height - 15px) / 2; size: 15px; source: @image-url("icons/download-2.svg"); tint: Theme.c.warn; }
+    text := Flow { x: 33px + Theme.hair; y: (root.height - self.height) / 2; width: root.room; rich: Notices.server-text; }
+    buttons := HorizontalLayout { x: root.width - 10px - Theme.hair - self.width; y: (root.height - 28px) / 2; width: self.preferred-width; height: 28px; spacing: 4px;
+        if Notices.server-missing : question := Ask { width: go.preferred-width; height: 28px; text: Notices.ask; yes: Tr.t("ws.subscribe"); danger: false; blocked: Notices.ask-blocked; accepted => { Notices.subscribe-server(); }
+            property <int> asked: Notices.asks; changed asked => { self.ask(); }
+            go := Btn { width: self.preferred-width; text: Tr.t("srvitems.subscribe"); enabled: !Notices.preparing && !Notices.subscribing; clicked => { Notices.prepare-server(); } } }
+        Btn { subtle: true; text: Tr.t("srvitems.dismiss"); tip: Tr.t("srvitems.dismiss_help"); enabled: !Notices.subscribing; clicked => { Notices.forget-server(); } } }
+}
+
+component SaveName inherits Check { in property <SaveRow> g; text: g.name; on: g.on; gap: 6px; toggled => { Notices.toggle-save(g.dir); } }
+
+component Saves inherits Notice {
+    property <bool> open;
+    property <length> room: self.width - 22px - 23px - 8px - buttons.preferred-width; property <length> head: max(28px, text.height);
+    property <length> list-h: open ? 10px + Notices.save-rows.length * 24px : 0px;
+    height: 14px + 2 * Theme.hair + head + list-h + (Notices.saves-note != "" ? 6px + note.height : 0px); accessible-role: groupbox; accessible-label: Tr.t("saves.title");
+    Icon { x: 10px + Theme.hair; y: 7px + Theme.hair + (root.head - 15px) / 2; size: 15px; source: @image-url("icons/save-2.svg"); tint: Theme.c.warn; }
+    text := Flow { x: 33px + Theme.hair; y: 7px + Theme.hair + (root.head - self.height) / 2; width: root.room; rich: Notices.saves-text; }
+    buttons := HorizontalLayout { x: root.width - 10px - Theme.hair - self.width; y: 7px + Theme.hair + (root.head - 28px) / 2; width: self.preferred-width; height: 28px; spacing: 6px;
+        Btn { subtle: true; icon: root.open ? @image-url("icons/chevron-down-2.svg") : @image-url("icons/chevron-right-2.svg"); text: Tr.t("saves.choose"); accessible-expandable: true; accessible-expanded: root.open; clicked => { root.open = !root.open; } }
+        Btn { text: Tr.t("saves.add"); tip: Tr.t("saves.add_help"); enabled: !Profile.taken && Notices.saves-picked > 0; clicked => { Notices.add-to-saves(); } }
+        Btn { subtle: true; text: Tr.t("saves.ignore"); tip: Tr.t("saves.ignore_help"); enabled: !Profile.taken && Notices.saves-picked > 0; clicked => { Notices.ignore-saves(); } } }
+    if root.open : Rectangle { x: 33px + Theme.hair; y: 7px + Theme.hair + root.head + 8px; width: root.width - 43px - 2 * Theme.hair; height: Notices.save-rows.length * 24px;
+        for g[i] in Notices.save-rows : HorizontalLayout { x: 0; y: i * 24px; width: parent.width; height: 24px; spacing: 12px;
+            HorizontalLayout { horizontal-stretch: 0; spacing: 6px; Mid { SaveName { g: g; } } Mid { T { text: g.meta; size: 11.5px; tone: Theme.c.ink_2; } } }
+            Mid { horizontal-stretch: 1; missing := T { text: g.missing; size: 11.5px; mono: true; tone: Theme.c.ink_2; Hint { tip: g.tip; } } } } }
+    note := T { visible: Notices.saves-note != ""; x: 33px + Theme.hair; y: 7px + Theme.hair + root.head + root.list-h + 6px; width: root.width - 43px - 2 * Theme.hair; text: Notices.saves-note; size: 11.5px; wrap: true; tone: Theme.c.ink_2; }
+}
+
+component Lines inherits VerticalLayout {
+    spacing: 4px;
+    for l[i] in Notices.lines : HorizontalLayout { spacing: 12px;
+        cause := Press { horizontal-stretch: 1; min-width: 0px; height: max(l.fix != "" ? 24px : 0px, 3px + words.height); name: l.words.plain; tip: l.tip; clicked => { Notices.choose(l.to-conflicts ? "" : l.select); }
+            words := Flow { x: 0; y: 3px; width: cause.width; rich: l.words; dim: Theme.c.ink_2; lines: 2; accessible-role: none; } if cause.ring : Ring { } }
+        fixes := VerticalLayout { alignment: start; horizontal-stretch: 0; width: l.fix != "" ? self.preferred-width : 0px; if l.fix != "" : Btn { height: 24px; text: l.fix; tip: l.fix-tip; enabled: !Profile.taken; clicked => { Notices.fix(i); } } } }
+}
+
+component Blocks inherits Notice {
+    property <bool> open: Notices.open-in != "";
+    line: Theme.c.danger.mix(Theme.c.line, 45%); fill: Theme.c.danger_soft;
+    property <length> top: 14px + title.height; property <float> shown: open ? 1 : 0;
+    animate shown { duration: Theme.dur; easing: cubic-bezier(0.215, 0.61, 0.355, 1); }
+    height: 2 * Theme.hair + top + (rows.preferred-height + 8px) * shown; accessible-role: groupbox; accessible-label: Notices.blocks-title;
+    head := Press { x: Theme.hair; y: Theme.hair; width: see.x - 1px; height: root.top; name: Notices.blocks-title; accessible-expandable: true; accessible-expanded: root.open; clicked => { Notices.toggle-blocks(); }
+        Icon { x: 10px; y: (root.top - 15px) / 2; size: 15px; source: @image-url("icons/chevron-right-2.svg"); tint: Theme.c.danger; turn: 90deg * root.shown; }
+        Icon { x: 32px; y: (root.top - 15px) / 2; size: 15px; source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; }
+        title := Ink { x: 54px; y: 7px; width: self.natural; text: Notices.blocks-title + (root.open ? "" : ":"); weight: 600; tone: Theme.c.danger; }
+        if !root.open : T { x: 54px + title.natural + 7px; y: (root.top - self.height) / 2; width: min(self.natural, parent.width - self.x - 10px); text: Notices.names; size: 11.5px; mono: true; }
+        if head.hover && !root.open : Hint { tip: Notices.names; clicked => { Notices.toggle-blocks(); } }
+        if head.ring : Ring { } }
+    see := Press { x: root.width - Theme.hair - 10px - self.width; y: Theme.hair + (root.top - 22.125px) / 2; width: all.natural; height: 22.125px; name: all.text; clicked => { Profile.tab = Tab.conflicts; }
+        all := Ink { y: 2px; width: self.natural; text: Tr.t("conflict.see_all"); size: 12.5px; tone: Theme.c.danger; } if see.hover : Rectangle { y: 2px + all.base + 3px; width: all.natural; height: 1px; background: Theme.c.danger; } if see.ring : Ring { } }
+    if root.shown > 0 : Rectangle { x: Theme.hair; y: Theme.hair + root.top; width: root.width - 2 * Theme.hair; height: root.height - root.top - 2 * Theme.hair; clip: true; Lines { x: 54px; y: 0; width: root.width - 64px - 2 * Theme.hair; height: rows.preferred-height; } }
+    rows := Lines { visible: false; x: 54px; y: root.top; width: root.width - 64px - 2 * Theme.hair; height: self.preferred-height; }
+}
+
+
+component Move inherits Rectangle {
+    in property <ProposalRow> m; in property <length> mod-w;
+    height: 24.125px;
+    Icon { x: 12px; y: (root.height - 13px) / 2; size: 13px; source: root.m.down ? @image-url("icons/arrow-down-2.svg") : @image-url("icons/arrow-up-2.svg"); tint: Theme.c.accent; }
+    T { x: 40px; y: 3px; width: root.mod-w; text: root.m.name; size: 12.5px; }
+    T { x: 48px + root.mod-w; y: 3px; width: 80px; text: root.m.places; num: true; size: 12.5px; tone: Theme.c.ink_2; }
+    T { x: 136px + root.mod-w; y: 3px; width: root.width - self.x - 12px; text: root.m.reason; size: 12.5px; tone: Theme.c.ink_2; Hint { tip: root.m.tip; } }
+}
+
+component Proposal inherits Rectangle {
+    in property <length> most;
+    property <length> head: 44px + Theme.hair; property <length> above: head + help.height + 12px + Theme.hair + cycles.preferred-height;
+    height: min(most, 2 * Theme.hair + above + rows.preferred-height); accessible-role: groupbox; accessible-label: Notices.proposal-title;
+    Plate { at: root.absolute-position; w: root.width; h: root.height; border-width: Theme.hair; border-radius: 4px; border-color: Theme.c.accent; background: Theme.c.surface; }
+    Icon { x: 12px + Theme.hair; y: Theme.hair + 14.5px; size: 15px; source: @image-url("icons/arrow-up-down-1_75.svg"); tint: Theme.c.accent; }
+    T { x: 35px + Theme.hair; y: Theme.hair + (44px - self.height) / 2; width: self.natural; text: Notices.proposal-title; weight: 600; }
+    HorizontalLayout { x: root.width - Theme.hair - 8px - self.width; y: Theme.hair + 8px; width: self.preferred-width; height: 28px; spacing: 6px;
+        Btn { subtle: true; text: Notices.moves > 0 ? Tr.t("order.discard") : Tr.t("common.close"); clicked => { Notices.discard-order(); } }
+        if Notices.moves > 0 : Btn { primary: true; text: Tr.t("order.apply"); clicked => { Notices.apply-order(); } } }
+    Line { x: Theme.hair; y: root.head; width: root.width - 2 * Theme.hair; }
+    help := T { x: 12px + Theme.hair; y: Theme.hair + root.head + 6px; width: root.width - 24px - 2 * Theme.hair; text: Notices.proposal-help; size: 11.5px; wrap: true; tone: Theme.c.ink_2; }
+    Line { x: Theme.hair; y: root.head + 12px + help.height + Theme.hair; width: root.width - 2 * Theme.hair; }
+    cycles := VerticalLayout { x: Theme.hair; y: 2 * Theme.hair + root.head + 12px + help.height; width: root.width - 2 * Theme.hair; height: self.preferred-height;
+        for c in Notices.cycles : VerticalLayout { HorizontalLayout { padding: 6px; padding-left: 12px; padding-right: 12px; spacing: 5px;
+            if c.kind == 1 : VerticalLayout { alignment: start; padding-top: 2px; Icon { size: 13px; source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; } }
+            T { horizontal-stretch: 1; text: c.name; size: 12.5px; wrap: true; tone: c.kind == 1 ? Theme.c.danger : Theme.c.ink; } } Line { } } }
+    list := Scroll { x: Theme.hair; y: Theme.hair + root.above; width: root.width - 2 * Theme.hair; height: root.height - root.above - 2 * Theme.hair; content: rows.preferred-height;
+        rows := VerticalLayout { x: 0; y: 0; width: list.inner; height: self.preferred-height;
+            for m in Notices.proposal-rows : Rectangle { height: m.kind == 0 ? 26.67px : m.kind == 1 ? 18.67px : 24.125px + (m.first ? 2px : 0px) + (m.last ? 4px : 0px);
+                if m.kind == 0 : T { x: 12px; y: 8px; width: parent.width - 24px; text: m.name; size: 11.5px; weight: 600; tone: Theme.c.ink_2; }
+                if m.kind == 1 : T { x: 12px; y: 0; width: parent.width - 24px; text: m.name; size: 11.5px; tone: Theme.c.ink_2; }
+                if m.kind == 2 : Move { x: 0; y: m.first ? 2px : 0px; width: parent.width; m: m; mod-w: max(160px, min(260px, list.inner - 148px - 0px)); } } } }
+}
+
+export component Over inherits VerticalLayout {
+    in property <length> room;
+    if Notices.game : Rectangle { vertical-stretch: 0; height: n0.height + 10px; n0 := GameList { x: 16px; y: 10px; width: parent.width - 32px; } }
+    if Notices.server : Rectangle { vertical-stretch: 0; height: n1.height + 10px; n1 := ServerItems { x: 16px; y: 10px; width: parent.width - 32px; } }
+    if Notices.saves : Rectangle { vertical-stretch: 0; height: n2.height + 10px; n2 := Saves { x: 16px; y: 10px; width: parent.width - 32px; } }
+    if Profile.blocks > 0 : Rectangle { vertical-stretch: 0; height: n3.height + 10px; n3 := Blocks { x: 16px; y: 10px; width: parent.width - 32px; } }
+    if Notices.proposal && Profile.rows > 0 : Rectangle { vertical-stretch: 0; height: n4.height + 10px; n4 := Proposal { x: 16px; y: 10px; width: parent.width - 32px; most: root.room * 0.38; } }
+}

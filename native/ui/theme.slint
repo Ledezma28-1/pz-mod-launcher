@@ -1,0 +1,34 @@
+export struct Colors {
+    shell: color, shell_2: color, shell_3: color, shell_ink: color, shell_ink_2: color, shell_line: color,
+    shell_ok: color, shell_danger: color, shell_warn: color, shell_accent: color,
+    ground: color, surface: color, surface_2: color, surface_3: color, line: color, line_strong: color,
+    ink: color, ink_2: color, ink_3: color,
+    accent: color, accent_fill: color, accent_fill_hover: color, accent_ink: color, accent_soft: color, accent_soft_2: color,
+    danger: color, danger_soft: color, warn: color, warn_soft: color, ok: color,
+    thread: color, thread_dependent: color, data: color, data_rest: color,
+    map_1: color, map_2: color, map_3: color, map_4: color, map_5: color, map_6: color,
+}
+
+export global Theme {
+    in property <Colors> c;
+    in property <bool> dark;
+    in-out property <length> hair: 1px;
+    in property <bool> moves: true;
+    out property <color> shell-line-strong: c.shell_ink_2.mix(c.shell, 72%);
+    out property <duration> fast: moves ? 120ms : 0ms;
+    out property <duration> dur: moves ? 180ms : 0ms;
+    in-out property <string> sans: "Segoe UI Variable Text";
+    in-out property <string> mono: "Cascadia Mono";
+    in-out property <float> sans-up: 1.0791;
+    in-out property <float> sans-down: 0.25098;
+    in-out property <float> mono-up: 0.92773;
+    in-out property <float> mono-down: 0.23437;
+}
+
+export global Tr {
+    in property <string> language: "es";
+    pure callback look(string, string) -> string;
+    public pure function t(key: string) -> string { return look(key, language); }
+    pure callback look-with(string, string, string) -> string;
+    public pure function n(key: string, value: string) -> string { return look-with(key, value, language); }
+}

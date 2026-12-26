@@ -1,0 +1,227 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Press, Ring, Check, Field, Tips, Measure, Scroll, Fluid, Rich, Flow, Keyed } from "base.slint";
+import { Search } from "order.slint";
+import { Profile, Tab } from "profile.slint";
+
+export struct LogLine { n: string, text: string, level: int }
+export struct TraceStep { name: string, place: string, from: string }
+export struct IssueLine {
+    at: int, open: bool, warning: bool, text: string, kind: string, noise: string, noise-help: string, times: string, hour: string,
+    place: string, trace: [TraceStep], java: string, java-lines: int, involved: string, lines: string, here: bool,
+}
+export struct IssueGroup { title: string, count: string, issues: [IssueLine] }
+export struct SuspectRow { id: string, name: string, why: string, disable: bool, workshop: string }
+
+export global Log {
+    in-out property <bool> panel; in-out property <int> tall: 300; in property <int> problems;
+    in-out property <bool> errors-view; in-out property <string> search; in-out property <bool> show-error: true; in-out property <bool> show-warn: true; in-out property <bool> show-log: true; in-out property <bool> show-warnings; in-out property <bool> follow: true;
+    in property <bool> has-profile; in property <bool> live; in property <string> file; in property <bool> any; in property <[LogLine]> rows; in property <string> cut; in-out property <int> letters: 150; in-out property <length> top; in-out property <length> errors-top;
+    in property <int> errors; in property <string> warnings-text; in property <[IssueGroup]> groups; in property <[IssueGroup]> more-groups;
+    callback changed(); callback toggle-panel(); callback put-height(int); callback toggle(int); callback find(int); callback go(int); callback copy(); callback copy-issue(int); callback display(); callback open-log(); callback close-file();
+}
+export global LastGame {
+    in property <bool> shown; in-out property <bool> open: true; in property <bool> serious; in property <string> verdict; in property <string> crash; in property <string> origin; in property <[string]> changes; in property <bool> memory;
+    in property <[SuspectRow]> suspects; in property <[string]> notes; in property <bool> searching; in property <bool> driver; in-out property <bool> flaky;
+    callback disable(string); callback workshop(string); callback search(bool); callback copy();
+}
+export global Hunt {
+    in property <bool> shown; in property <string> meta; in property <int> outcome; in property <string> verdict; in property <string> disable-text; in property <string> workshop; in property <Rich> testing; in property <string> mode;
+    in property <bool> playing; in property <bool> can-answer; in property <bool> undoes; in property <[string]> answers; in property <int> suggested: -1; in property <string> suggestion;
+    callback play(); callback answer(int); callback undo(); callback end(); callback disable(); callback open-workshop(string);
+}
+
+component Undo inherits Btn { subtle: true; icon: @image-url("icons/undo-2-1_75.svg"); text: Tr.t("bisect.undo"); enabled: !Hunt.playing; clicked => { Hunt.undo(); } }
+
+component HuntPanel inherits Rectangle {
+    property <length> w: self.width - 28px;
+    height: all.preferred-height + 22px + Theme.hair; vertical-stretch: 0; background: Theme.c.accent.mix(Theme.c.surface, 6%); accessible-role: groupbox; accessible-label: Tr.t("bisect.title");
+    all := VerticalLayout { x: 14px; y: 10px; width: root.w; height: self.preferred-height; alignment: start;
+        Rectangle { height: 18.85px; Icon { x: 0; y: (parent.height - 15px) / 2; size: 15px; source: @image-url("icons/search-2.svg"); } title := T { x: 23px; width: self.natural; text: Tr.t("bisect.title"); weight: 600; } if Hunt.outcome == 0 : T { x: parent.width - self.width; y: (parent.height - self.height) / 2; width: self.natural; text: Hunt.meta; size: 12.5px; tone: Theme.c.ink_3; } }
+        Rectangle { height: 6px; }
+        if Hunt.outcome > 0 : VerticalLayout { alignment: start;
+            HorizontalLayout { padding-bottom: 6px; spacing: 6px; Mid { Icon { size: 15px; source: Hunt.outcome == 1 ? @image-url("icons/circle-x-2.svg") : Hunt.outcome == 2 ? @image-url("icons/info-2.svg") : @image-url("icons/circle-check-2.svg"); tint: Hunt.outcome == 1 ? Theme.c.danger : Hunt.outcome == 2 ? Theme.c.ink : Theme.c.ok; } } T { width: root.w - 21px; text: Hunt.verdict; size: 12.5px; weight: 600; wrap: true; } }
+            if Hunt.disable-text != "" : HorizontalLayout { padding-top: 2px; spacing: 6px; alignment: start; Btn { primary: true; text: Hunt.disable-text; clicked => { Hunt.disable(); } } if Hunt.workshop != "" : Btn { subtle: true; icon: @image-url("icons/external-link-1_75.svg"); text: Tr.t("diag.workshop"); clicked => { Hunt.open-workshop(Hunt.workshop); } } }
+            HorizontalLayout { padding-top: Hunt.disable-text != "" ? 8px : 2px; spacing: 6px; alignment: start; Btn { text: Tr.t("bisect.done"); tip: Tr.t("bisect.done_help"); enabled: !Hunt.playing; clicked => { Hunt.end(); } } if Hunt.undoes : Undo { } } }
+        if Hunt.outcome == 0 : VerticalLayout { alignment: start;
+            HorizontalLayout { padding-bottom: 6px; Flow { width: root.w; rich: Hunt.testing; } }
+            if Hunt.mode != "" : HorizontalLayout { padding-bottom: 6px; T { width: root.w; text: Hunt.mode; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } }
+            HorizontalLayout { padding-bottom: 6px; spacing: 6px; Mid { Icon { source: @image-url("icons/info-2.svg"); } } T { width: root.w - 20px; text: Tr.t("bisect.steps"); size: 12.5px; wrap: true; } }
+            HorizontalLayout { padding-top: 2px; spacing: 6px; alignment: start;
+                Btn { primary: true; icon: @image-url("icons/play-2_0.svg"); text: Tr.t("bisect.play"); enabled: !Hunt.playing; clicked => { Hunt.play(); } }
+                for a[i] in Hunt.answers : Btn { property <bool> likely: Hunt.suggested == i; text: a; line: likely ? Theme.c.accent : Theme.c.line_strong; enabled: Hunt.can-answer; clicked => { Hunt.answer(i); } if likely : Rectangle { border-radius: 4px; border-width: 2px; border-color: Theme.c.accent; } }
+                if !Hunt.can-answer : Mid { T { text: Tr.t("bisect.wait"); size: 12.5px; tone: Theme.c.ink_3; } } }
+            if Hunt.suggestion != "" : HorizontalLayout { padding-top: 6px; T { width: root.w; text: Hunt.suggestion; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } }
+            HorizontalLayout { padding-top: 4px; spacing: 6px; alignment: start; if Hunt.undoes : Undo { } Btn { subtle: true; danger: true; text: Tr.t("bisect.cancel"); enabled: !Hunt.playing; clicked => { Hunt.end(); } } } } }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+
+component GamePanel inherits Rectangle {
+    property <length> w: self.width - 50px;
+    height: 36.85px + (LastGame.open ? all.preferred-height + 12px : 0px) + Theme.hair; vertical-stretch: 0; background: (LastGame.serious ? Theme.c.danger : Theme.c.warn).mix(Theme.c.surface, 7%); accessible-role: groupbox; accessible-label: Tr.t("diag.title");
+    head := Press { x: 0; y: 0; width: root.width; height: 36.85px; name: LastGame.verdict; accessible-expandable: true; accessible-expanded: LastGame.open; clicked => { LastGame.open = !LastGame.open; }
+        Icon { x: 14px; y: (parent.height - 14px) / 2; source: LastGame.open ? @image-url("icons/chevron-down-2.svg") : @image-url("icons/chevron-right-2.svg"); } Icon { x: 36px; y: (parent.height - 15px) / 2; size: 15px; source: LastGame.serious ? @image-url("icons/circle-x-2.svg") : @image-url("icons/triangle-alert-2.svg"); tint: LastGame.serious ? Theme.c.danger : Theme.c.warn; }
+        verdict := T { x: 59px; y: 9px; width: min(self.natural, title.x - 67px); text: LastGame.verdict; weight: 600; } title := T { x: root.width - 14px - self.width; y: (parent.height - self.height) / 2; width: self.natural; text: Tr.t("diag.title"); size: 12.5px; tone: Theme.c.ink_3; }
+        if self.ring : Ring { out: -2px; } }
+    all := VerticalLayout { visible: LastGame.open; x: 36px; y: 36.85px; width: root.w; height: self.preferred-height; alignment: start;
+        if LastGame.open && LastGame.crash != "" : VerticalLayout { padding-bottom: 8px; T { width: root.w; text: LastGame.crash; size: 11.5px; mono: true; wrap: true; tone: Theme.c.ink_2; } }
+        if LastGame.open && LastGame.origin != "" : VerticalLayout { padding-bottom: 8px; T { width: root.w; text: LastGame.origin; size: 12.5px; wrap: true; } }
+        if LastGame.open : VerticalLayout { spacing: 8px; padding-top: LastGame.changes.length > 0 && LastGame.crash == "" ? 8px : 0px; for c in LastGame.changes : T { width: root.w; text: c; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } }
+        if LastGame.open && LastGame.memory : HorizontalLayout { padding-bottom: 8px; spacing: 8px; alignment: start; Mid { T { width: min(self.natural-line + 0.1px, root.w - 200px); text: Tr.t("diag.memory_help"); size: 12.5px; wrap: true; } } Btn { subtle: true; icon: @image-url("icons/settings-1_75.svg"); text: Tr.t("diag.memory"); clicked => { Profile.tab = Tab.settings; } } }
+        if LastGame.open && LastGame.suspects.length > 0 : VerticalLayout { alignment: start; Rectangle { height: 4px; } T { text: Tr.t("diag.suspects"); size: 12.5px; weight: 600; tone: Theme.c.ink_2; } Rectangle { height: 6px; }
+            for x in LastGame.suspects : Rectangle { height: 32px + Theme.hair;
+                row := Rectangle { x: -6px; y: 0; width: root.w + 12px; height: parent.height; over := TouchArea { }
+                    if over.has-hover || off.hover || off.ring || shop.hover || shop.ring : Plate { at: parent.absolute-position; w: parent.width; h: parent.height; border-radius: 4px; background: Theme.c.surface_2.with-alpha(0.7); }
+                    who := T { x: 6px; y: (32px - self.height) / 2; width: self.natural; text: x.name; size: 12.5px; weight: 600; } T { x: 16px + who.natural; y: who.y; width: min(self.natural, off.x - self.x - 10px); text: x.why; size: 12.5px; tone: Theme.c.ink_3; }
+                    shop := Btn { visible: x.workshop != ""; tab: self.visible; x: row.width - 6px - self.width; y: 2px; width: x.workshop != "" ? self.preferred-width : 0px; subtle: true; icon: @image-url("icons/external-link-1_75.svg"); text: Tr.t("diag.workshop"); clicked => { LastGame.workshop(x.workshop); } }
+                    off := Btn { visible: x.disable; tab: self.visible; x: shop.x - (shop.visible ? 2px : 0px) - self.width; y: 2px; width: x.disable ? self.preferred-width : 0px; subtle: true; text: Tr.t("diag.disable"); clicked => { LastGame.disable(x.id); } }
+                    Rectangle { x: 0; y: parent.height - 4px; width: parent.width; height: 4px; clip: true; Rectangle { x: 0; y: 4px - self.height; width: parent.width; height: 32px + Theme.hair; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line.with-alpha(0.55); } } } } }
+        if LastGame.open && LastGame.suspects.length == 0 : HorizontalLayout { spacing: 6px; Mid { Icon { source: @image-url("icons/info-2.svg"); tint: Theme.c.ink_3; } } T { width: root.w - 20px; text: Tr.t("diag.none"); size: 12.5px; wrap: true; tone: Theme.c.ink_3; } }
+        if LastGame.open : VerticalLayout { padding-top: LastGame.notes.length > 0 ? 8px : 0px; spacing: 8px; for c in LastGame.notes : T { width: root.w; text: c; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } }
+        if LastGame.open : HorizontalLayout { padding-top: 10px; spacing: 6px; alignment: start;
+            if !LastGame.searching : Btn { subtle: LastGame.driver; icon: @image-url("icons/search-1_75.svg"); text: Tr.t("diag.find_culprit"); tip: Tr.t("diag.find_culprit_help"); clicked => { LastGame.search(LastGame.flaky); } }
+            if !LastGame.searching : HorizontalLayout { padding-right: 6px; Mid { Check { text: Tr.t("diag.flaky"); gap: 6px; tone: Theme.c.ink_2; on: LastGame.flaky; toggled(v) => { LastGame.flaky = v; }
+                TouchArea { clicked => { LastGame.flaky = !LastGame.flaky; } changed has-hover => { if (self.has-hover) { Tips.over(Tr.t("diag.flaky_help"), self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(Tr.t("diag.flaky_help")); } } } } } }
+            Btn { icon: @image-url("icons/copy-1_75.svg"); text: Tr.t("diag.copy"); clicked => { LastGame.copy(); } } } }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+
+component View inherits Rectangle {
+    in property <string> text; in property <bool> on; in property <bool> alive; in property <int> n; callback picked();
+    width: 22px + (alive ? 19px : 0px) + label.natural + (n > 0 ? 6px + pill.width : 0px); height: 26px; horizontal-stretch: 0; accessible-role: tab; accessible-label: text; accessible-item-selected: on; accessible-action-default => { root.picked(); }
+    if on : Plate { at: root.absolute-position; w: root.width; h: 26px; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line; background: Theme.c.surface; }
+    if alive : Icon { x: 11px; y: 6.5px; size: 13px; source: @image-url("icons/radio-2.svg"); tint: Theme.c.accent; }
+    label := Ink { x: 11px + (root.alive ? 19px : 0px); y: (26px - self.height) / 2; width: self.natural; text: root.text; size: 12.5px; weight: 500; tone: root.on ? Theme.c.ink : Theme.c.ink_2; }
+    pill := Rectangle { visible: root.n > 0; x: label.x + label.natural + 6px; y: 4.5px; width: 12px + number.natural; height: 17px; Plate { at: parent.absolute-position; w: parent.width; h: 17px; border-radius: 8.5px; background: Theme.c.danger_soft; } number := Ink { x: 6px; width: self.natural; text: root.n; num: true; size: 11.5px; weight: 500; lh: 17px; tone: Theme.c.danger; } }
+    TouchArea { mouse-cursor: pointer; clicked => { root.picked(); } }
+}
+component Views inherits HorizontalLayout {
+    height: 26px; spacing: 2px; property <bool> ring;
+    accessible-role: tab-list; accessible-label: Tr.t("console.console");
+    FocusScope { width: 0px; focus-on-click: false; focus-gained(why) => { root.ring = Keyed.ring(why); } focus-lost => { root.ring = false; }
+        key-pressed(e) => { if (e.text == Key.RightArrow || e.text == Key.LeftArrow || e.text == Key.Home || e.text == Key.End) { Log.errors-view = e.text == Key.Home ? false : e.text == Key.End ? true : !Log.errors-view; Log.changed(); return accept; } reject } }
+    HorizontalLayout { padding-left: -2px; spacing: 2px;
+        View { text: Log.live ? Tr.t("console.live") : Tr.t("console.console"); alive: Log.live; on: !Log.errors-view; picked => { Log.errors-view = false; Log.changed(); } if root.ring && self.on : Ring { } }
+        View { text: Tr.t("console.errors"); n: Log.errors; on: Log.errors-view; picked => { Log.errors-view = true; Log.changed(); } if root.ring && self.on : Ring { } } }
+}
+
+component Tool inherits Btn { subtle: true; height: 26px; size: 11.5px; icon-size: 13px; }
+
+component Level inherits Rectangle {
+    in property <string> text; in property <color> tone: Theme.c.ink; in property <bool> on; callback toggled(bool);
+    width: 25px + label.natural; height: 20px; horizontal-stretch: 0;
+    box := Check { x: 0; width: 21px; height: 20px; text: root.text; on: root.on; toggled(v) => { root.toggled(v); } clip: true; } label := Ink { x: 25px; y: (20px - self.height) / 2; width: self.natural; text: root.text; size: 11.5px; weight: 600; tone: root.tone; TouchArea { clicked => { root.toggled(!root.on); } } }
+}
+
+component Tools inherits Rectangle {
+    in property <bool> compact; property <length> pad: compact ? 10px : 12px;
+    height: line.preferred-height + (compact ? 8px : 12px) + Theme.hair; vertical-stretch: 0; background: Theme.c.ground;
+    line := FlexboxLayout { x: root.pad; y: root.compact ? 4px : 6px; width: root.width - 2 * root.pad; height: self.preferred-height; spacing-horizontal: 12px; spacing-vertical: 6px; alignment: stretch; cross-axis-alignment: center; cross-axis-line-alignment: start;
+        Views { }
+        if Log.file != "" : Rectangle { horizontal-stretch: 0; width: name.natural + 12px + 24px + 2 * Theme.hair; height: 24px; Plate { at: parent.absolute-position; w: parent.width; h: 24px; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line_strong; }
+            name := T { x: 9px; y: (24px - self.height) / 2; width: self.natural; text: Log.file; size: 11.5px; mono: true; } Press { x: parent.width - 25px; y: 1px; width: 24px; height: 22px; name: Tr.t("console.close_file"); tip: Tr.t("console.close_file"); clicked => { Log.close-file(); } if self.hover : Rectangle { border-radius: 4px; background: Theme.c.surface_2; } Icon { x: 6px; y: 5px; size: 12px; source: @image-url("icons/x-2.svg"); } if self.ring : Ring { } } }
+        if !Log.errors-view : Search { horizontal-stretch: 0; width: 260px; height: 26px; small: true; placeholder: Tr.t("console.search"); name: Tr.t("console.search"); text <=> Log.search; changed-text => { Log.changed(); } }
+        if !Log.errors-view : HorizontalLayout { horizontal-stretch: 0; spacing: 10px;
+            Level { text: "ERROR"; tone: Theme.c.danger; on: Log.show-error; toggled(v) => { Log.show-error = v; Log.changed(); } } Level { text: "WARN"; tone: Theme.c.warn; on: Log.show-warn; toggled(v) => { Log.show-warn = v; Log.changed(); } } Level { text: "LOG"; on: Log.show-log; toggled(v) => { Log.show-log = v; Log.changed(); } } }
+        if Log.errors-view : Check { size: 11.5px; gap: 4px; text: Log.warnings-text; on: Log.show-warnings; toggled(v) => { Log.show-warnings = v; Log.changed(); } }
+        Rectangle { horizontal-stretch: 1; min-width: right.preferred-width; preferred-width: right.preferred-width; height: 26px;
+            right := HorizontalLayout { x: parent.width - self.width; width: self.preferred-width; height: 26px; spacing: 2px;
+                if !Log.errors-view && Log.follow : Tool { icon: @image-url("icons/pause-2.svg"); text: Tr.t("console.pause"); tip: Tr.t("console.pause_help"); clicked => { Log.follow = false; } }
+                if !Log.errors-view && !Log.follow : Tool { icon: @image-url("icons/arrow-down-to-line-2.svg"); text: Tr.t("console.at_end"); clicked => { Log.follow = true; } }
+                if !Log.errors-view : Tool { icon: @image-url("icons/copy-1_75.svg"); text: Tr.t("export.copy"); clicked => { Log.copy(); } }
+                if Log.file == "" : Tool { icon: @image-url("icons/folder-open-1_75.svg"); text: Tr.t("console.display"); enabled: Log.has-profile; clicked => { Log.display(); } }
+                Tool { icon: @image-url("icons/file-up-1_75.svg"); text: Tr.t("console.open_log"); clicked => { Log.open-log(); } }
+                if root.compact : Tool { pad: 6px; icon-size: 14px; icon: @image-url("icons/x-2.svg"); name: Tr.t("console.close_panel"); tip: Tr.t("console.close_panel"); clicked => { Log.toggle-panel(); } } } } }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+component Lines inherits Rectangle {
+    clip: true; background: Theme.c.surface; accessible-role: AccessibleRole.list; accessible-label: Tr.t("console.console");
+    Measure { hundred := Ink { text: "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"; size: 11.5px; mono: true; } }
+    property <int> letters: floor((list.inner - 78px) / (hundred.natural / 100) + 0.01); changed letters => { if (letters != Log.letters) { Log.letters = letters; Log.changed(); } }
+    init => { Log.letters = letters; Log.changed(); }
+    property <length> above: 4px + (Log.cut != "" ? 30.125px : 0px); property <int> n: Log.rows.length;
+    list := Scroll { width: root.width; height: root.height; content: Log.any ? root.above + root.n * 17px + 8px : 0px; top <=> Log.top;
+        function to-end() { self.top = min(0px, self.height - self.whole); }
+        function stay() { if (Log.follow) { to-end(); } else { self.top = max(min(0px, self.height - self.whole), self.top); } }
+        property <bool> down: self.whole + self.top - self.height < 24px;
+        changed down => { if (Log.follow && !down) { late.running = true; } else if (!Log.follow && down) { Log.follow = true; } }
+        changed whole => { stay(); } changed height => { stay(); }
+        property <bool> follow: Log.follow; changed follow => { if (follow) { to-end(); } } init => { if (Log.follow) { to-end(); } else { self.top = 0px; } }
+        late := Timer { interval: 60ms; running: false; triggered => { self.running = false; if (Log.follow && !list.down) { Log.follow = false; } } }
+        if Log.cut != "" : T { x: 16px; y: 10px; width: list.inner - 32px; text: Log.cut; size: 12.5px; tone: Theme.c.ink_3; }
+        property <int> slots: ceil(self.height / 17px) + 2; property <int> first: max(0, floor((-self.top - root.above) / 17px));
+        for i in slots : Rectangle { property <int> k: list.first + mod(i - mod(list.first, list.slots) + list.slots, list.slots); property <LogLine> l: Log.rows[k]; x: 0; y: root.above + k * 17px; width: list.inner; height: 17px; visible: k < root.n; accessible-role: AccessibleRole.list-item; accessible-label: l.text;
+            over := TouchArea { } if over.has-hover : Plate { at: parent.absolute-position; w: parent.width; h: 17px; background: Theme.c.surface_2; }
+            Ink { x: 0; width: 56px; text: l.n; size: 11.5px; mono: true; lh: 17px; align: right; tone: Theme.c.ink_3; } Ink { free: true; x: 66px; width: parent.width - 66px; text: l.text; size: 11.5px; mono: true; lh: 17px; tone: l.level == 0 ? Theme.c.danger : l.level == 1 ? Theme.c.warn : Theme.c.ink_2; } } }
+    if !Log.any : T { x: 16px; y: 22px; width: root.width - 32px; text: Log.has-profile ? Tr.t("console.empty") : Tr.t("console.without_profile"); size: 12.5px; wrap: true; tone: Theme.c.ink_3; }
+}
+
+component IssueRow inherits Rectangle {
+    in property <IssueLine> e; in property <bool> first; property <length> w: self.width - 2 * Theme.hair; property <length> hr: first ? 0px : Theme.hair;
+    height: hr + head.height + (e.open ? detail.preferred-height : 0px); vertical-stretch: 0;
+    if !first : Line { x: Theme.hair; y: 0; width: root.w; }
+    head := Press { x: Theme.hair; y: root.hr; width: root.w; height: max(30px, message.height + 8px); name: root.e.text; accessible-expandable: true; accessible-expanded: root.e.open; clicked => { Log.toggle(root.e.at); }
+        if self.hover : Rectangle { background: Theme.c.surface_2; }
+        Icon { x: 10px; y: (parent.height - 14px) / 2; source: @image-url("icons/chevron-right-2.svg"); tint: Theme.c.ink_3; turn: root.e.open ? 90deg : 0deg; animate turn { duration: Theme.dur; easing: cubic-bezier(0.16, 1, 0.3, 1); } }
+        Icon { x: 31px; y: (parent.height - 14px) / 2; source: root.e.warning ? @image-url("icons/triangle-alert-2.svg") : @image-url("icons/circle-x-2.svg"); tint: root.e.warning ? Theme.c.warn : Theme.c.danger; }
+        message := T { x: 52px; y: (parent.height - self.height) / 2; width: tail.x - 59px; text: root.e.text; size: 12.5px; wrap: root.e.open; }
+        tail := HorizontalLayout { x: root.w - 10px - self.width; y: (parent.height - 18px) / 2; width: self.preferred-width; height: 18px; spacing: 7px;
+            Mid { T { text: root.e.kind; size: 11.5px; tone: Theme.c.ink_3; } }
+            if root.e.noise != "" : Mid { T { text: root.e.noise; size: 11.5px; tone: Theme.c.ink_3; TouchArea { changed has-hover => { if (self.has-hover) { Tips.over(root.e.noise-help, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(root.e.noise-help); } } clicked => { Log.toggle(root.e.at); } } } }
+            if root.e.times != "" : Mid { Rectangle { width: 12px + many.natural; height: 16.67px; Plate { at: parent.absolute-position; w: parent.width; h: 16.67px; border-radius: 8.3px; background: Theme.c.surface_3; } many := T { x: 6px; width: self.natural; text: root.e.times; num: true; size: 11.5px; weight: 600; } } }
+            if root.e.hour != "" : Mid { T { text: root.e.hour; num: true; size: 11.5px; tone: Theme.c.ink_3; } } }
+        if self.ring : Ring { out: -2px; } }
+    detail := VerticalLayout { visible: root.e.open; x: 38px + Theme.hair; y: root.hr + head.height; width: root.w - 50px; height: self.preferred-height; alignment: start; padding-top: 2px; padding-bottom: 12px;
+        property <length> room: root.w - 50px;
+        if root.e.open && root.e.place != "" : VerticalLayout { padding-bottom: 6px; T { width: detail.room; text: root.e.place; size: 12px; mono: true; wrap: true; } }
+        if root.e.open && root.e.trace.length > 0 : VerticalLayout { padding-bottom: 8px; for p[i] in root.e.trace : Rectangle { height: 18.4px;
+            T { x: 13.06px - self.natural; y: 0; width: self.natural; text: (i + 1) + "."; size: 11.5px; mono: true; lh: 18.4px; }
+            fn := T { x: 18px; width: self.natural; text: p.name; size: 11.5px; weight: 600; mono: true; lh: 18.4px; } at := T { x: fn.x + fn.natural; width: self.natural; text: " · " + p.place; size: 11.5px; mono: true; lh: 18.4px; } T { x: at.x + at.natural + 6.74px + 6px; width: max(0px, detail.room - self.x); text: p.from; size: 11.5px; mono: true; lh: 18.4px; tone: Theme.c.ink_3; } } }
+        if root.e.open && root.e.java != "" : VerticalLayout { padding-bottom: 8px; Rectangle { property <length> tall: root.e.java-lines * 15.95px + 16px; height: min(180px, tall); clip: true; Plate { at: parent.absolute-position; w: parent.width; h: parent.height; border-radius: 4px; background: Theme.c.surface_2; }
+            Scroll { width: parent.width; height: parent.height; content: parent.tall; Text { x: 10px; y: 8px - 0.13px; text: root.e.java; font-size: 11px; font-family: Theme.mono; color: Theme.c.ink; line-height-factor: 15.95 / (11 * (Theme.mono-up + Theme.mono-down)); accessible-role: none; } } } }
+        if root.e.open && root.e.involved != "" : VerticalLayout { padding-bottom: 8px; T { width: detail.room; text: root.e.involved; size: 11.5px; wrap: true; tone: Theme.c.ink_3; } }
+        if root.e.open : VerticalLayout { padding-bottom: 8px; T { width: detail.room; text: root.e.lines; size: 11.5px; wrap: true; tone: Theme.c.ink_3; } }
+        if root.e.open : HorizontalLayout { spacing: 6px; alignment: start; Btn { text: Tr.t("console.show_in_console"); clicked => { Log.find(root.e.at); } } if root.e.here : Btn { text: Tr.t("console.go_to_mod"); clicked => { Log.go(root.e.at); } } Btn { subtle: true; icon-size: 13px; icon: @image-url("icons/copy-1_75.svg"); text: Tr.t("export.copy"); clicked => { Log.copy-issue(root.e.at); } } } }
+}
+
+component Groups inherits VerticalLayout {
+    in property <[IssueGroup]> groups; alignment: start;
+    for g in root.groups : VerticalLayout { alignment: start; padding-top: 14px;
+        Rectangle { height: 22.125px; T { x: 0; y: 0; width: self.natural; text: g.title; size: 12.5px; weight: 600; } T { x: parent.width - self.width; y: 0; width: self.natural; text: g.count; num: true; size: 12.5px; weight: 600; tone: Theme.c.ink_3; } }
+        box := Rectangle { height: rows.preferred-height + 2 * Theme.hair; vertical-stretch: 0;
+            rows := VerticalLayout { x: 0; y: Theme.hair; width: box.width; height: self.preferred-height; for e[i] in g.issues : IssueRow { e: e; first: i == 0; } }
+            Plate { at: box.absolute-position; w: box.width; h: box.height; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line; } } }
+}
+
+component Errors inherits Rectangle {
+    clip: true; background: Theme.c.surface;
+    list := Fluid { width: root.width; height: root.height; content: all.preferred-height + 24px; top <=> Log.errors-top;
+        all := VerticalLayout { x: 16px; y: 4px; width: list.inner - 32px; height: self.preferred-height; alignment: start;
+            if Log.errors == 0 && Log.more-groups.length == 0 : VerticalLayout { padding: 16px; padding-top: 18px; padding-bottom: 18px; T { text: Log.any ? Tr.t("console.without_errors") : Tr.t("console.empty"); size: 12.5px; wrap: true; tone: Theme.c.ink_3; } }
+            Groups { groups: Log.groups; }
+            if Log.more-groups.length > 0 : VerticalLayout { alignment: start; Rectangle { height: 22px; } Line { } Rectangle { height: 10px; } T { text: Tr.t("console.warnings"); size: 12.5px; weight: 600; tone: Theme.c.ink_2; } Groups { groups: Log.more-groups; } } } }
+}
+
+export component ConsoleView inherits VerticalLayout {
+    in property <bool> compact;
+    if !compact && Hunt.shown && Log.file == "" : HuntPanel { }
+    if !compact && LastGame.shown : GamePanel { }
+    Tools { compact: root.compact; }
+    if !Log.errors-view : Lines { vertical-stretch: 1; }
+    if Log.errors-view : Errors { vertical-stretch: 1; }
+}
+
+export component ConsolePanel inherits Rectangle {
+    in property <length> most; property <length> dragged: -1px;
+    out property <length> tall: max(120px, min(most, dragged >= 0px ? dragged : Log.tall * 1px));
+    height: tall; background: Theme.c.surface; clip: false;
+    Line { x: 0; y: 0; width: root.width; tone: Theme.c.line_strong; }
+    ConsoleView { x: 0; y: Theme.hair; width: root.width; height: root.height - Theme.hair; compact: true; }
+    handle := Rectangle { x: 0; y: -4px; width: root.width; height: 7px; property <bool> ring; accessible-role: slider; accessible-label: Tr.t("console.height"); accessible-value: Log.tall;
+        keys := FocusScope { focus-on-click: false; focus-gained(why) => { handle.ring = Keyed.ring(why); } focus-lost => { handle.ring = false; }
+            key-pressed(e) => { if (e.text == Key.UpArrow) { Log.put-height(min(Log.tall + 24, root.most / 1px)); return accept; } if (e.text == Key.DownArrow) { Log.put-height(Log.tall - 24); return accept; } reject } }
+        if grip.has-hover || grip.pressed || handle.ring : Rectangle { x: 0; y: 2px; width: parent.width; height: 3px; background: Theme.c.accent; }
+        grip := TouchArea { mouse-cursor: ns-resize; double-clicked => { Log.put-height(0); }
+            moved => { if (self.pressed) { root.dragged = max(120px, min(root.most, root.tall - (self.mouse-y - self.pressed-y))); } }
+            pointer-event(e) => { if (e.kind == PointerEventKind.up && root.dragged >= 0px) { Log.put-height(round(root.dragged / 1px)); root.dragged = -1px; } }
+            changed has-hover => { if (self.has-hover) { Tips.over(Tr.t("console.height_help"), self.absolute-position.x + self.mouse-x, self.absolute-position.y); } else { Tips.out(Tr.t("console.height_help")); } } } }
+}

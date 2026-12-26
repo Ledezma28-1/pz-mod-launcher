@@ -1,0 +1,66 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Press, Ring, Link, Select, Scroll, Ask, Measure } from "base.slint";
+import { Search } from "order.slint";
+import { Empty } from "profile.slint";
+import { Shell, Screen } from "shell.slint";
+
+export struct SaveLine {
+    kind: int, title: string, sub: string, tip: string, gone: bool, target: int, there: bool, folds: bool, open: bool, picture: image, pictured: bool,
+    size: string, mods: string, pinned: bool, damaged: bool, delete-ask: string, id: string,
+}
+export global Saves {
+    in property <string> text; in property <string> error; in property <bool> read; in property <bool> none; in property <[SaveLine]> rows; in property <[string]> targets; in-out property <string> search; in-out property <length> top; in property <bool> playing;
+    in property <string> confirm; in property <bool> blocked; in-out property <string> asking;
+    callback entered(); callback changed(); callback painted(int, int); callback fold(int); callback retarget(int, int); callback copy(int); callback pin(string); callback check(string); callback restore(string); callback delete(string);
+}
+
+component SaveRow inherits Rectangle {
+    in property <SaveLine> r; in property <int> k; property <length> tall: 44px - Theme.hair; property <bool> taken: Saves.playing || Shell.copying.text != "";
+    height: 44px; accessible-role: AccessibleRole.list-item; accessible-label: r.title;
+    if r.kind == 0 || ta.has-hover : Plate { at: root.absolute-position; w: root.width; h: 44px; background: r.kind == 0 ? Theme.c.surface_2 : Theme.c.surface_2.with-alpha(0.6); }
+    Line { x: 0; y: root.tall; width: root.width; tone: r.kind == 0 ? Theme.c.line : Theme.c.line.with-alpha(0.55); }
+    ta := TouchArea {
+        if r.kind == 0 : T { x: 16px; y: (root.tall - self.height) / 2; width: root.width - 32px - (r.gone ? 270px : 0px); text: r.title; weight: 600; }
+        if r.kind == 0 && r.gone : HorizontalLayout { x: root.width - 16px - self.width; y: (root.tall - 28px) / 2; width: self.preferred-width; height: 28px; spacing: 6px; Mid { T { text: Tr.t("savecopy.restore_in"); size: 12.5px; tone: Theme.c.ink_2; } } Select { size: 12.5px; name: Tr.t("savecopy.restore_in"); options: Saves.targets; current: r.target; picked(i) => { Saves.retarget(root.k, i); } } }
+        toggle := Press { visible: r.kind == 1; tab: r.kind == 1; enabled: r.kind == 1 && r.folds; x: 8px; y: 0; width: root.width - 24px - (now.visible ? now.width + 8px : 0px); height: root.tall; name: r.title; tip: r.kind == 1 ? r.tip : ""; accessible-expandable: true; accessible-expanded: r.open; clicked => { Saves.fold(root.k); }
+            if r.kind == 1 && r.folds : Icon { x: 1px; y: (root.tall - 14px) / 2; source: @image-url("icons/chevron-right-2.svg"); tint: Theme.c.ink_3; turn: r.open ? 90deg : 0deg; animate turn { duration: Theme.fast; easing: cubic-bezier(0.16, 1, 0.3, 1); } }
+            if r.kind == 1 : Rectangle { x: 24px; y: (root.tall - 34px) / 2; width: 34px; height: 34px; Plate { at: parent.absolute-position; w: 34px; h: 34px; border-radius: 4px; background: Theme.c.surface_3; clip: true; if r.pictured : Image { width: parent.width; height: parent.height; source: r.picture; image-fit: cover; } }
+                Plate { at: parent.absolute-position; w: 34px; h: 34px; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line; } }
+            if r.kind == 1 : T { x: 66px; y: (root.tall - self.height - 16.67px) / 2; width: parent.width - 66px; text: r.title; weight: 600; }
+            if r.kind == 1 : T { x: 66px; y: (root.tall + 18.85px - self.height) / 2; width: parent.width - 66px; text: r.sub; size: 11.5px; tone: Theme.c.ink_3; }
+            if toggle.ring : Ring { radius: 0px; } }
+        now := Btn { visible: r.kind == 1 && r.there; tab: self.visible; x: root.width - 16px - self.width; y: (root.tall - 28px) / 2; width: self.preferred-width; text: Tr.t("savecopy.now"); name: Tr.t("savecopy.now") + ": " + r.title; tip: Saves.playing ? Tr.t("savecopy.playing") : ""; enabled: r.kind == 1 && r.there && !root.taken; clicked => { Saves.copy(root.k); } }
+        if r.kind == 2 : T { x: 74px; y: (root.tall - self.height) / 2; width: 170px; text: r.title; num: true; size: 12.5px; }
+        if r.kind == 2 && r.damaged : Icon { x: 252px; y: (root.tall - 13px) / 2; size: 13px; source: @image-url("icons/triangle-alert-2.svg"); tint: Theme.c.warn; } if r.kind == 2 && r.damaged : T { x: 270px; y: (root.tall - self.height) / 2; width: self.natural; text: Tr.t("savecopy.damaged"); size: 12.5px; tone: Theme.c.warn; }
+        if r.kind == 2 && !r.damaged : T { x: 252px; y: (root.tall - self.height) / 2; width: 64px; text: r.size; num: true; size: 12.5px; tone: Theme.c.ink_2; }
+        mods := T { visible: r.kind == 2 && !r.damaged; x: 324px; y: (root.tall - self.height) / 2; width: self.natural; text: r.mods; num: true; size: 12.5px; tone: Theme.c.ink_2; }
+        if r.pinned : Icon { x: 332px + mods.natural; y: (root.tall - 13px) / 2; size: 13px; source: @image-url("icons/pin-2.svg"); tint: Theme.c.ink_2; } if r.pinned : T { x: 350px + mods.natural; y: (root.tall - self.height) / 2; width: self.natural; text: Tr.t("savecopy.pinned"); size: 12.5px; tone: Theme.c.ink_2; }
+        if r.kind == 2 : HorizontalLayout { x: root.width - 16px - self.width; y: (root.tall - 28px) / 2; width: self.preferred-width; height: 28px; spacing: 8px;
+            if !r.damaged : Btn { subtle: true; text: r.pinned ? Tr.t("savecopy.unpin") : Tr.t("savecopy.pin"); name: self.text + ": " + r.title; tip: Tr.t("savecopy.pin_help"); clicked => { Saves.pin(r.id); } }
+            if !r.damaged : back := Ask { of: r.id; width: again.preferred-width; height: 28px; text: Saves.confirm; yes: Tr.t("savecopy.restore"); danger: false; blocked: Saves.blocked; accepted => { Saves.restore(r.id); }
+                property <bool> ready: r.id != "" && Saves.asking == r.id; changed ready => { if (ready) { Saves.asking = ""; back.ask(); } }
+                again := Btn { width: self.preferred-width; text: Tr.t("savecopy.restore"); name: self.text + ": " + r.title; tip: Saves.playing ? Tr.t("savecopy.playing") : ""; enabled: !root.taken; clicked => { Saves.check(r.id); } } }
+            bin := Ask { of: r.id; width: 28px; height: 28px; text: r.delete-ask; yes: Tr.t("detail.trash"); accepted => { Saves.delete(r.id); }
+                drop := Btn { width: 28px; subtle: true; pad: 6px; icon: @image-url("icons/trash-1_75.svg"); name: Tr.t("savecopy.delete") + ": " + r.title; tip: Tr.t("savecopy.delete"); ink: self.hover || self.ring ? Theme.c.danger : Theme.c.ink_3; clicked => { bin.ask(); } } } } }
+}
+
+export component SavesScreen inherits VerticalLayout {
+    init => { Saves.entered(); }
+    head := Rectangle { height: 26px + big.height + 3px + (Saves.text != "" ? text.height : 0px) + Theme.hair; vertical-stretch: 0; background: Theme.c.surface;
+        big := T { x: 16px; y: 14px; width: self.natural; text: Tr.t("nav.saves"); size: 24px; weight: 600; }
+        text := T { x: 16px; y: 17px + big.height; width: min(self.natural-line + 0.1px, parent.width - 32px); text: Saves.text; size: 12.5px; wrap: true; tone: Theme.c.ink_2; }
+        property <bool> beside: text.height < 20px && text.x + text.width + 3.42px + link.width < self.width - 16px;
+        link := Link { always: true; visible: Saves.text != ""; x: beside ? text.x + text.natural-line + 3.42px : parent.width - 16px - self.width; y: beside ? text.y : 14px + (big.height - self.height) / 2; text: Tr.t("nav.settings"); clicked => { Shell.go(Screen.settings); } }
+        Line { x: 0; y: parent.height - self.height; width: parent.width; } }
+    if Saves.error != "" : Empty { vertical-stretch: 1; title: Tr.t("savecopy.error"); text: Saves.error; error: true; Btn { text: Tr.t("update.retry"); clicked => { Saves.entered(); } } }
+    if Saves.error == "" && Saves.read && Saves.none : Empty { vertical-stretch: 1; title: Tr.t("savecopy.empty"); text: Tr.t("savecopy.empty_text"); }
+    if Saves.error == "" && !(Saves.read && Saves.none) : Rectangle { height: 44px + Theme.hair; vertical-stretch: 0;
+        Search { x: 16px; y: 8px; width: min(260px, parent.width - 32px); placeholder: Tr.t("savecopy.search"); name: Tr.t("savecopy.search"); text <=> Saves.search; changed-text => { Saves.top = 0px; Saves.changed(); } } Line { x: 0; y: parent.height - self.height; width: parent.width; } }
+    if Saves.error == "" && !(Saves.read && Saves.none) : Rectangle { vertical-stretch: 1; background: Theme.c.surface; clip: true; accessible-role: AccessibleRole.list; accessible-label: Tr.t("nav.saves");
+        if !Saves.read : Rectangle { for i in 8 : Rectangle { x: 0; y: i * 44px; width: parent.width; height: 44px; Rectangle { x: 32px; y: 4.5px; width: 34px; height: 34px; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line; background: Theme.c.surface_3; } Rectangle { x: 74px; y: 16.5px; width: 220px; height: 10px; border-radius: 4px; background: Theme.c.surface_2; } Line { x: 0; y: 44px - Theme.hair; width: parent.width; tone: Theme.c.line.with-alpha(0.55); } } }
+        if Saves.read && Saves.rows.length == 0 : T { x: 16px; y: 24px; width: parent.width - 32px; text: Tr.t("savecopy.no_results"); tone: Theme.c.ink_2; }
+        list := Scroll { visible: Saves.read; width: parent.width; height: parent.height; content: Saves.read ? Saves.rows.length * 44px : 0px; top <=> Saves.top;
+            property <int> slots: ceil(self.height / 44px) + 2; property <int> first: max(0, floor(-self.top / 44px)); property <int> n: Saves.rows.length;
+            function tell() { Saves.painted(first, first + slots); } changed first => { tell(); } changed slots => { tell(); } changed n => { tell(); } init => { tell(); }
+            for i in slots : SaveRow { property <int> at: list.first + mod(i - mod(list.first, list.slots) + list.slots, list.slots); k: at; r: Saves.rows[at]; visible: at < list.n; x: 0; y: at * 44px; width: list.inner; } } }
+}

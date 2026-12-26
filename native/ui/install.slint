@@ -1,0 +1,40 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Ask, Fluid } from "base.slint";
+
+export struct BackupRow { name: string, when: string, reason: string, files: string }
+export global Install {
+    in property <string> version; in property <string> build; in property <string> folder; in property <string> java; in property <[string]> changes; in property <bool> read; in property <[BackupRow]> backups;
+    callback entered(); callback restore(string);
+}
+
+component Fact inherits HorizontalLayout {
+    in property <string> tag; spacing: 16px;
+    VerticalLayout { width: 220px; alignment: start; T { text: root.tag; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } }
+    @children
+}
+
+export component InstallScreen inherits Rectangle {
+    init => { Install.entered(); }
+    list := Fluid { width: root.width; height: root.height; content: all.preferred-height;
+        property <length> w: min(900px, list.inner) - 32px;
+        all := VerticalLayout { x: 0; y: 0; width: list.inner; height: self.preferred-height; alignment: start;
+            Rectangle { height: 26px + big.height + Theme.hair; vertical-stretch: 0; background: Theme.c.surface; big := T { x: 16px; y: 14px; width: self.natural; text: Tr.t("install.title"); size: 24px; weight: 600; } Line { x: 0; y: parent.height - self.height; width: parent.width; } }
+            VerticalLayout { padding: 16px; alignment: start;
+                VerticalLayout { width: list.w; spacing: 10px;
+                    Fact { tag: Tr.t("install.version"); Rectangle { height: 19.33px; v := T { x: 0; y: line.y + line.base - self.base; width: self.natural; text: Install.version; size: 11.96px; mono: true; } line := T { x: v.natural; y: 0.48px; width: self.natural; text: Install.build; tone: Theme.c.ink_3; } } }
+                    Fact { tag: Tr.t("install.folder"); T { width: list.w - 236px; text: Install.folder; size: 11.96px; mono: true; wrap: true; } }
+                    if Install.java != "" : Fact { tag: Tr.t("install.java"); T { width: list.w - 236px; text: Install.java; size: 11.96px; mono: true; wrap: true; } }
+                    Fact { tag: Tr.t("install.mods"); VerticalLayout { width: list.w - 236px; spacing: 3px; alignment: start; if Install.changes.length == 0 : T { text: Tr.t("install.none"); tone: Theme.c.ink_3; } for m in Install.changes : T { width: list.w - 236px; text: m; size: 11.5px; mono: true; wrap: true; } } } }
+                Rectangle { height: 26px; } T { text: Tr.t("install.backups"); size: 15px; weight: 600; } Rectangle { height: 10px; }
+                if !Install.read : T { text: "…"; tone: Theme.c.ink_3; }
+                if Install.read && Install.backups.length == 0 : VerticalLayout { padding-top: 3px; T { text: Tr.t("install.copies_empty"); wrap: true; tone: Theme.c.ink_3; } }
+                if Install.backups.length > 0 : Left { Rectangle { width: list.w; height: rows.preferred-height + 2 * Theme.hair; accessible-role: AccessibleRole.list; accessible-label: Tr.t("install.backups");
+                    Plate { at: parent.absolute-position; w: parent.width; h: parent.height; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line; background: Theme.c.surface; }
+                    rows := VerticalLayout { x: Theme.hair; y: Theme.hair; width: parent.width - 2 * Theme.hair; height: self.preferred-height;
+                        for b[i] in Install.backups : Rectangle { property <bool> last: i == Install.backups.length - 1; property <length> mid: 22px; height: 44px + (last ? 0px : Theme.hair); accessible-role: AccessibleRole.list-item; accessible-label: b.when + " " + b.reason;
+                            Icon { x: 10px; y: mid - 7.5px; size: 15px; source: @image-url("icons/archive-restore-1_75.svg"); tint: Theme.c.ink_3; }
+                            T { x: 40px; y: mid - self.height / 2; width: 170px; text: b.when; num: true; size: 12.5px; } T { x: 220px; y: mid - self.height / 2; width: files.x - 230px; text: b.reason; size: 12.5px; }
+                            files := T { x: question.x - 10px - self.natural; y: mid - self.height / 2; width: self.natural; text: b.files; num: true; size: 12.5px; tone: Theme.c.ink_3; }
+                            question := Ask { x: parent.width - 10px - self.width; y: 8px; width: go.preferred-width; height: 28px; text: Tr.t("install.restore_confirm"); yes: Tr.t("install.restore"); accepted => { Install.restore(b.name); } go := Btn { width: self.preferred-width; text: Tr.t("install.restore"); clicked => { question.ask(); } } }
+                            if !last : Line { x: 0; y: 44px; width: parent.width; } } } } } } } }
+}

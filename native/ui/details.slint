@@ -1,0 +1,168 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Press, Ring, Link, Scroll, Flow, Rich, Ask, Tips, Measure } from "base.slint";
+import { Profile, Tab } from "profile.slint";
+
+export struct Dep { icon: int, text: Rich }
+export struct PatchLine { text: Rich, tip: string }
+export struct Fact { label: string, text: string, mono: bool, bad: bool, rich: Rich, deps: [Dep], lines: [PatchLine], more: string, try-it: bool }
+export struct FindingRow { severity: int, text: string, said: string }
+
+export global Details {
+    in property <bool> shown; in property <string> name; in property <string> id; in property <bool> enabled; in property <bool> pinned; in property <image> poster; in property <int> changes;
+    in property <[FindingRow]> findings; in property <bool> patch-note; in property <bool> loading; in property <bool> ready; in property <string> error;
+    in property <string> description; in property <bool> long; in-out property <bool> expanded; in-out property <bool> all-patches;
+    in property <[Fact]> facts; in property <bool> java; in property <[Fact]> java-facts; in property <bool> workshop; in property <string> uninstall-ask;
+    in property <string> try-ask; in property <bool> try-blocked; in-out property <int> tries;
+    callback toggle(); callback pin(); callback show-patches(); callback open-folder(); callback open-steam(); callback remove(); callback uninstall(); callback ask-try(); callback try-without();
+    in property <int> mods-java; in property <int> mods-map; in property <int> mods-vehicle; in property <int> mods-local; in property <int> mods-missing; in property <string> zb; in property <string> infos-text; in property <string> blocks-word; in property <string> warnings-word;
+    in-out property <length> room;
+    callback resized();
+    in property <int> last; in property <string> last-text; in property <string> last-when;
+}
+
+component Rule inherits Rectangle { height: Theme.hair; vertical-stretch: 0; Plate { at: root.absolute-position; w: root.width; h: Theme.hair; background: Theme.c.line; } }
+
+component Section inherits VerticalLayout {
+    in property <string> title; in property <bool> last;
+    VerticalLayout { padding: 12px; padding-left: 18px; padding-right: 18px;
+        if root.title != "" : VerticalLayout { padding-bottom: 8px; T { text: root.title; size: 12.5px; weight: 600; tone: Theme.c.ink_2; } }
+        @children }
+    if !root.last : Rule { }
+}
+
+component DepRow inherits Rectangle {
+    in property <Dep> d;
+    whole := Ink { visible: false; width: 0px; height: 0px; text: root.d.text.plain; size: 12.5px; }
+    property <length> over: max(0px, 19px + whole.natural - self.width); property <length> icon: 13px - over * (13px / (13px + whole.natural));
+    height: text.height;
+    Rectangle { x: 0; y: (root.height - 13px) / 2; width: 13px; height: 13px; Icon { x: 0; y: (13px - self.size) / 2; size: round(root.icon / 1phx) * 1phx; source: root.d.icon == 0 ? @image-url("icons/check-2.svg") : root.d.icon == 1 ? @image-url("icons/minus-2.svg") : @image-url("icons/circle-x-2.svg"); tint: root.d.icon == 0 ? Theme.c.ok : root.d.icon == 1 ? Theme.c.warn : Theme.c.danger; } }
+    text := Flow { x: root.icon + 6px; y: 0; width: root.width - self.x; rich: root.d.text; }
+}
+
+component Try inherits Rectangle {
+    in property <Fact> f; property <length> gap: a.natural - b.natural;
+    height: words.preferred-height; vertical-stretch: 0;
+    Measure { a := Ink { text: "a a"; size: 12.5px; num: true; } b := Ink { text: "aa"; size: 12.5px; num: true; } }
+    words := FlexboxLayout { x: 0; y: 0; width: root.width + root.gap; height: self.preferred-height; cross-axis-alignment: center; cross-axis-line-alignment: start; alignment: start;
+        for w in root.f.rich.words : Rectangle { width: t.natural + root.gap; height: t.height; t := T { x: 0; width: self.natural; text: w.text; num: true; size: 12.5px; } }
+        question := Ask { width: go.preferred-width + 8px; height: 22px; text: Details.try-ask; yes: Tr.t("perf.try_go"); danger: false; blocked: Details.try-blocked; accepted => { Details.try-without(); }
+            property <int> asked: Details.tries; changed asked => { self.ask(); }
+            go := Btn { x: 8px - root.gap; subtle: true; width: self.preferred-width; height: 22px; pad: 6px; size: 11.5px; text: Tr.t("perf.try_without"); tip: Tr.t("perf.try_without_help"); clicked => { Details.ask-try(); } } } }
+}
+
+component Facts inherits VerticalLayout {
+    in property <[Fact]> facts; in property <length> room;
+    spacing: 6px;
+    for f in root.facts : HorizontalLayout { spacing: 10px;
+        VerticalLayout { width: 124px; alignment: start; T { width: 124px; text: f.label; size: 12.5px; tone: Theme.c.ink_3; wrap: true; } }
+        VerticalLayout { width: root.room - 134px; alignment: start;
+            if f.text != "" && !f.try-it : T { text: f.text; size: f.mono ? 11.5px : 12.5px; mono: f.mono; wrap: true; tone: f.bad ? Theme.c.danger : Theme.c.ink; }
+            if f.rich.plain != "" && !f.try-it : Flow { rich: f.rich; }
+            if f.deps.length > 0 : VerticalLayout { spacing: 3px; for d in f.deps : DepRow { d: d; } }
+            if f.lines.length > 0 : VerticalLayout { spacing: 3px; for l in f.lines : Flow { rich: l.text; } }
+            if f.more != "" : VerticalLayout { padding-top: 4px; Left { Link { text: f.more; clicked => { Details.show-patches(); } } } }
+            if f.try-it : Try { f: f; } } }
+}
+
+
+component Finding inherits HorizontalLayout {
+    in property <FindingRow> h;
+    property <color> tone: h.severity == 4 ? Theme.c.danger : h.severity == 3 ? Theme.c.warn : h.severity == 2 ? Theme.c.ink_2 : Theme.c.ink_3;
+    spacing: 6px; accessible-role: AccessibleRole.text; accessible-label: h.said;
+    VerticalLayout { padding-top: 2px; alignment: start; Icon { source: root.h.severity == 4 ? @image-url("icons/circle-x-2.svg") : root.h.severity == 3 ? @image-url("icons/triangle-alert-2.svg") : root.h.severity == 2 ? @image-url("icons/info-2.svg") : @image-url("icons/minus-2.svg"); tint: root.tone; } }
+    VerticalLayout { horizontal-stretch: 1; alignment: start; Ink { free: true; text: root.h.text; size: 12.5px; wrap: true; tone: root.tone; } }
+}
+
+component Feet inherits Rectangle {
+    in property <length> room;
+    property <length> w1: a.preferred-width; property <length> w2: Details.workshop ? b.preferred-width : -2px; property <length> w3: c.preferred-width; property <length> w4: d.preferred-width;
+    property <bool> two: w1 + 2px + w2 <= room; property <length> x3-try: (two ? w1 + 2px + w2 : w2) + 2px; property <bool> three: x3-try + w3 <= room;
+    property <int> row2: two ? 0 : 1; property <int> row3: three ? row2 : row2 + 1; property <length> x3: three ? x3-try : 0px; property <bool> four: x3 + w3 + 2px + w4 <= room; property <int> row4: four ? row3 : row3 + 1;
+    height: (row4 + 1) * 30px - 2px;
+    a := Btn { x: 0; y: 0; width: self.preferred-width; subtle: true; icon: @image-url("icons/folder-open-1_75.svg"); text: Tr.t("detail.folder_open"); clicked => { Details.open-folder(); } }
+    b := Btn { visible: Details.workshop; x: root.two ? root.w1 + 2px : 0px; y: root.row2 * 30px; width: self.preferred-width; subtle: true; icon: @image-url("icons/external-link-1_75.svg"); text: Tr.t("detail.steam"); clicked => { Details.open-steam(); } }
+    c := Btn { x: root.x3; y: root.row3 * 30px; width: self.preferred-width; subtle: true; danger: true; icon: @image-url("icons/trash-1_75.svg"); text: Tr.t("detail.remove"); clicked => { Details.remove(); } }
+    question := Ask { x: root.four ? root.x3 + root.w3 + 2px : 0px; y: root.row4 * 30px; width: d.preferred-width; height: 28px; text: Details.uninstall-ask; yes: Details.workshop ? Tr.t("detail.unsubscribe") : Tr.t("detail.trash"); accepted => { Details.uninstall(); }
+        d := Btn { width: self.preferred-width; subtle: true; danger: true; icon: @image-url("icons/package-x-1_75.svg"); text: question.yes; clicked => { question.ask(); } } }
+}
+
+component Mod inherits VerticalLayout {
+    in property <length> room;
+    alignment: start;
+    VerticalLayout { padding: 16px; padding-left: 18px; padding-right: 18px; padding-bottom: 14px;
+        if Details.poster.width > 0 : VerticalLayout { padding-bottom: 12px; Rectangle { height: root.room * 9 / 16; border-radius: 4px; clip: true; background: Theme.c.surface_2; Image { width: 100%; height: 100%; source: Details.poster; image-fit: cover; accessible-role: none; } } }
+        T { text: Details.name; size: 15px; weight: 600; lh: 19.5px; wrap: true; }
+        VerticalLayout { padding-top: 2px; T { text: Details.id; size: 11.5px; mono: true; wrap: true; tone: Theme.c.ink_3; } }
+        VerticalLayout { padding-top: 12px; Left { spacing: 6px;
+            Btn { primary: !Details.enabled; text: Details.enabled ? Tr.t("detail.disable") : Tr.t("detail.set_enabled"); clicked => { Details.toggle(); } }
+            Btn { subtle: true; icon: Details.pinned ? @image-url("icons/pin-off-1_75.svg") : @image-url("icons/pin-1_75.svg"); text: Details.pinned ? Tr.t("detail.unpin") : Tr.t("detail.pin"); tip: Tr.t("table.pinned"); clicked => { Details.pin(); } } } } }
+    Rule { }
+    if Details.findings.length > 0 : Section { title: Tr.t("detail.conflicts");
+        VerticalLayout { spacing: 6px; for h in Details.findings : Finding { h: h; } }
+        if Details.patch-note : VerticalLayout { padding-top: 8px; padding-left: 20px; T { text: Tr.t("conflict.patch_note"); size: 11.5px; wrap: true; tone: Theme.c.ink_3; } } }
+    if Details.loading : VerticalLayout { padding: 12px; padding-left: 18px; padding-right: 18px; T { text: Tr.t("detail.loading"); tone: Theme.c.ink_3; } }
+    if Details.error != "" : HorizontalLayout { padding: 12px; padding-left: 18px; padding-right: 18px; spacing: 6px; VerticalLayout { alignment: start; Icon { source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; } } T { horizontal-stretch: 1; text: Details.error; wrap: true; tone: Theme.c.danger; } }
+    if Details.ready && Details.description != "" : Section {
+        property <length> short: 4 * 18.125px;
+        Rectangle { height: Details.expanded ? text.height : min(text.height, 72.5px); clip: true; text := T { x: 0; y: 0; width: root.room; text: Details.description; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } }
+        if Details.long : VerticalLayout { padding-top: 4px; Left { Link { text: Details.expanded ? Tr.t("detail.less") : Tr.t("detail.more"); clicked => { Details.expanded = !Details.expanded; } } } } }
+    if Details.ready : Section { Facts { facts: Details.facts; room: root.room; } }
+    if Details.ready && Details.java : Section { title: Tr.t("detail.java"); Facts { facts: Details.java-facts; room: root.room; } }
+    if Details.ready : Section { last: true; Feet { room: root.room; } }
+}
+
+
+component Figure inherits Press {
+    in property <string> n; in property <string> what; in property <image> icon; in property <color> tint;
+    name: n + " " + what; width: max(number.natural, 20px + word.natural); height: 26.4px + 2px + 18.125px; horizontal-stretch: 0; clicked => { Profile.tab = Tab.conflicts; }
+    number := Ink { free: true; x: 0; y: 0; width: self.natural; text: root.n; num: true; size: 24px; weight: 600; lh: 26.4px; tone: root.tint; }
+    Icon { x: 0; y: 28.4px + 2.06px; source: root.icon; tint: root.tint; } word := Ink { free: true; x: 20px; y: 28.4px; width: self.natural; text: root.what; size: 12.5px; tone: Theme.c.ink_2; }
+    if root.hover : Rectangle { x: 20px; y: word.y + word.base + 2px; width: word.natural; height: 1px; background: Theme.c.ink_2; }
+    if root.ring : Ring { }
+}
+
+component Amount inherits HorizontalLayout {
+    in property <string> what; in property <string> n; in property <bool> mono; in property <bool> bad;
+    height: 18.125px; T { horizontal-stretch: 1; text: root.what; size: 12.5px; tone: Theme.c.ink_3; } T { text: root.n; num: !root.mono; mono: root.mono; size: root.mono ? 11.5px : 12.5px; tone: root.bad ? Theme.c.danger : Theme.c.ink; }
+}
+
+component Glance inherits VerticalLayout {
+    in property <string> title;
+    VerticalLayout { padding: 12px; padding-left: 18px; padding-right: 18px; VerticalLayout { padding-bottom: 8px; T { text: root.title; size: 15px; weight: 600; lh: 19.5px; } } @children }
+    Rule { }
+}
+
+component Summary inherits VerticalLayout {
+    alignment: start;
+    Glance { title: Tr.t("profile.tab.conflicts");
+        if Profile.blocks + Profile.warnings + Profile.infos == 0 : Left { spacing: 6px; Mid { Icon { source: @image-url("icons/check-2.svg"); tint: Theme.c.ok; } } T { text: Tr.t("summary.clean"); size: 12.5px; tone: Theme.c.ok; } }
+        if Profile.blocks + Profile.warnings > 0 : Left { spacing: 28px;
+            if Profile.blocks > 0 : Figure { n: Profile.blocks; what: Details.blocks-word; icon: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; }
+            if Profile.warnings > 0 : Figure { n: Profile.warnings; what: Details.warnings-word; icon: @image-url("icons/triangle-alert-2.svg"); tint: Theme.c.warn; } }
+        if Profile.infos > 0 : VerticalLayout { padding-top: 6px; Left { Link { pad: 2px; lined: true; icon: @image-url("icons/info-2.svg"); text: Details.infos-text; tone: Theme.c.accent; clicked => { Profile.tab = Tab.conflicts; } } } } }
+    Glance { title: Tr.t("summary.mods");
+        VerticalLayout { spacing: 4px;
+            Amount { what: Tr.t("summary.java"); n: Details.mods-java; } Amount { what: Tr.t("summary.maps"); n: Details.mods-map; } Amount { what: Tr.t("summary.vehicles"); n: Details.mods-vehicle; } Amount { what: Tr.t("summary.local"); n: Details.mods-local; }
+            if Details.mods-missing > 0 : Amount { what: Tr.t("summary.missing"); n: Details.mods-missing; bad: true; }
+            if Details.mods-java > 0 : Amount { what: "ZombieBuddy"; n: Details.zb != "" ? Details.zb : Tr.t("summary.zb_missing"); mono: true; bad: Details.zb == ""; } } }
+    Glance { title: Tr.t("summary.last");
+        if Details.last < 2 : T { text: Details.last == 0 ? Tr.t("detail.loading") : Tr.t("summary.never"); size: 12.5px; tone: Theme.c.ink_3; }
+        if Details.last >= 2 : Left { spacing: 6px; Mid { Icon { source: Details.last == 2 ? @image-url("icons/check-2.svg") : @image-url("icons/circle-x-2.svg"); tint: Details.last == 2 ? Theme.c.ok : Theme.c.danger; } } T { text: Details.last-text; size: 12.5px; tone: Details.last == 2 ? Theme.c.ok : Theme.c.danger; } T { text: Details.last-when; size: 12.5px; tone: Theme.c.ink_3; } }
+        if Details.last == 3 : VerticalLayout { padding-top: 6px; Left { Link { pad: 2px; lined: true; text: Tr.t("summary.see_console"); clicked => { Profile.tab = Tab.console; } } } } }
+    VerticalLayout { padding: 14px; padding-left: 18px; padding-right: 18px; T { text: Tr.t("summary.hint"); size: 12.5px; wrap: true; tone: Theme.c.ink_3; } }
+}
+
+export component DetailPanel inherits Rectangle {
+    in property <bool> side: true;
+    background: Theme.c.surface; accessible-role: groupbox; accessible-label: Tr.t("detail.title");
+    property <length> edge: side ? Theme.hair : 0px; property <bool> bar;
+    property <length> inner: self.width - edge - (bar ? 12px : 0px); property <length> tall: Details.shown ? mod.preferred-height : summary.preferred-height;
+    changed tall => { fit(); } changed height => { fit(); } init => { fit(); Details.room = facts; }
+    property <length> facts: inner - 36px - 134px; changed facts => { Details.room = facts; Details.resized(); }
+    property <int> changes: Details.changes; changed changes => { list.top = 0px; root.bar = false; }
+    function fit() { if (tall > root.height + 0.5px) { root.bar = true; } else if (bar && tall < root.height - 60px) { root.bar = false; } }
+    if root.side : Plate { at: root.absolute-position; w: Theme.hair; h: root.height; background: Theme.c.line; }
+    list := Scroll { x: root.edge; y: 0; width: root.width - root.edge; height: root.height; content: root.bar ? root.tall : 0px;
+        mod := Mod { visible: Details.shown; x: 0; y: 0; width: root.inner; height: self.preferred-height; room: root.inner - 36px; }
+        summary := Summary { visible: !Details.shown; x: 0; y: 0; width: root.inner; height: self.preferred-height; } }
+}

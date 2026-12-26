@@ -11,7 +11,6 @@ pub struct AppSettings {
     pub window_on_play: WindowOnPlay,
     pub integrity_check: bool,
     pub new_profile: NewProfile,
-    pub clear_webview_cache: bool,
     pub update_mode: UpdateMode,
     pub save_copies: bool,
     pub save_copies_keep: u8,
@@ -23,7 +22,6 @@ impl Default for AppSettings {
             window_on_play: WindowOnPlay::Nothing,
             integrity_check: true,
             new_profile: NewProfile::default(),
-            clear_webview_cache: false,
             update_mode: UpdateMode::default(),
             save_copies: true,
             save_copies_keep: 5,
@@ -111,13 +109,6 @@ pub fn validate(s: &AppSettings) -> Result<(), String> {
         return Err("copias por partida no válidas: entre 1 y 20".into());
     }
     Ok(())
-}
-
-pub fn merge(current: &AppSettings, incoming: AppSettings) -> AppSettings {
-    AppSettings {
-        clear_webview_cache: current.clear_webview_cache,
-        ..incoming
-    }
 }
 
 pub fn apply_new_profile(p: &mut Profile, n: &NewProfile) {

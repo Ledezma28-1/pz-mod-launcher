@@ -1,0 +1,91 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Check, Scroll, Measure, Fluid } from "base.slint";
+import { Profile } from "profile.slint";
+
+export struct ExportEntry { n: string, name: string, id: string, item: string, on: bool }
+export global Exports {
+    in property <bool> ready; in property <string> error; in property <string> mods; in property <int> mods-n; in property <string> items; in property <int> items-n; in property <string> maps; in property <int> maps-n;
+    in property <string> not-installed; in property <string> lost-maps; in-out property <bool> only-enabled: true; in property <[ExportEntry]> rows; in property <string> default-txt; in-out property <string> shared; in-out property <length> top;
+    callback copy(int); callback changed(); callback share(); callback open-shared(); callback open-maps();
+}
+
+component Heading inherits T { size: 15px; weight: 600; }
+
+component Code inherits Rectangle {
+    in property <string> text; in property <length> most; in property <bool> any;
+    height: min(most, inside.height + 16px + 2 * Theme.hair); vertical-stretch: 0;
+    accessible-role: AccessibleRole.text; accessible-label: text;
+    property <bool> bar: whole.height + 16px + 2 * Theme.hair > most;
+    Measure { whole := Ink { width: root.width - 20px - 2 * Theme.hair; text: root.text; size: 11.5px; mono: true; wrap: true; any: root.any; } }
+    Plate { at: root.absolute-position; w: root.width; h: root.height; border-width: Theme.hair; border-color: Theme.c.line; border-radius: 4px; background: Theme.c.surface; }
+    Scroll { x: Theme.hair; y: Theme.hair; width: root.width - 2 * Theme.hair; height: root.height - 2 * Theme.hair; content: root.bar ? inside.height + 16px : 0px;
+        inside := Ink { free: true; x: 10px; y: 8px; width: root.width - 20px - 2 * Theme.hair - (root.bar ? 12px : 0px); text: root.text; size: 11.5px; mono: true; wrap: true; any: root.any; } }
+}
+
+component ServerLine inherits VerticalLayout {
+    in property <string> tag; in property <int> n; in property <string> text; in property <int> what;
+    padding-top: what == 0 ? 0px : 10px;
+    Rectangle { height: 32px;
+        name := T { x: 0; y: (28px - self.height) / 2; width: self.natural; text: root.tag; size: 12.5px; weight: 600; }
+        T { x: name.natural + gap.natural - none.natural; y: name.y; width: self.natural; text: root.n; num: true; size: 12.5px; tone: Theme.c.ink_3; }
+        Measure { gap := Ink { text: "a a"; size: 12.5px; weight: 600; } none := Ink { text: "aa"; size: 12.5px; weight: 600; } }
+        Btn { x: parent.width - self.width; y: 0; width: self.preferred-width; icon: @image-url("icons/copy-1_75.svg"); text: Tr.t("export.copy"); clicked => { Exports.copy(root.what); } } }
+    Code { text: root.text; most: 120px; any: true; }
+}
+
+component Mods inherits Rectangle {
+    property <int> n: Exports.rows.length;
+    height: min(420px, 28px + n * 28px + 2 * Theme.hair); vertical-stretch: 0; accessible-role: AccessibleRole.list; accessible-label: Tr.t("export.list"); accessible-item-count: n;
+    Plate { at: root.absolute-position; w: root.width; h: root.height; border-width: Theme.hair; border-color: Theme.c.line; border-radius: 4px; background: Theme.c.surface; }
+    property <length> free: list.inner - 20px - 52px - 130px - 24px; property <length> x-name: 70px; property <length> name-w: free * 2 / 3.4; property <length> x-id: x-name + name-w + 8px; property <length> id-w: free * 1.4 / 3.4; property <length> x-item: x-id + id-w + 8px;
+    list := Scroll { x: Theme.hair; y: Theme.hair; width: root.width - 2 * Theme.hair; height: root.height - 2 * Theme.hair; content: 28px + root.n * 28px;
+        property <int> slots: ceil(self.height / 28px) + 2; property <int> first: max(0, floor(-self.top / 28px));
+        for i in slots : Rectangle { property <int> k: list.first + mod(i - mod(list.first, list.slots) + list.slots, list.slots); property <ExportEntry> m: Exports.rows[k]; property <color> tone: m.on ? Theme.c.ink : Theme.c.ink_3; property <length> tall: 28px - Theme.hair;
+            x: 0; y: 28px + k * 28px; width: list.inner; height: 28px; visible: k < root.n; accessible-role: AccessibleRole.list-item; accessible-label: m.name;
+            T { x: 10px; y: (tall - self.height) / 2; width: 52px; text: m.n; num: true; size: 12.5px; tone: tone; } T { x: root.x-name; y: (tall - self.height) / 2; width: root.name-w; text: m.name; size: 12.5px; tone: tone; }
+            T { x: root.x-id; y: (tall - self.height) / 2; width: root.id-w; text: m.id; size: 11.5px; mono: true; tone: tone; } T { x: root.x-item; y: (tall - self.height) / 2; width: 130px; text: m.item; size: 11.5px; mono: true; tone: tone; }
+            Line { x: 0; y: tall; width: parent.width; tone: Theme.c.line.with-alpha(0.55); } } }
+    Rectangle { x: Theme.hair; y: Theme.hair; width: list.inner; height: 28px; property <length> tall: 28px - Theme.hair; Plate { at: parent.absolute-position; w: parent.width; h: 28px; background: Theme.c.surface_2; } Line { x: 0; y: tall; width: parent.width; tone: Theme.c.line.with-alpha(0.55); }
+        T { x: 10px; y: (tall - self.height) / 2; width: 52px; text: Tr.t("export.slot"); size: 11.5px; weight: 600; tone: Theme.c.ink_2; } T { x: root.x-name; y: (tall - self.height) / 2; width: root.name-w; text: Tr.t("table.name"); size: 11.5px; weight: 600; tone: Theme.c.ink_2; }
+        T { x: root.x-id; y: (tall - self.height) / 2; width: root.id-w; text: Tr.t("export.mod_id"); size: 11.5px; weight: 600; tone: Theme.c.ink_2; } T { x: root.x-item; y: (tall - self.height) / 2; width: 130px; text: Tr.t("export.workshop_id"); size: 11.5px; weight: 600; tone: Theme.c.ink_2; } }
+}
+
+component OpenShared inherits Btn { subtle: true; icon: @image-url("icons/folder-open-1_75.svg"); text: Tr.t("detail.folder_open"); clicked => { Exports.open-shared(); } }
+
+export component ExportTab inherits Rectangle {
+    background: Theme.c.ground; clip: true;
+    property <bool> fits: path.natural < w - 330px;
+    Measure { path := Ink { text: Exports.shared; size: 11.5px; mono: true; } ch := Ink { text: "000000000000000000000000000000000000000000000000000000000000000000000000000"; size: 12.5px; } }
+    property <length> seventy-five: ch.natural; property <length> w: min(980px, list.inner - 32px);
+    if Exports.error != "" : HorizontalLayout { x: 16px; y: 29px; width: root.width - 32px; spacing: 6px; VerticalLayout { padding-top: 2px; alignment: start; Icon { source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; } } T { horizontal-stretch: 1; text: Exports.error; wrap: true; tone: Theme.c.danger; } }
+    if Exports.error == "" && !Exports.ready : T { x: 16px; y: 16px; width: 400px; text: Tr.t("profile.loading"); tone: Theme.c.ink_3; }
+    property <bool> on: Exports.error == "" && Exports.ready;
+    list := Fluid { visible: root.on; width: root.width; height: root.height; content: root.on ? all.preferred-height + 32px : 0px; top <=> Exports.top;
+        all := VerticalLayout { x: 16px; y: 16px; width: root.w; height: self.preferred-height; alignment: start; spacing: 26px;
+            VerticalLayout { Heading { text: Tr.t("share.title"); }
+                VerticalLayout { padding-top: 4px; padding-bottom: 10px; T { width: min(root.seventy-five, root.w); text: Tr.t("share.text"); size: 12.5px; wrap: true; tone: Theme.c.ink_2; } }
+                HorizontalLayout { alignment: start; spacing: 8px; Btn { icon: @image-url("icons/share-2-1_75.svg"); text: Tr.t("share.button"); clicked => { Exports.share(); } }
+                    if Exports.shared != "" && root.fits : Mid { T { width: self.natural; text: Exports.shared; size: 11.5px; mono: true; tone: Theme.c.ink_2; } }
+                    if Exports.shared != "" && root.fits : OpenShared { } }
+                if Exports.shared != "" && !root.fits : VerticalLayout { padding-top: 8px; spacing: 8px; T { width: root.w; text: Exports.shared; size: 11.5px; mono: true; wrap: true; any: true; tone: Theme.c.ink_2; } Left { OpenShared { } } } }
+            VerticalLayout { Heading { text: Tr.t("export.server"); }
+                VerticalLayout { padding-top: 4px; padding-bottom: 10px; T { width: min(root.seventy-five, root.w); text: Tr.t("export.server_text"); size: 12.5px; wrap: true; tone: Theme.c.ink_2; } }
+                if Exports.not-installed != "" : HorizontalLayout { padding-bottom: 10px; spacing: 6px; alignment: start; Mid { Icon { source: @image-url("icons/triangle-alert-2.svg"); tint: Theme.c.warn; } } T { text: Exports.not-installed; size: 12.5px; tone: Theme.c.warn; } }
+                ServerLine { tag: "Mods"; n: Exports.mods-n; text: Exports.mods; what: 0; } ServerLine { tag: "WorkshopItems"; n: Exports.items-n; text: Exports.items; what: 1; } ServerLine { tag: "Map"; n: Exports.maps-n; text: Exports.maps; what: 2; } }
+            VerticalLayout { Heading { text: Tr.t("export.maps"); }
+                VerticalLayout { padding-top: 4px; padding-bottom: 10px; T { width: min(root.seventy-five, root.w); text: Tr.t("export.maps_moved"); size: 12.5px; wrap: true; tone: Theme.c.ink_2; } }
+                Left { Btn { text: Tr.t("export.maps_open"); clicked => { Exports.open-maps(); } } }
+                if Exports.lost-maps != "" : VerticalLayout { padding-top: 2px; padding-bottom: 10px; padding-left: 22px; T { text: Exports.lost-maps; size: 11.5px; wrap: true; tone: Theme.c.warn; } } }
+            VerticalLayout {
+                head := Rectangle { property <bool> one: title.natural + 12px + buttons.preferred-width <= root.w; height: one ? 28px : 21.75px + 12px + 28px;
+                    title := Heading { x: 0; y: head.one ? (28px - self.height) / 2 : 0px; width: self.natural; text: Tr.t("export.list"); }
+                    buttons := HorizontalLayout { x: head.one ? root.w - self.width : 0px; y: head.one ? 0px : 33.75px; width: self.preferred-width; height: 28px; spacing: 8px;
+                        Mid { Check { text: Tr.t("export.only_enabled"); gap: 6px; on: Exports.only-enabled; toggled(v) => { Exports.only-enabled = v; Exports.changed(); } } }
+                        Btn { icon: @image-url("icons/copy-1_75.svg"); text: Tr.t("export.copy_table"); clicked => { Exports.copy(3); } } Btn { text: Tr.t("export.copy_ids"); clicked => { Exports.copy(4); } } Btn { text: Tr.t("export.copy_ws"); clicked => { Exports.copy(5); } } } }
+                VerticalLayout { padding-top: 10px; Mods { } } }
+            VerticalLayout {
+                Rectangle { height: 28px; Heading { x: 0; y: (28px - self.height) / 2; width: self.natural; text: "default.txt"; } Btn { x: root.w - self.width; width: self.preferred-width; icon: @image-url("icons/copy-1_75.svg"); text: Tr.t("export.copy"); clicked => { Exports.copy(6); } } }
+                VerticalLayout { padding-top: 4px; padding-bottom: 10px; T { width: min(root.seventy-five, root.w); text: Tr.t("export.default_text"); size: 12.5px; wrap: true; tone: Theme.c.ink_2; } }
+                Code { text: Exports.default-txt; most: 320px; } }
+            Rectangle { height: 0px; } } }
+}

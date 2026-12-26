@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -80,7 +80,7 @@ pub fn entries(text: &str) -> Vec<Entry> {
     v
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Lua,
@@ -91,7 +91,7 @@ pub enum Kind {
     Zb,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Deserialize)]
 pub struct Step {
     pub func: String,
     pub file: String,
@@ -106,10 +106,13 @@ pub struct KnownMod {
     pub folder: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+type Severity = &'static str;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Issue {
     pub kind: Kind,
-    pub severity: &'static str,
+    #[serde(deserialize_with = "known_severity")]
+    pub severity: Severity,
     pub message: String,
     pub mod_name: Option<String>,
     pub mod_id: Option<String>,
@@ -126,6 +129,11 @@ pub struct Issue {
     pub last: usize,
     pub first_hour: Option<String>,
     pub last_hour: Option<String>,
+}
+
+fn known_severity<'de, D: serde::Deserializer<'de>>(from: D) -> Result<&'static str, D::Error> {
+    let error = String::deserialize(from)? == "error";
+    Ok(if error { "error" } else { "warning" })
 }
 
 fn culprit(trace: &[Step]) -> Option<&Step> {

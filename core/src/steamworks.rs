@@ -78,7 +78,7 @@ mod off {
     pub const NUM_CHILDREN: usize = offset_of!(Details, num_children);
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Order {
     Trend,
@@ -98,7 +98,7 @@ impl Order {
     }
 }
 
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct Query {
     #[serde(default)]
     pub text: String,
@@ -139,7 +139,7 @@ pub struct Page {
     pub from_cache: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct LocalState {
     pub id: u64,
     pub subscribed: bool,

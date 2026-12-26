@@ -66,7 +66,7 @@ fn names(dir: &Path) -> Vec<String> {
     v.into_iter().map(|(_, n)| n).collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Header {
     pub at: u64,
     pub meter: String,
@@ -79,7 +79,7 @@ pub struct Header {
     pub jfr: Option<JfrFigures>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JfrFigures {
     pub heap_peak_mb: f64,
     pub heap_max_mb: f64,
@@ -183,21 +183,21 @@ pub fn list(profile_dir: &Path) -> Vec<Measurement> {
     newest(profile_dir).collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Side {
     pub ms_per_min: f64,
     pub share: f64,
     pub calls: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Row {
     pub id: String,
     pub before: Option<Side>,
     pub after: Option<Side>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CompareWarning {
     DifferentMeters,
@@ -207,7 +207,7 @@ pub enum CompareWarning {
 
 const SAME_FRAME: f64 = 0.05;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FramesSide {
     pub fps: f64,
     pub frame_ms_p99: f64,
@@ -223,7 +223,7 @@ fn frames_side(m: &Measurement) -> Option<FramesSide> {
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Comparison {
     pub before: Option<FramesSide>,
     pub after: Option<FramesSide>,

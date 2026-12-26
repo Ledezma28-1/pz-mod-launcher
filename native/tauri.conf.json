@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PZ Mod Manager",
+  "mainBinaryName": "pz-mod-manager",
+  "version": "0.8.3",
+  "identifier": "dev.pzmodmanager.app",
+  "build": {},
+  "app": {
+    "windows": []
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "publisher": "PZ Mod Manager",
+    "shortDescription": "Gestor de mods de Project Zomboid con soporte de ZombieBuddy",
+    "longDescription": "Perfiles aislados, orden de carga, conflictos, Workshop y ZombieBuddy para Project Zomboid Build 42. No modifica el juego sin copia de seguridad.",
+    "category": "Game",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "skip"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "Spanish",
+          "English"
+        ],
+        "displayLanguageSelector": false
+      }
+    },
+    "resources": {
+      "../meter/out/pzmm-meter-zb2.jar": "meter/pzmm-meter-zb2.jar",
+      "../meter/out/pzmm-meter-zb3.jar": "meter/pzmm-meter-zb3.jar"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc0NzUxNzQ5MjEwMDVCQzEKUldUQld3QWhTUmQxZEJuUUNGZFJ4cnBnc3JseEQ2bkNXeGJXTUtWMXJPKzdyS2pDZjFqNDhFTG0K",
+      "endpoints": [
+        "https://github.com/Ledezma28-1/pz-mod-launcher/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

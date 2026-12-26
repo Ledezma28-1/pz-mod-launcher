@@ -117,3 +117,176 @@ pub fn free_space(folder: &Path) -> Option<u64> {
     let kb: u64 = columns.get(used.checked_sub(1)?)?.parse().ok()?;
     Some(kb * 1024)
 }
+#[repr(C)]
+#[derive(Default)]
+struct Tm {
+    parts: [i32; 9],
+    offset: std::ffi::c_long,
+    zone: usize,
+}
+
+unsafe extern "C" {
+    fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
+}
+
+pub(super) fn local_time(seconds: i64) -> Option<[u16; 6]> {
+    let mut tm = Tm::default();
+    // SAFETY: both pointers are to locals that outlive the call, with the C library's own layout.
+    if unsafe { localtime_r(&raw const seconds, &raw mut tm) }.is_null() {
+        return None;
+    }
+    let [s, m, h, d, month, year, ..] = tm.parts;
+    let to = |n: i32| u16::try_from(n).unwrap_or_default();
+    Some([to(year + 1900), to(month + 1), to(d), to(h), to(m), to(s)])
+}
+
+pub(crate) fn open_address(url: &str) -> Result<(), String> {
+    std::process::Command::new("xdg-open")
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("xdg-open: {e}"))
+}
+
+pub(crate) fn animations() -> bool {
+    !std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "enable-animations"])
+        .output()
+        .is_ok_and(|o| o.stdout.starts_with(b"false"))
+}
+
+pub(crate) fn pick_file(title: &str, endings: &[&str]) -> Result<Option<PathBuf>, String> {
+    let globs = endings
+        .iter()
+        .map(|e| format!("*.{e}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let filter = format!("--file-filter={globs}");
+    let gnome = ["--file-selection", "--title", title, &filter];
+    let kde = ["--title", title, "--getopenfilename", ".", &globs];
+    let run =
+        |program: &str, args: &[&str]| std::process::Command::new(program).args(args).output();
+    let out = run("zenity", &gnome)
+        .or_else(|_| run("kdialog", &kde))
+        .map_err(|_| "para elegir un archivo hace falta zenity o kdialog")?;
+    let path = String::from_utf8_lossy(&out.stdout);
+    let path = path.trim_end_matches('\n');
+    Ok((out.status.success() && !path.is_empty()).then(|| PathBuf::from(path)))
+}
+
+const FETCHERS: [(&str, &[&str]); 2] = [
+    (
+        "curl",
+        &[
+            "-fsSL",
+            "--proto",
+            "=https",
+            "--connect-timeout",
+            "10",
+            "--speed-limit",
+            "1",
+            "--speed-time",
+            "60",
+            "--dump-header",
+            "/dev/stderr",
+            "--",
+        ],
+    ),
+    (
+        "wget",
+        &[
+            "--no-verbose",
+            "--server-response",
+            "--tries=1",
+            "--connect-timeout=10",
+            "--read-timeout=60",
+            "--output-document=-",
+            "--",
+        ],
+    ),
+];
+
+pub(crate) fn can_download() -> bool {
+    FETCHERS.iter().any(|(program, _)| in_path(program))
+}
+
+fn in_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
+}
+
+pub(crate) fn https_get(
+    url: &str,
+    most: usize,
+    mut progress: Option<super::Progress>,
+) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let (program, args) = FETCHERS
+        .iter()
+        .find(|(program, _)| in_path(program))
+        .ok_or("para usar la red hace falta curl o wget")?;
+    let mut child = std::process::Command::new(program)
+        .args(*args)
+        .arg(url)
+        .env("LC_ALL", "C")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{program}: {e}"))?;
+    let (mut body, errors) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let size = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let seen = size.clone();
+    let said = std::thread::spawn(move || {
+        use std::io::BufRead;
+        let mut last = String::new();
+        for l in std::io::BufReader::new(errors)
+            .lines()
+            .map_while(Result::ok)
+        {
+            let l = l.trim();
+            if let Some(n) = content_length(l) {
+                seen.store(n, std::sync::atomic::Ordering::Relaxed);
+            } else if !l.is_empty() {
+                last = l.into();
+            }
+        }
+        last
+    });
+    let (mut out, mut buf) = (Vec::new(), vec![0u8; 1 << 16]);
+    let mut cut = None;
+    loop {
+        match body.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            Err(e) => cut = Some(e.to_string()),
+        }
+        if out.len() > most {
+            cut = Some(format!("pasa de {most} bytes"));
+        }
+        if cut.is_some() {
+            let _ = child.kill();
+            break;
+        }
+        if let Some(progress) = &mut progress {
+            let total = size.load(std::sync::atomic::Ordering::Relaxed);
+            progress(out.len() as u64, (total > 0).then_some(total));
+        }
+    }
+    let ended = child.wait().map_err(|e| format!("{program}: {e}"))?;
+    let last = said.join().unwrap_or_default();
+    match cut {
+        Some(e) => Err(e),
+        None if !ended.success() => {
+            let last = last.trim_start_matches("curl: ");
+            Err(format!("{program}: {last}"))
+        }
+        None => Ok(out),
+    }
+}
+
+fn content_length(header: &str) -> Option<u64> {
+    let (name, value) = header.split_once(':')?;
+    name.eq_ignore_ascii_case("content-length")
+        .then(|| value.trim().parse().ok())?
+}

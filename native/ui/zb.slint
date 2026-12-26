@@ -1,0 +1,70 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Measure, Fluid } from "base.slint";
+
+export struct Channel { channel: string, label: string, id: string, version: string, kind: int, text: string, free: bool, unsubscribe: bool, error: string, ask: bool }
+export struct BuddyRef { yes: bool, text: string }
+export global Buddy {
+    in property <string> version; in property <string> warning; in property <[Channel]> rows; in property <[BuddyRef]> refs; in property <string> step-launch; in property <bool> steam-pending; in property <string> steam-text; in property <string> steam-how;
+    in-out property <bool> working; in-out property <bool> checking; in-out property <bool> confirm; in-out property <length> top;
+    callback entered(); callback act(string); callback unsubscribe(string); callback keep(); callback copy(); callback check(); callback uninstall();
+}
+
+component Row inherits Rectangle {
+    in property <Channel> c;
+    height: 28px;
+    tag := T { x: 0; y: 4.66px; width: self.natural; text: root.c.label; size: 12.5px; tone: Theme.c.ink_2; } T { x: tag.natural + 3.42px; y: tag.y + tag.base - self.base; width: self.natural; text: root.c.id; size: 11.5px; mono: true; tone: Theme.c.ink_3; }
+    HorizontalLayout { x: 276px; width: self.preferred-width; height: 28px; spacing: 10px;
+        if root.c.version != "" : Mid { T { text: root.c.version; size: 11.96px; mono: true; } }
+        if root.c.kind < 2 : Btn { primary: root.c.kind == 1; text: root.c.text; enabled: !Buddy.working && root.c.free; clicked => { Buddy.act(root.c.channel); } }
+        if root.c.kind == 2 : Mid { T { text: root.c.text; tone: Theme.c.ink_3; } }
+        if root.c.kind == 3 : HorizontalLayout { spacing: 4px; Mid { Icon { source: @image-url("icons/check-2.svg"); tint: Theme.c.ok; } } Mid { T { text: root.c.text; size: 12.5px; tone: Theme.c.ok; } } }
+        if root.c.unsubscribe : Btn { subtle: true; text: Tr.t("zb.unsubscribe"); enabled: !Buddy.working; clicked => { Buddy.unsubscribe(root.c.channel); } } }
+}
+
+component Step inherits HorizontalLayout {
+    in property <string> text; in property <length> most;
+    spacing: 8px; VerticalLayout { padding-top: 2px; alignment: start; Icon { source: @image-url("icons/check-2.svg"); tint: Theme.c.ok; } } T { width: root.most - 22px; text: root.text; size: 12.5px; wrap: true; }
+}
+
+component Pending inherits Rectangle {
+    in property <length> most; property <length> room: most - 48px - 2 * Theme.hair;
+    height: words.preferred-height + 20px + 2 * Theme.hair; width: most;
+    Plate { at: root.absolute-position; w: root.width; h: root.height; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.warn.mix(Theme.c.line, 45%); background: Theme.c.warn_soft; }
+    Icon { x: 12px + Theme.hair; y: 12px + Theme.hair; source: @image-url("icons/triangle-alert-2.svg"); tint: Theme.c.warn; }
+    words := VerticalLayout { x: 34px + Theme.hair; y: 10px + Theme.hair; width: root.room + 2px; height: self.preferred-height; spacing: 6px;
+        T { width: root.room + 2px; text: Buddy.steam-text; size: 12.5px; weight: 700; wrap: true; } T { width: root.room + 2px; text: Buddy.steam-how; size: 12.5px; wrap: true; } T { width: root.room + 2px; text: Tr.t("zb.remove.steam_close"); size: 12.5px; wrap: true; tone: Theme.c.ink_3; }
+        HorizontalLayout { padding-top: 2px; spacing: 8px; alignment: start; Btn { icon: @image-url("icons/copy-1_75.svg"); text: Tr.t("zb.remove.copy"); clicked => { Buddy.copy(); } } Btn { icon: @image-url("icons/refresh-cw-1_75.svg"); text: Tr.t("zb.remove.check"); enabled: !Buddy.checking; clicked => { Buddy.check(); } } } }
+}
+
+export component ZbScreen inherits Rectangle {
+    init => { Buddy.entered(); }
+    property <bool> there: Buddy.version != "";
+    property <length> w: min(760px, list.inner) - 32px; property <length> most: min(seventy.natural, w); property <length> refs-h: Buddy.refs.length * 20.125px - 2px;
+    Measure { seventy := Ink { text: "0000000000000000000000000000000000000000000000000000000000000000000000"; size: 12.5px; } }
+    list := Fluid { width: root.width; height: root.height; content: all.preferred-height; top <=> Buddy.top;
+        all := VerticalLayout { x: 0; y: 0; width: list.inner; height: self.preferred-height; alignment: start;
+            Rectangle { height: 26px + big.height + 3px + about.height + Theme.hair; vertical-stretch: 0; background: Theme.c.surface;
+                big := T { x: 16px; y: 14px; width: self.natural; text: Tr.t("zb.title"); size: 24px; weight: 600; } about := T { x: 16px; y: 17px + big.height; width: min(self.natural, parent.width - 32px - (root.there ? go.width + 16px : 0px)); text: Tr.t("zb.text"); size: 12.5px; wrap: true; tone: Theme.c.ink_2; }
+                go := Btn { visible: root.there; tab: root.there; x: parent.width - 16px - self.width; y: 14px; width: self.preferred-width; subtle: true; danger: true; icon: @image-url("icons/trash-1_75.svg"); text: Tr.t("zb.remove.go"); clicked => { list.top = max(list.height - all.preferred-height, -remove.absolute-position.y + root.absolute-position.y + list.top); } }
+                Line { x: 0; y: parent.height - self.height; width: parent.width; } }
+            VerticalLayout { padding: 16px; alignment: start;
+                if Buddy.warning != "" : VerticalLayout { padding-bottom: 14px; Left { Rectangle { width: root.w; height: 20px + alert.height; Plate { at: parent.absolute-position; w: parent.width; h: parent.height; border-radius: 4px; background: Theme.c.danger_soft; } Icon { x: 12px; y: (parent.height - 15px) / 2; size: 15px; source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; } alert := T { x: 35px; y: 10px; width: parent.width - 47px; text: Buddy.warning; wrap: true; tone: Theme.c.danger; } } } }
+                VerticalLayout { spacing: 12px;
+                    Rectangle { height: root.there ? 19.33px : 18.85px; T { x: 0; y: (parent.height - self.height) / 2; width: self.natural; text: Tr.t("zb.in_game"); size: 12.5px; tone: Theme.c.ink_2; }
+                        if root.there : T { x: 276px; y: 14.48px - self.base; width: self.natural; text: Buddy.version; size: 11.96px; weight: 600; mono: true; } if !root.there : T { x: 276px; y: 0; width: self.natural; text: Tr.t("zb.not_installed"); tone: Theme.c.ink_3; } }
+                    for c in Buddy.rows : VerticalLayout { spacing: 12px; Row { c: c; }
+                        if c.error != "" : HorizontalLayout { padding-left: 276px; spacing: 6px; Mid { Icon { source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; } } T { width: root.w - 296px; text: c.error; wrap: true; tone: Theme.c.danger; } }
+                        if c.ask : HorizontalLayout { padding-left: 276px; alignment: start; Rectangle { width: inner.preferred-width + 20px + 2 * Theme.hair; height: 44px + 2 * Theme.hair; Plate { at: parent.absolute-position; w: parent.width; h: parent.height; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line_strong; background: Theme.c.surface; }
+                            inner := HorizontalLayout { x: 10px + Theme.hair; y: 8px + Theme.hair; width: self.preferred-width; height: 28px; spacing: 10px; Mid { T { text: Tr.t("zb.ask_uninstall"); } } Btn { icon: @image-url("icons/trash-1_75.svg"); text: Tr.t("zb.uninstall"); clicked => { Buddy.keep(); Buddy.confirm = true; list.top = list.height - all.preferred-height; } } Btn { subtle: true; text: Tr.t("zb.keep"); clicked => { Buddy.keep(); } } } } } }
+                    Rectangle { height: root.refs-h; T { x: 0; y: (parent.height - self.height) / 2; width: self.natural; text: Tr.t("zb.load"); size: 12.5px; tone: Theme.c.ink_2; }
+                        for r[i] in Buddy.refs : Rectangle { x: 276px; y: i * 20.125px; width: 400px; height: 18.125px; Icon { x: 0; y: (parent.height - 13px) / 2; size: 13px; source: r.yes ? @image-url("icons/check-2.svg") : @image-url("icons/minus-2.svg"); tint: r.yes ? Theme.c.ink : Theme.c.ink_3; } T { x: 19px; width: self.natural; text: r.text; size: 12.5px; tone: r.yes ? Theme.c.ink : Theme.c.ink_3; } } } }
+                Rectangle { height: 22px; }
+                Left { VerticalLayout { width: root.most; Line { } HorizontalLayout { padding-top: 14px; spacing: 8px; VerticalLayout { padding-top: 2px; alignment: start; Icon { size: 15px; source: @image-url("icons/shield-alert-1_75.svg"); tint: Theme.c.ink_2; } } T { width: root.most - 23px; text: Tr.t("zb.safety"); size: 12.5px; wrap: true; tone: Theme.c.ink_2; } } } }
+                remove := VerticalLayout { alignment: start;
+                    if root.there : VerticalLayout { padding-top: 22px; Left { Rectangle { width: root.w; height: Theme.hair; Line { width: parent.width; } } } Rectangle { height: 14px; }
+                        T { text: Tr.t("zb.uninstall"); size: 15px; weight: 600; } Rectangle { height: 3px; } T { width: root.w; text: Tr.t("zb.remove.text"); size: 12.5px; wrap: true; tone: Theme.c.ink_2; } Rectangle { height: 12px; }
+                        VerticalLayout { spacing: 8px; Step { most: root.most; text: Tr.t("zb.remove.step_copy"); } Step { most: root.most; text: Buddy.step-launch; } if Buddy.steam-pending : Left { Pending { most: root.most; } } if !Buddy.steam-pending : Step { most: root.most; text: Tr.t("zb.remove.step_steam"); } }
+                        Rectangle { height: 16px; }
+                        if Buddy.confirm && !Buddy.steam-pending : HorizontalLayout { spacing: 8px; alignment: start; VerticalLayout { padding-bottom: 4px; T { width: root.most; text: Tr.t("zb.uninstall_warning"); size: 12.5px; wrap: true; } } Mid { Btn { text: Tr.t("common.cancel"); enabled: !Buddy.working; clicked => { Buddy.confirm = false; } } } Mid { Btn { full: Theme.c.danger; text: Tr.t("zb.uninstall_if"); enabled: !Buddy.working; clicked => { Buddy.uninstall(); } } } }
+                        if !Buddy.confirm || Buddy.steam-pending : HorizontalLayout { spacing: 8px; alignment: start; Btn { danger: true; icon: @image-url("icons/trash-1_75.svg"); text: Tr.t("zb.uninstall") + "…"; enabled: !Buddy.working && !Buddy.steam-pending; clicked => { Buddy.confirm = true; } } if Buddy.steam-pending : Mid { T { text: Tr.t("zb.remove.blocked"); size: 12.5px; tone: Theme.c.ink_3; } } } } } } } }
+}

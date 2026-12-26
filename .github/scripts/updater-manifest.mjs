@@ -1,7 +1,7 @@
 // Writes latest.json, the file the app's updater reads, from the release's assets and signatures.
 // node updater-manifest.mjs <version> <notes.md> <assets.json> <sig dir> [--important]
 // assets.json: `gh release view --json assets -q .assets` (name and url of each file).
-// Fails if a file was signed with a key other than the one in src-tauri/tauri.conf.json: an app
+// Fails if a file was signed with a key other than the one in native/tauri.conf.json: an app
 // built with the wrong public key could never install a real update.
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,7 +12,7 @@ if (!version || !notesFile || !assetsFile || !sigDir) {
   process.exit(2);
 }
 const assets = JSON.parse(readFileSync(assetsFile, 'utf8'));
-const conf = process.env.TAURI_CONF ?? 'src-tauri/tauri.conf.json';
+const conf = process.env.TAURI_CONF ?? 'native/tauri.conf.json';
 
 /** The 8-byte key id inside a minisign public key or signature (base64 of a two-line text). */
 function keyId(b64) {

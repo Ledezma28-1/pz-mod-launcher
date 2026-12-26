@@ -1,0 +1,132 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Spinner, Plate, Line, Btn, Press, Ring, Check, Field, Select, Area, Tips, Win, Measure, Fluid, Sheet, Rich, Flow, Keyed, Keys, Mid } from "base.slint";
+import { Search } from "order.slint";
+
+export struct SandPage { id: string, title: string, n: string, tip: string, current: bool, head: bool }
+export struct SandRow { kind: int, title: string, key: string, rich: Rich, help: string, standard: string, control: int, on: bool, current: int, choices: [string], value: string, changed: bool }
+
+export global Sand {
+    in property <int> state; in property <string> error; in property <float> done; in property <string> step;
+    in property <[string]> origins; in property <[int]> levels; in property <int> origin; in property <bool> loading; in property <bool> saving; in property <string> unsaved; in property <string> nothing;
+    in-out property <string> search; in-out property <bool> only-changed; in-out property <string> name; in-out property <bool> as-server: true; in-out property <bool> as-preset: true;
+    in property <[SandPage]> pages; in property <[SandRow]> rows; in-out property <length> top; in property <int> menus;
+    callback changed(); callback open-page(string); callback load(int); callback discard(); callback save(); callback copy(int);
+    callback toggle(int, bool); callback pick(int, int); callback number(int, string); callback write(int, string); callback reset(int);
+}
+
+component CopyItem inherits Rectangle {
+    in property <string> title; in property <string> help; in property <bool> lit; callback clicked(); callback entered();
+    height: 13px + 18.125px + about.height; accessible-role: button; accessible-label: title; accessible-description: help; accessible-action-default => { root.clicked(); }
+    if lit : Rectangle { border-radius: 4px; background: Theme.c.surface_3; } if lit && Keyed.on : Ring { }
+    T { x: 8px; y: 6px; width: self.natural; text: root.title; size: 12.5px; weight: 600; } about := T { x: 8px; y: 25.125px; width: root.width - 16px; text: root.help; size: 11.5px; wrap: true; tone: Theme.c.ink_3; }
+    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } changed has-hover => { if (self.has-hover) { root.entered(); } } }
+}
+component CopyMenu inherits Btn {
+    icon: @image-url("icons/copy-1_75.svg"); text: Tr.t("sb.copy"); after: @image-url("icons/chevron-down-2.svg"); property <int> lit; property <int> asked: Sand.menus;
+    showing: menu.is-open; function open() { root.lit = -1; menu.show(); } clicked => { open(); } changed asked => { if (asked > 0) { open(); } }
+    function act(i: int) { menu.close(); Sand.copy(i); }
+    Measure { lines := VerticalLayout { width: 294px; for k in ["ini", "lua", "cfg", "mods"] : T { width: 294px; text: Tr.t("sb.copy." + k + "_help"); size: 11.5px; wrap: true; } } }
+    menu := PopupWindow { x: root.width - 320px; y: 32px; width: 320px; height: 134.5px + lines.preferred-height; close-policy: no-auto-close;
+        Keys { init => { self.focus(); }
+            key-pressed(e) => { if (e.text == Key.Escape) { menu.close(); return accept; } if (e.text == Key.DownArrow || e.text == Key.Tab) { root.lit = mod(root.lit + 1, 4); return accept; } if (e.text == Key.UpArrow || e.text == Key.Backtab) { root.lit = root.lit <= 0 ? 3 : root.lit - 1; return accept; } if ((e.text == Key.Return || e.text == " ") && root.lit >= 0) { root.act(root.lit); return accept; } reject }
+            Sheet { width: parent.width; height: parent.height;
+                VerticalLayout { x: 5px; y: 5px; width: 310px; height: self.preferred-height; for k[i] in ["ini", "lua", "cfg", "mods"] : CopyItem { title: Tr.t("sb.copy." + k); help: Tr.t("sb.copy." + k + "_help"); lit: root.lit == i; entered => { root.lit = i; } clicked => { root.act(i); } } } } } }
+}
+
+component Helped inherits VerticalLayout {
+    in property <string> text; in property <string> tip; in property <bool> on; callback toggled(bool); alignment: center; horizontal-stretch: 0;
+    box := Check { gap: 5px; text: root.text; on: root.on; toggled(v) => { root.toggled(v); }
+        TouchArea { clicked => { root.toggled(!root.on); } changed has-hover => { if (self.has-hover) { Tips.over(root.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(root.tip); } } } }
+}
+
+component Tools inherits Rectangle {
+    property <length> tagged: Win.width > 1360px ? tag.natural + 6px : 0px; property <length> first: tagged + from.width + 10px + 240px + 10px + only.width + 10px + copy.width;
+    property <bool> one: first + 10px + form.preferred-width <= self.width - 32px;
+    height: (one ? 44px : 80px) + Theme.hair; vertical-stretch: 0; background: Theme.c.ground;
+    tag := T { visible: root.tagged > 0px; x: 16px; y: 8px + (28px - self.height) / 2; width: self.natural; text: Tr.t("sb.load_of"); size: 12.5px; tone: Theme.c.ink_2; }
+    from := Select { x: 16px + root.tagged; y: 8px; width: self.preferred-width; options: Sand.origins; levels: Sand.levels; current: Sand.origin; name: Tr.t("sb.load_of"); enabled: !Sand.loading; picked(i) => { Sand.load(i); } }
+    look := Search { x: from.x + from.width + 10px; y: 8px; width: 240px; placeholder: Tr.t("sb.search"); name: Tr.t("sb.search"); text <=> Sand.search; changed-text => { Sand.changed(); } }
+    only := Check { x: look.x + 250px; y: 8px + (28px - self.height) / 2; width: self.preferred-width; gap: 5px; text: Tr.t("sb.only_changed"); on: Sand.only-changed; toggled(v) => { Sand.only-changed = v; Sand.changed(); } }
+    copy := CopyMenu { x: root.width - 16px - self.width - (root.one ? form.preferred-width + 10px : 0px); y: 8px; width: self.preferred-width; }
+    form := HorizontalLayout { x: root.one ? root.width - 16px - self.preferred-width : 16px; y: root.one ? 8px : 44px; width: self.preferred-width; height: 28px; spacing: 8px;
+        Mid { T { text: Tr.t("sb.save_as"); size: 12.5px; tone: Theme.c.ink_2; } }
+        Field { width: 120px; text <=> Sand.name; placeholder: Tr.t("sb.name"); name: Tr.t("sb.name"); accepted => { Sand.save(); } }
+        Helped { tip: Tr.t("sb.as_server_help"); text: Tr.t("sb.as_server"); on: Sand.as-server; toggled(v) => { Sand.as-server = v; } }
+        Helped { tip: Tr.t("sb.as_preset_help"); text: Tr.t("sb.as_preset"); on: Sand.as-preset; toggled(v) => { Sand.as-preset = v; } }
+        Btn { primary: true; icon: @image-url("icons/save-1_75.svg"); text: Tr.t("sb.save"); enabled: !Sand.saving && Sand.name != "" && (Sand.as-server || Sand.as-preset); clicked => { Sand.save(); } }
+        if Sand.unsaved != "" : VerticalLayout { alignment: center; T { text: Sand.unsaved; num: true; tone: Theme.c.warn; } }
+        if Sand.unsaved != "" : Btn { subtle: true; text: Tr.t("sb.discard"); tip: Tr.t("sb.discard_help"); enabled: !Sand.saving; clicked => { Sand.discard(); } } }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+component Pages inherits Rectangle {
+    width: 230px; background: Theme.c.surface_2; accessible-role: groupbox; accessible-label: Tr.t("sb.pages");
+    list := Fluid { x: 0; y: 0; width: root.width - Theme.hair; height: root.height; content: all.preferred-height;
+        all := VerticalLayout { x: 6px; y: 0; width: list.inner - 12px; height: self.preferred-height; padding-top: 6px; padding-bottom: 16px; alignment: start;
+            for p in Sand.pages : Rectangle { height: p.head ? 30.671875px : 26px;
+                if p.head : T { x: 8px; y: 10px; width: self.natural; text: p.title; size: 11.5px; weight: 600; tone: Theme.c.ink_3; }
+                if !p.head : row := Press { name: p.title; accessible-item-selected: p.current; clicked => { Sand.open-page(p.id); }
+                    Plate { at: parent.absolute-position; w: parent.width; h: 26px; border-radius: 4px; background: p.current ? Theme.c.accent_soft : row.hover ? Theme.c.surface_3 : transparent; }
+                    T { x: 8px; y: (26px - self.height) / 2; width: min(self.natural, parent.width - 16px - (p.n != "" ? pill.width + 6px : 0px)); text: p.title; size: 12.5px; weight: p.current ? 600 : 400; }
+                    pill := Rectangle { visible: p.n != ""; x: parent.width - 8px - self.width; y: (26px - 16.675px) / 2; width: 12px + n.natural; height: 16.675px; Plate { at: parent.absolute-position; w: parent.width; h: parent.height; border-radius: 8.34px; background: Theme.c.surface; } n := T { x: 6px; width: self.natural; text: p.n; num: true; size: 11.5px; weight: 600; tone: Theme.c.accent; }
+                        if p.n != "" : TouchArea { mouse-cursor: pointer; clicked => { row.take-focus(); Sand.open-page(p.id); } changed has-hover => { if (self.has-hover) { Tips.over(p.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(p.tip); } } } }
+                    if row.ring : Ring { } } } } }
+    Line { x: root.width - self.width; y: 0; width: Theme.hair; height: root.height; }
+}
+
+component Number inherits Field {
+    in property <string> value; callback put(string);
+    changed value => { if (self.text != value) { self.text = value; } } init => { self.text = value; }
+    function done() { if (self.text != value) { root.put(self.text); self.text = value; } }
+    accepted => { done(); } left => { done(); }
+}
+component Written inherits Field {
+    in property <string> value; callback write(string);
+    changed value => { if (self.text != value) { self.text = value; } } init => { self.text = value; } edited => { root.write(self.text); }
+}
+
+component OptionRow inherits Rectangle {
+    in property <SandRow> r; in property <int> at; property <length> room: self.width - 316px; property <length> most: min(room, ch.natural);
+    Measure { ch := Ink { text: "000000000000000000000000000000000000000000000000000000000000000000000000000"; size: 12.5px; } name := Ink { text: root.r.title; weight: root.r.changed ? 600 : 400; } dot := Ink { text: " •"; weight: 600; } key := Ink { text: root.r.key; size: 11.5px; mono: true; } gap := Ink { text: "a a"; } none := Ink { text: "aa"; } }
+    property <length> space: gap.natural - none.natural; property <length> mark: r.changed ? dot.natural : 0px;
+    property <bool> one: name.natural + mark + (r.key != "" ? space + 6px + key.natural : 0px) <= room; property <length> named: one ? 18.84375px : name-rich-tall;
+    property <length> name-rich-tall; property <length> tall: r.control == 0 ? 24px : r.control == 4 ? area-tall : 28px; property <length> area-tall: 28px;
+    property <length> text-tall: named + (r.help != "" ? 2px + help.height : 0px) + 2px + standard.height;
+    height: 16px + max(text-tall, tall) + Theme.hair; vertical-stretch: 0;
+    if one : T { x: 0; y: 8px; width: name.natural; text: root.r.title; weight: root.r.changed ? 600 : 400; }
+    if one && r.changed : Ink { x: name.natural; y: 8px; width: self.natural; text: " •"; weight: 600; tone: Theme.c.accent; }
+    if one && r.key != "" : T { x: name.natural + root.mark + root.space + 6px; y: 8px + name.base - self.base; width: self.natural; text: root.r.key; size: 11.5px; mono: true; tone: Theme.c.ink_3; }
+    if !one : Flow { x: 0; y: 8px; width: root.room; rich: root.r.rich; size: 13px; init => { root.name-rich-tall = self.height; } changed height => { root.name-rich-tall = self.height; } }
+    help := T { visible: root.r.help != ""; x: 0; y: 8px + root.named + 2px; width: root.most; text: root.r.help; size: 12.5px; wrap: true; tone: Theme.c.ink_2; }
+    standard := T { x: 0; y: 8px + root.text-tall - self.height; width: root.room; text: root.r.standard; size: 11.5px; wrap: true; tone: Theme.c.ink_3; }
+    if r.control == 0 : Check { x: root.width - 54px; y: 10px; width: 21px; name: root.r.title; on: root.r.on; toggled(v) => { Sand.toggle(root.at, v); } }
+    if r.control == 1 : Select { x: root.width - 293px; y: 8px; width: 260px; name: root.r.title; options: root.r.choices; current: root.r.current; picked(n) => { Sand.pick(root.at, n); } }
+    if r.control == 2 : Number { x: root.width - 293px; y: 8px; width: 260px; name: root.r.title; value: root.r.value; put(t) => { Sand.number(root.at, t); } }
+    if r.control == 3 : Written { x: root.width - 293px; y: 8px; width: 260px; name: root.r.title; value: root.r.value; write(t) => { Sand.write(root.at, t); } }
+    if r.control == 4 : Area { x: root.width - 293px; y: 8px; width: 260px; name: root.r.title; value: root.r.value; write(t) => { Sand.write(root.at, t); } changed height => { root.area-tall = self.height; } }
+    if r.changed : Btn { x: root.width - 27px; y: 8px + (root.tall - 24px) / 2; width: 27px; height: 24px; subtle: true; pad: 6px; icon-size: 13px; icon: @image-url("icons/rotate-ccw-1_75.svg"); name: Tr.t("sb.reset"); tip: Tr.t("sb.reset"); clicked => { Sand.reset(root.at); } }
+    Line { x: 0; y: root.height - self.height; width: root.width; tone: Theme.c.line.with-alpha(0.55); }
+}
+
+component Options inherits Rectangle {
+    background: Theme.c.surface; clip: true;
+    Measure { ch := Ink { text: "000000000000000000000000000000000000000000000000000000000000000000000000000"; size: 12.5px; } }
+    list := Fluid { width: root.width; height: root.height; content: all.preferred-height; top <=> Sand.top;
+        all := VerticalLayout { x: 16px; y: 0; width: list.inner - 32px; height: self.preferred-height; padding-top: 6px; padding-bottom: 24px; alignment: start;
+            if Sand.nothing != "" : VerticalLayout { padding: 16px; padding-top: 24px; padding-bottom: 24px; T { text: Sand.nothing; wrap: true; tone: Theme.c.ink_3; } }
+            for r[i] in Sand.rows : VerticalLayout { alignment: start;
+                if r.kind == 0 : VerticalLayout { padding-top: 16px; padding-bottom: 4px; T { text: r.title; size: 15px; weight: 600; } }
+                if r.kind == 1 : HorizontalLayout { padding-top: 8px; padding-bottom: 4px; alignment: start; T { width: min(ch.natural, all.width); text: r.title; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } }
+                if r.kind == 2 : VerticalLayout { padding-top: i > 0 && Sand.rows[i - 1].kind < 2 ? 12px : 16px; padding-bottom: 2px; T { text: r.title; size: 12.5px; weight: 600; tone: Theme.c.ink_2; } }
+                if r.kind == 3 : HorizontalLayout { alignment: start; OptionRow { width: min(1040px, all.width); r: r; at: i; } } } } }
+}
+
+export component SandboxTab inherits Rectangle {
+    if Sand.state == 1 : Rectangle { Icon { x: 16px; y: 24px + (18.85px - 15px) / 2; size: 15px; source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; } T { x: 37px; y: 24px; width: root.width - 53px; text: Sand.error; wrap: true; tone: Theme.c.danger; } }
+    if Sand.state == 2 : Rectangle { accessible-role: progress-indicator; accessible-label: Tr.t("sb.loading"); accessible-value: Sand.step;
+        property <length> w: min(420px, root.width - 32px); property <length> tall: 80.85px + (Sand.step != "" ? 24.675px : 0px); property <length> x0: (root.width - w) / 2; property <length> y0: (root.height - tall) / 2 + 24px;
+        words := T { x: x0 + (w - self.width - 21px) / 2 + 21px; y: y0; width: self.natural; text: Tr.t("sb.loading"); }
+        Spinner { x: words.x - 21px; y: y0 + 1.925px; tint: Theme.c.accent; }
+        Rectangle { x: x0; y: y0 + 28.85px; width: w; height: 4px; border-radius: 2px; background: Theme.c.surface_3; clip: true; Rectangle { x: 0; width: w * Sand.done; background: Theme.c.accent; animate width { duration: Theme.dur; easing: cubic-bezier(0.16, 1, 0.3, 1); } } }
+        T { x: x0 + (w - self.width) / 2; y: y0 + 40.85px; width: self.natural; text: Sand.step; size: 11.5px; tone: Theme.c.ink_3; } }
+    if Sand.state == 3 : VerticalLayout { Tools { } HorizontalLayout { vertical-stretch: 1; Pages { } Options { horizontal-stretch: 1; } } }
+}

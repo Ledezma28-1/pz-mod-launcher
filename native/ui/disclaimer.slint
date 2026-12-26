@@ -1,0 +1,35 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Line, Icon, Mid, Left, Plate, Btn, Check, Segments, Scroll } from "base.slint";
+import { Shell } from "shell.slint";
+import { Settings } from "settings.slint";
+
+export component Disclaimer inherits Scroll {
+    property <bool> hide: !Settings.disclaimer-at-start;
+    ch := Ink { visible: false; text: "0000000000000000000000000000000000000000000000000000000000000000"; }
+    property <length> w: min(ch.natural, self.width - 60px);
+    content: sheet.preferred-height + 96px;
+    sheet := VerticalLayout {
+        x: (root.inner - root.w) / 2; y: 48px; width: root.w; alignment: start;
+        Left { Segments { name: Tr.t("settings.language"); options: ["Español", "English"]; current: Tr.language == "en" ? 1 : 0; picked(i) => { Shell.set-language(i); } } }
+        Rectangle { height: 18px; }
+        T { width: root.w; text: Tr.t("disclaimer.title"); size: 19px; weight: 600; wrap: true; }
+        Rectangle { height: 14px; }
+        T { width: root.w; text: Tr.t("disclaimer.p1"); lh: 20.140625px; tone: Theme.c.ink_2; wrap: true; }
+        Rectangle { height: 12px; }
+        java := Rectangle { height: inside.preferred-height;
+            Plate { at: java.absolute-position; w: java.width; h: java.height; border-width: Theme.hair; border-radius: 4px; border-color: Theme.c.line_strong; background: Theme.c.warn_soft; }
+            Icon { x: 15px; y: 15px; source: @image-url("icons/shield-alert-1_75.svg"); tint: Theme.c.warn; size: 18px; }
+            inside := VerticalLayout { padding: 12px + Theme.hair; padding-left: 42px + Theme.hair; padding-right: 14px + Theme.hair;
+                T { text: Tr.t("disclaimer.java_title"); size: 15px; weight: 600; }
+                Rectangle { height: 4px; }
+                T { width: root.w - 56px - 2 * Theme.hair; text: Tr.t("disclaimer.p2"); lh: 20.140625px; wrap: true; } } }
+        Rectangle { height: 14px; }
+        T { width: root.w; text: Tr.t("disclaimer.p3"); lh: 20.140625px; tone: Theme.c.ink_2; wrap: true; }
+        Rectangle { height: 20px; }
+        Line { }
+        Rectangle { height: 14px; }
+        HorizontalLayout { height: 32px; alignment: space-between;
+            Mid { Check { text: Tr.t("disclaimer.hide"); size: 13px; gap: 6px; tone: Theme.c.ink_2; on: root.hide; toggled(v) => { root.hide = v; } } }
+            Btn { primary: true; big: true; text: Tr.t("disclaimer.ok"); clicked => { Shell.close-disclaimer(root.hide); } } }
+    }
+}

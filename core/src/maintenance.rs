@@ -1,16 +1,5 @@
 use std::path::{Path, PathBuf};
 
-pub const WEBVIEW_CACHES: [&str; 8] = [
-    r"Default\Cache",
-    r"Default\Code Cache",
-    r"Default\GPUCache",
-    r"Default\DawnGraphiteCache",
-    r"Default\DawnWebGPUCache",
-    "GrShaderCache",
-    "ShaderCache",
-    "component_crx_cache",
-];
-
 pub fn dir_size(path: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(path) else {
         return 0;
@@ -25,21 +14,12 @@ pub fn dir_size(path: &Path) -> u64 {
         .sum()
 }
 
-fn cache_dirs(root: &Path) -> Vec<PathBuf> {
-    if cfg!(windows) {
-        WEBVIEW_CACHES.iter().map(|c| root.join(c)).collect()
-    } else {
-        vec![root.join("WebKitCache")]
-    }
-}
-
-pub fn clear_webview_cache(root: &Path) -> u64 {
-    cache_dirs(root)
-        .into_iter()
+pub fn remove_dirs(dirs: &[PathBuf]) -> u64 {
+    dirs.iter()
         .filter(|p| p.is_dir())
         .map(|p| {
-            let size = dir_size(&p);
-            if std::fs::remove_dir_all(&p).is_ok() {
+            let size = dir_size(p);
+            if std::fs::remove_dir_all(p).is_ok() {
                 size
             } else {
                 0
@@ -48,18 +28,20 @@ pub fn clear_webview_cache(root: &Path) -> u64 {
         .sum()
 }
 
-pub fn forget_webview_forms(root: &Path) -> std::io::Result<()> {
-    for name in ["Web Data", "Web Data-journal"] {
-        match std::fs::remove_file(root.join("Default").join(name)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-pub fn webview_cache_size(root: &Path) -> u64 {
-    cache_dirs(root).iter().map(|p| dir_size(p)).sum()
+pub fn old_installers(temp: &Path) -> Vec<PathBuf> {
+    let ours = |n: &str| {
+        n.strip_prefix("PZ Mod Manager-")
+            .and_then(|r| r.split_once("-updater-"))
+            .is_some_and(|(v, _)| v.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    let Ok(all) = std::fs::read_dir(temp) else {
+        return Vec::new();
+    };
+    all.flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| e.file_name().to_str().is_some_and(ours))
+        .map(|e| e.path())
+        .collect()
 }
 
 pub fn old_logs(folder: &Path, today: &str) -> Vec<PathBuf> {

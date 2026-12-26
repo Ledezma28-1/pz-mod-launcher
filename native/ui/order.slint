@@ -1,0 +1,410 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Press, Ring, Box, Check, Field, Select, Scroll, Sheet, Tips, Win, Measure, Keyed, Keys } from "base.slint";
+import { Profile } from "profile.slint";
+
+export struct OrderRow {
+    head: bool, key: string, name: string, tip: string,
+    slot: int, n: string, id: string, kind: string, java: bool, version: string, source: string, state: string, severity: int,
+    enabled: bool, pinned: bool, rule: string, marked: bool, first: bool, last: bool,
+    named: bool, count: string, check: int, total: int, folded: bool, problems: int, blocked: bool, toggle-tip: string, place: int,
+    from: float,
+}
+export struct Stroke { path: string, tone: int, phase: float }
+export struct Dot { y: float, tone: int }
+
+export global Order {
+    in property <[OrderRow]> rows; in property <string> selected; in property <int> selected-row: -1; in property <[Stroke]> strokes; in property <[Dot]> dots;
+    in property <bool> manual; in property <bool> filtering; in property <string> nothing; in-out property <string> search;
+    in property <[string]> sections; in property <[string]> move-options; in property <string> move-one;
+    in property <int> marked; in property <string> marked-text; in property <[int]> categories; in property <string> filter-note;
+    in-out property <length> top; in-out property <length> tall;
+    in property <[int]> flight; in-out property <bool> flying; in property <bool> still; property <duration> flew;
+    out property <float> travel: flying ? 1 - eased((animation-tick() - flew) / 320ms, 0.45, 0, 0.15, 1) : 0;
+    public function fly() { flew = animation-tick(); flying = true; }
+    in-out property <bool> unfolding; property <duration> unfolds;
+    out property <float> unfolded: unfolding ? eased((animation-tick() - unfolds) / 252ms, 0.16, 1, 0.3, 1) : 1;
+    public function unfold(after: duration) { unfolds = animation-tick() + after; unfolding = true; }
+    pure callback eased(float, float, float, float, float) -> float;
+    in-out property <string> editing; in property <string> name-error;
+    in-out property <int> menus;
+    callback click(int, bool, bool); callback toggle(int); callback remove(int); callback step(int, int); callback jump-to(int, string); callback key(string, bool) -> bool; callback searched(); callback scrolled();
+    callback fold(int, bool); callback toggle-section(int); callback first-problem(int); callback rename(int); callback save-name(string); callback cancel-name(); callback move-section(int, int); callback delete-section(int); callback sort-section(int);
+    callback start-drag(int); callback drop(int, int); callback cancel-drag();
+    callback toggle-manual(); callback new-section(); callback from-categories(); callback assign(int); callback batch(bool); callback remove-marked(); callback clear-marks(); callback bulk(int, bool);
+}
+
+export struct AddRow { name: string, id: string, kind: string, java: bool, chosen: bool }
+export global Add {
+    in-out property <bool> open; in-out property <string> search; in property <bool> reading; in property <string> error; in property <string> none; in property <[AddRow]> rows;
+    in property <string> all-text; in property <int> chosen; in property <string> button; in-out property <bool> enable: true; in-out property <int> section; in property <[string]> sections; in property <bool> with-sections;
+    callback opened(); callback searched(); callback mark(int, bool); callback all(); callback add(); callback workshop();
+}
+
+global Cols {
+    in-out property <length> wide; in-out property <length> whole;
+    property <bool> m: Order.manual;
+    out property <int> room: whole > 780px ? 0 : whole > 560px ? 1 : 2;
+    out property <length> margin: room == 2 ? 36px : 40px; out property <length> arrows: !m ? 0px : room == 2 ? 42px : 46px;
+    out property <length> n: m ? (room == 0 ? 56px : room == 1 ? 52px : 48px) : (room == 0 ? 44px : room == 1 ? 40px : 36px);
+    out property <length> kind: room == 0 ? 72px : room == 1 ? 56px : 52px; out property <length> version: room == 0 ? 84px : room == 1 ? (m ? 60px : 64px) : 0px; out property <length> source: room == 0 ? 88px : 0px;
+    property <length> spare: max(0px, wide - x-name - kind - version - source - end - 164px - 300px);
+    out property <length> state: room == 0 ? 164px + min(260px, spare / 2) : room == 1 ? 132px : 124px; out property <length> end: room == 2 ? 28px : 32px;
+    property <length> least: m ? (room == 0 ? 150px : room == 1 ? 120px : 96px) : (room == 0 ? 220px : room == 1 ? 150px : 120px);
+    out property <length> name: max(least, wide - x-name - kind - version - source - state - end);
+    out property <length> x-arrows: margin + 18px; out property <length> x-check: x-arrows + arrows; out property <length> x-n: x-check + 28px; out property <length> x-name: x-n + n;
+    out property <length> x-kind: x-name + name; out property <length> x-version: x-kind + kind; out property <length> x-source: x-version + version; out property <length> x-state: x-source + source; out property <length> x-end: x-state + state;
+}
+
+global Drag { in-out property <int> from: -1; in-out property <int> to: -1; in-out property <bool> section; }
+
+component Handle inherits Rectangle {
+    in property <int> k; in property <bool> shown; in property <bool> section; in property <length> body;
+    in property <int> rows;
+    callback edge(length);
+    ta := TouchArea { enabled: !Order.filtering; mouse-cursor: grab;
+        function under() -> int { return max(0, min(root.rows - 1, floor((self.absolute-position.y + self.mouse-y - root.body) / 30px))); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { Drag.section = root.section; Drag.from = root.k; Drag.to = root.k; Order.start-drag(root.k); }
+            if (e.kind == PointerEventKind.up && Drag.from >= 0) { let from = Drag.from; let to = Drag.to; Drag.from = -1; Drag.to = -1; Order.drop(from, to); }
+            if (e.kind == PointerEventKind.cancel) { Drag.from = -1; Drag.to = -1; Order.cancel-drag(); }
+        }
+        moved => { if (Drag.from >= 0) { Drag.to = self.under(); root.edge(self.absolute-position.y + self.mouse-y); } }
+        changed has-hover => { if (self.has-hover) { Tips.over(Tr.t("table.move"), self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(Tr.t("table.move")); } } }
+    if root.shown && !Order.filtering : Icon { x: 2px; y: (root.height - 14px) / 2; source: @image-url("icons/grip-vertical-1_5.svg"); tint: Theme.c.ink_3; }
+}
+
+component Small inherits Press {
+    in property <image> icon; in property <length> size: 14px; in property <bool> danger; in property <color> tone: Theme.c.ink_2;
+    width: 24px; height: 24px; name: self.tip;
+    if root.hover : Plate { at: root.absolute-position; w: root.width; h: root.height; border-width: Theme.hair; border-color: Theme.c.line_strong; border-radius: 4px; background: Theme.c.surface_2; }
+    Icon { x: (root.width - root.size) / 2; y: (root.height - root.size) / 2; size: root.size; source: root.icon; tint: !root.enabled ? Theme.c.ink_3.with-alpha(0.45) : root.hover ? (root.danger ? Theme.c.danger : Theme.c.ink) : root.tone; }
+    if root.ring : Ring { }
+}
+
+component Slot inherits Rectangle {
+    in property <string> n; in property <string> name;
+    callback go(string);
+    width: 42px; height: 22px;
+    accessible-role: text-input; accessible-label: name; accessible-value: input.text;
+    Plate { at: root.absolute-position; w: 42px; h: 22px; border-radius: 4px; border-width: Theme.hair; border-color: ta.has-hover ? Theme.c.line_strong : Theme.c.line; background: Theme.c.surface; opacity: Profile.taken ? 0.6 : 1; }
+    changed n => { input.text = n; }
+    ta := TouchArea { mouse-cursor: text; clicked => { input.focus(); }
+    input := TextInput { x: 6px; y: 16.001px - 12.5px * Theme.sans-up; height: self.preferred-height; width: 30px; text: root.n; single-line: true; horizontal-alignment: right; font-size: 12.5px; font-family: Theme.sans; color: Theme.c.ink; enabled: !Profile.taken; accessible-role: none;
+        selection-background-color: Theme.c.accent_soft_2; selection-foreground-color: Theme.c.ink;
+        function done() { if (self.text != root.n) { let asked = self.text; self.text = root.n; root.go(asked); } }
+        changed has-focus => { if (self.has-focus) { self.select-all(); } else { self.done(); } }
+        accepted => { self.done(); self.clear-focus(); }
+        key-pressed(e) => { if (e.text == Key.Escape) { self.text = root.n; self.clear-focus(); return accept; } reject } } }
+    if input.has-focus : Ring { out: 1px; }
+}
+
+component ModRow inherits Rectangle {
+    in property <OrderRow> m; in property <int> k; in property <length> body; in property <int> rows;
+    callback edge(length); callback used();
+    property <bool> chosen: m.key == Order.selected; property <bool> lit: ta.has-hover || chosen || m.marked;
+    property <color> soft: m.enabled ? Theme.c.ink_2 : Theme.c.ink_3;
+    property <length> tall: self.height - Theme.hair;
+    accessible-role: list-item; accessible-label: m.name; accessible-description: m.state; accessible-item-selected: chosen; accessible-item-index: m.slot;
+    Plate { at: root.absolute-position; w: root.width; h: root.height; background: (Drag.from == root.k && !Drag.section) || (root.m.marked && root.chosen) ? Theme.c.accent_soft_2 : root.chosen || root.m.marked ? Theme.c.accent_soft : ta.has-hover ? Theme.c.surface_2.mix(Theme.c.surface, 60%) : Theme.c.surface;
+        animate background { duration: Order.still ? 0ms : Theme.fast; easing: cubic-bezier(0.16, 1, 0.3, 1); } }
+    Line { x: 0; y: root.tall; width: root.width; tone: Theme.c.line.with-alpha(0.55); }
+    ta := TouchArea {
+        property <bool> over-state: self.has-hover && root.m.tip != "" && self.mouse-x > Cols.x-state && self.mouse-x < Cols.x-end;
+        changed over-state => { if (self.over-state) { Tips.over(root.m.tip, root.absolute-position.x + self.mouse-x, root.absolute-position.y + self.mouse-y); } else { Tips.out(root.m.tip); } }
+        property <string> whole: root.m.name + (root.m.id != "" ? " · " + root.m.id : "");
+        property <bool> over-name: self.has-hover && name.width < name.natural && self.mouse-x > Cols.x-name && self.mouse-x < Cols.x-kind;
+        changed over-name => { if (self.over-name) { Tips.over(self.whole, root.absolute-position.x + self.mouse-x, root.absolute-position.y + self.mouse-y); } else { Tips.out(self.whole); } }
+        property <bool> over-rule: self.has-hover && root.m.rule != "" && self.mouse-x < Cols.margin;
+        changed over-rule => { if (self.over-rule) { Tips.over(root.m.rule, root.absolute-position.x + self.mouse-x, root.absolute-position.y + self.mouse-y); } else { Tips.out(root.m.rule); } }
+        pointer-event(e) => { if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.has-hover && self.mouse-y >= 0px && self.mouse-y < self.height) { root.used(); Order.click(root.k, e.modifiers.control || e.modifiers.meta, e.modifiers.shift); } }
+        if root.m.rule != "" : Rectangle { x: Cols.margin - 6px; y: 9px; width: 3px; height: 12px; Plate { at: parent.absolute-position; w: 3px; h: 12px; border-radius: 1.5px; background: Theme.c.warn; } }
+        Handle { x: Cols.margin; y: 0; width: 18px; height: root.tall; k: root.k; shown: ta.has-hover || root.chosen; body: root.body; rows: root.rows; edge(y) => { root.edge(y); } }
+        if Order.manual : Small { x: Cols.x-arrows; y: (root.tall - 24px) / 2; width: (Cols.arrows - 2px) / 2; tab: false; icon: @image-url("icons/chevron-up-2.svg"); tip: Tr.n("table.up", root.m.name); enabled: !root.m.first && !Profile.taken; clicked => { root.used(); Order.step(root.k, -1); } }
+        if Order.manual : Small { x: Cols.x-arrows + (Cols.arrows + 2px) / 2; y: (root.tall - 24px) / 2; width: (Cols.arrows - 2px) / 2; tab: false; icon: @image-url("icons/chevron-down-2.svg"); tip: Tr.n("table.down", root.m.name); enabled: !root.m.last && !Profile.taken; clicked => { root.used(); Order.step(root.k, 1); } }
+        Rectangle { x: Cols.x-check; y: 0; width: 28px; height: root.tall;
+            accessible-role: checkbox; accessible-checkable: true; accessible-checked: root.m.enabled; accessible-label: Tr.n("table.set_enabled", root.m.name); accessible-action-default => { Order.toggle(root.k); }
+            Box { x: 7px; y: (root.tall - 14px) / 2; on: root.m.enabled; pace: Order.still ? 0ms : Theme.fast; }
+            TouchArea { x: 3px; width: 22px; mouse-cursor: pointer; clicked => { root.used(); Order.toggle(root.k); } } }
+        if Order.manual : Slot { x: Cols.x-n + 4px; y: (root.tall - 22px) / 2; n: root.m.n; name: Tr.n("table.slot", root.m.name); go(text) => { root.used(); Order.jump-to(root.k, text); } }
+        if !Order.manual : T { x: Cols.x-n; y: (root.tall - self.height) / 2; width: Cols.n - 10px; text: root.m.n; num: true; size: 12.5px; tone: Theme.c.ink_3; align: right; }
+        property <length> id-room: Cols.room == 0 && root.m.id != "" ? min(id.natural, 0.4 * (Cols.name - 12px)) : 0px;
+        name := T { x: Cols.x-name; y: (root.tall - self.height) / 2; width: min(self.natural, max(0px, Cols.name - 12px - (id-room > 0 ? id-room + 8px : 0px) - (root.m.pinned ? 20px : 0px))); text: root.m.name; tone: root.m.enabled ? Theme.c.ink : Theme.c.ink_3; }
+        id := T { visible: id-room > 0; x: name.x + name.width + 8px; y: name.y + name.base - self.base; width: id-room; text: root.m.id; size: 11.5px; mono: true; tone: Theme.c.ink_3; }
+        if root.m.pinned : Icon { x: name.x + name.width + 8px + (id-room > 0 ? id-room + 8px : 0px); y: (root.tall - 12px) / 2; size: 12px; source: @image-url("icons/pin-2.svg"); tint: Theme.c.ink_3; }
+        T { x: Cols.x-kind; y: name.y + name.base - self.base; width: Cols.kind; text: root.m.kind; size: 11.5px; weight: root.m.java ? 600 : 400; tone: !root.m.enabled ? Theme.c.ink_3 : root.m.java ? Theme.c.accent : Theme.c.ink_2; }
+        if Cols.version > 0 : T { x: Cols.x-version; y: (root.tall - self.height) / 2; width: Cols.version; text: root.m.version; size: 12.5px; mono: true; tone: root.soft; }
+        if Cols.source > 0 : T { x: Cols.x-source; y: (root.tall - self.height) / 2; width: Cols.source; text: root.m.source; size: 12.5px; tone: root.soft; }
+        if root.m.severity > 0 : Rectangle { x: Cols.x-state; y: (root.tall - (name.height + 16.0625px - name.base)) / 2; width: Cols.state; height: 18.125px;
+            property <color> tone: root.m.severity == 4 ? Theme.c.danger : root.m.severity == 3 ? Theme.c.warn : root.m.severity == 2 ? Theme.c.ink_2 : Theme.c.ink_3;
+            Icon { x: 0; y: (parent.height - 14px) / 2; source: root.m.severity == 4 ? @image-url("icons/circle-x-2.svg") : root.m.severity == 3 ? @image-url("icons/triangle-alert-2.svg") : @image-url("icons/info-2.svg"); tint: tone; }
+            T { x: 19px; y: 0; width: min(self.natural, parent.width - 19px); text: root.m.state; size: 12.5px; weight: 500; tone: tone; } }
+        if root.lit : Small { x: Cols.x-end + (Cols.end - 24px) / 2; y: (root.tall - 24px) / 2; tab: false; danger: true; tone: Theme.c.ink_3; icon: @image-url("icons/x-2.svg"); tip: Tr.n("table.remove", root.m.name); enabled: !Profile.taken; clicked => { root.used(); Order.remove(root.k); } }
+    }
+}
+
+component Option inherits Press {
+    in property <string> text; in property <bool> marks; in property <bool> on; in property <bool> lit;
+    in property <length> pad: marks ? 4px : 8px;
+    height: marks ? 28px : 26px; name: text; horizontal-stretch: 0; preferred-width: 2 * pad + label.natural + (marks ? 26px : 0px); accessible-checkable: marks; accessible-checked: on;
+    property <bool> keyed: root.ring || (root.lit && Keyed.on);
+    if root.hover || root.keyed : Rectangle { border-radius: 4px; background: Theme.c.surface_2; }
+    if root.keyed : Ring { }
+    if root.on : Icon { x: root.pad + 1px; y: (root.height - 14px) / 2; source: @image-url("icons/check-2.svg"); }
+    label := Ink { x: root.pad + (root.marks ? 22px : 0px); y: (root.height - self.height) / 2; width: min(self.natural, root.width - self.x - 8px); text: root.text; size: 12.5px; tone: root.enabled ? Theme.c.ink : Theme.c.ink_3; }
+}
+
+component HeadRow inherits Rectangle {
+    in property <OrderRow> m; in property <int> k; in property <length> body; in property <int> rows;
+    callback edge(length);
+    property <bool> chosen: keys.has-focus && m.named; property <bool> editing: m.named && Order.editing == m.key;
+    property <length> middle: Theme.hair + (self.height - 2 * Theme.hair) / 2;
+    accessible-role: list-item; accessible-label: m.name; accessible-description: m.count;
+    Plate { at: root.absolute-position; w: root.width; h: root.height; background: Drag.from == root.k && Drag.section ? Theme.c.accent_soft_2 : root.chosen ? Theme.c.accent_soft : root.m.named ? Theme.c.surface_2 : Theme.c.surface_2.mix(Theme.c.surface, 50%); }
+    Line { x: 0; y: 0; width: root.width; } Line { x: 0; y: root.height - self.height; width: root.width; }
+    keys := FocusScope {
+        focus-on-click: true; focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if (!root.m.named) { return reject; }
+            if (e.text == Key.F2) { Order.rename(root.k); return accept; }
+            if (e.modifiers.alt && e.text == Key.UpArrow) { Order.move-section(root.k, -1); return accept; }
+            if (e.modifiers.alt && e.text == Key.DownArrow) { Order.move-section(root.k, 1); return accept; }
+            reject
+        }
+        ta := TouchArea {
+            clicked => { keys.focus(); }
+            double-clicked => { if (root.m.named && self.mouse-x > title.x && self.mouse-x < title.x + title.width) { Order.rename(root.k); } }
+            if root.m.named : Handle { x: Cols.margin; y: 0; width: 18px; height: root.height; k: root.k; section: true; shown: ta.has-hover || root.chosen; body: root.body; rows: root.rows; edge(y) => { root.edge(y); } }
+            check := Press { x: Cols.margin + 18px; y: root.middle - 11px; width: 28px; height: 22px; name: root.m.toggle-tip; tip: root.m.toggle-tip; enabled: root.m.total > 0 && !Profile.taken; clicked => { Order.toggle-section(root.k); }
+                accessible-role: checkbox; accessible-checkable: true; accessible-checked: root.m.check == 1;
+                Box { x: 7px; y: 4px; on: root.m.check > 0; some: root.m.check == 2; opacity: check.enabled || Profile.taken ? 1 : 0.5; pace: Order.still ? 0ms : Theme.fast; if check.ring : Ring { } } }
+            property <length> from: Cols.margin + 46px;
+            if root.m.named : fold := Press { x: from; y: root.middle - 11px; width: 22px; height: 22px; name: Tr.t("sections.fold"); tip: Tr.t("sections.fold"); accessible-expandable: true; accessible-expanded: !root.m.folded;
+                clicked => { Order.fold(root.k, self.alt); }
+                if fold.hover : Rectangle { border-radius: 4px; background: Theme.c.surface; }
+                Icon { x: 4px; y: 4px; source: root.m.folded ? @image-url("icons/chevron-right-2.svg") : @image-url("icons/chevron-down-2.svg"); tint: fold.hover ? Theme.c.ink : Theme.c.ink_2; }
+                if fold.ring : Ring { } }
+            title := T { visible: !root.editing; x: from + (root.m.named ? 28px : 4px); y: root.middle - self.height / 2; width: root.editing ? 220px : min(self.natural, max(0px, root.width - self.x - 260px)); text: root.m.name; size: 12.5px; weight: root.m.named ? 600 : 500; tone: root.m.named ? Theme.c.ink : Theme.c.ink_2; }
+            if root.editing : name := Field { x: title.x; y: root.middle - 11px; width: 220px; height: 22px; weight: 600; text: root.m.key; name: Tr.t("sections.name");
+                init => { self.take-focus(); self.select-all(); } accepted => { Order.save-name(self.text); } cancelled => { Order.cancel-name(); } left => { Order.save-name(self.text); } }
+            if root.editing && Order.name-error != "" : Rectangle { x: title.x; y: root.middle + 15px; width: why.natural + 18px; height: 24.7px; border-width: Theme.hair; border-color: Theme.c.danger; border-radius: 4px; background: Theme.c.surface; accessible-role: AccessibleRole.text; accessible-label: Order.name-error;
+                why := Ink { x: 9px; y: 4px; width: self.natural; text: Order.name-error; size: 11.5px; tone: Theme.c.danger; } }
+            count := T { x: title.x + title.width + 6px; y: root.middle - self.height / 2; width: self.natural; text: root.m.count; num: true; size: 11.5px; tone: Theme.c.ink_3; }
+            if root.m.problems > 0 : problems := Press { x: count.x + count.width + 6px; y: root.middle - 10px; width: 30px + figure.natural; height: 20px; name: root.m.tip; tip: root.m.tip; clicked => { Order.first-problem(root.k); }
+                property <color> tone: root.m.blocked ? Theme.c.danger : Theme.c.warn;
+                if problems.hover : Plate { at: problems.absolute-position; w: problems.width; h: 20px; border-width: Theme.hair; border-color: Theme.c.line_strong; border-radius: 4px; background: Theme.c.surface; }
+                Icon { x: 7px; y: 3.5px; size: 13px; source: root.m.blocked ? @image-url("icons/circle-x-2.svg") : @image-url("icons/triangle-alert-2.svg"); tint: problems.tone; }
+                figure := Ink { x: 23px; y: (20px - self.height) / 2; width: self.natural; text: root.m.problems; num: true; size: 11.5px; weight: 600; tone: problems.tone; }
+                if problems.ring : Ring { } }
+            if root.m.named : Rectangle { x: root.width - 134px; y: root.middle - 12px; width: 128px; height: 24px; opacity: ta.has-hover || root.chosen || a.ring || b.ring || c.ring || d.ring || more.ring ? 1 : 0; HorizontalLayout { spacing: 2px;
+                a := Small { icon: @image-url("icons/pencil-2.svg"); size: 13px; tip: Tr.t("sections.rename"); enabled: !Profile.taken; clicked => { Order.rename(root.k); } }
+                b := Small { icon: @image-url("icons/chevron-up-2.svg"); tip: Tr.t("sections.move_up"); enabled: root.m.place > 0 && !Profile.taken; clicked => { Order.move-section(root.k, -1); } }
+                c := Small { icon: @image-url("icons/chevron-down-2.svg"); tip: Tr.t("sections.move_down"); enabled: root.m.place < Order.sections.length - 1 && !Profile.taken; clicked => { Order.move-section(root.k, 1); } }
+                d := Small { icon: @image-url("icons/trash-1_75.svg"); size: 13px; danger: true; tip: Tr.t("sections.delete") + ": " + Tr.t("sections.delete_help"); enabled: !Profile.taken; clicked => { Order.delete-section(root.k); } }
+                more := Small { icon: @image-url("icons/ellipsis-2.svg"); tip: Tr.t("sections.menu"); accessible-expandable: true; showing: menu.is-open; clicked => { menu.show(); }
+                    menu := PopupWindow { x: 24px - 220px; y: 28px; width: 220px; height: 38px + 2 * Theme.hair; close-policy: no-auto-close;
+                        Keys { key-pressed(e) => { if (e.text == Key.Escape) { menu.close(); return accept; } reject }
+                            Sheet { Option { x: 6px + Theme.hair; y: 6px + Theme.hair; width: 208px - 2 * Theme.hair; text: Tr.t("sections.sort_this"); enabled: !Profile.taken && root.m.total > 1; init => { self.take-focus(); } clicked => { menu.close(); Order.sort-section(root.k); } } } } } } } }
+        }
+    }
+}
+
+component Table inherits Rectangle {
+    background: Theme.c.surface; clip: true;
+    accessible-role: AccessibleRole.list; accessible-label: Tr.t("profile.tab.order"); accessible-item-count: Order.rows.length;
+    property <int> n: Order.rows.length; property <length> body: root.absolute-position.y + 28px + Order.top;
+    changed height => { Order.tall = self.height; } changed width => { Cols.whole = self.width; } init => { Order.tall = self.height; Cols.whole = self.width; }
+    function edge(y: length) {
+        if (y < root.absolute-position.y + 40px) { Order.top = min(0px, Order.top + 12px); }
+        else if (y > root.absolute-position.y + root.height - 40px) { Order.top = max(min(0px, root.height - 28px - n * 30px), Order.top - 12px); }
+    }
+    keys := FocusScope { focus-on-click: true;
+        property <bool> ring;
+        focus-gained(why) => { self.ring = Keyed.ring(why); } focus-lost => { self.ring = false; }
+        key-pressed(e) => {
+            if (e.text == Key.DownArrow) { return Order.key("down", e.modifiers.alt) ? accept : reject; } if (e.text == Key.UpArrow) { return Order.key("up", e.modifiers.alt) ? accept : reject; }
+            if (e.text == Key.Home) { return Order.key("home", false) ? accept : reject; } if (e.text == Key.End) { return Order.key("end", false) ? accept : reject; }
+            if (e.text == " ") { return Order.key("space", false) ? accept : reject; } if (e.text == Key.Delete) { return Order.key("delete", false) ? accept : reject; }
+            if (e.text == Key.Escape) { return Order.key("escape", false) ? accept : reject; }
+            return list.key(e) ? accept : reject;
+        } }
+    if keys.ring : Rectangle { border-width: 2px; border-color: Theme.c.accent; }
+    list := Scroll { keyed: false; width: root.width; height: root.height; content: 28px + root.n * 30px; top <=> Order.top;
+        changed inner => { Cols.wide = self.inner; } init => { Cols.wide = self.inner; }
+        property <length> at: self.top; changed at => { Order.scrolled(); }
+        property <int> slots: ceil((root.height - 28px) / 30px) + 2; property <int> first: max(0, floor(-self.top / 30px));
+        for i in slots : Rectangle {
+            property <int> k: Order.flying ? (i < Order.flight.length ? Order.flight[i] : -1) : first + mod(i - mod(first, slots) + slots, slots);
+            property <OrderRow> m: Order.rows[k]; property <bool> there: k >= 0 && k < root.n;
+            property <length> at: root.body + k * 30px;
+            x: 0; y: 28px + k * 30px + (m.head ? 0px : round(at / 1phx + 0.001) * 1phx - at) + m.from * Order.travel * 1px; width: list.inner; height: 30px; visible: there;
+            if there && m.head : HeadRow { m: parent.m; k: parent.k; body: root.body; rows: root.n; edge(y) => { root.edge(y); } }
+            if there && !m.head : ModRow { m: parent.m; k: parent.k; body: root.body; rows: root.n; edge(y) => { root.edge(y); } used => { keys.focus(); } }
+        }
+        if Order.strokes.length > 0 : Rectangle {
+            property <length> all: root.n * 30px; property <length> own: Order.selected-row * 30px + 15px; property <float> u: Order.unfolded;
+            property <length> a: u >= 1 ? 0px : own - (own - max(0px, min(own, -Order.top))) * u; property <length> b: u >= 1 ? all : own + (min(all, max(own, root.height - Order.top)) - own) * u;
+            x: 0; y: 28px + a; width: 44px; height: b - a; clip: true;
+            for s in Order.strokes : Rectangle { x: 0; y: -a; width: 40px; height: all;
+                if s.tone != 2 : Path { commands: s.path; fit: preserve; stroke-width: 1.5px; stroke-line-cap: round; stroke: s.tone == 1 ? Theme.c.thread_dependent : Theme.c.thread; }
+                if s.tone == 2 : Path { commands: s.path; fit: preserve; stroke-width: 1.5px; stroke-line-cap: round; stroke-dash-array: [3px, 3px]; stroke-dash-offset: s.phase * 1px; stroke: Theme.c.danger; } }
+            for d in Order.dots : Rectangle { x: 35.5px; y: d.y * 1px - 2.5px - a; width: 5px; height: 5px; border-radius: 2.5px; background: d.tone == 2 ? Theme.c.danger : d.tone == 1 ? Theme.c.thread_dependent : Theme.c.thread; }
+        }
+        if Drag.from >= 0 && Drag.to != Drag.from : Rectangle { x: 40px; y: 28px + (Drag.to > Drag.from ? Drag.to + 1 : Drag.to) * 30px - 1px; width: list.inner - 40px; height: 2px; background: Theme.c.accent; }
+        if Order.nothing != "" : T { x: 16px; y: 28px + 24px; width: list.inner - 32px; text: Order.nothing; wrap: true; tone: Theme.c.ink_2; }
+    }
+    Rectangle { x: 0; y: 0; width: list.inner; height: 28px;
+        Plate { at: parent.absolute-position; w: parent.width; h: 28px; background: Theme.c.surface_2; }
+        Line { x: 0; y: 28px - self.height; width: parent.width; }
+        TouchArea { }
+        T { x: Cols.x-n; y: (27px - self.height) / 2; width: Cols.n - 10px; text: Tr.t("table.n"); size: 12.5px; weight: 600; align: right; tone: Theme.c.ink_3; }
+        T { x: Cols.x-name; y: (27px - self.height) / 2; width: Cols.name - 12px; text: Tr.t("table.name"); size: 11.5px; weight: 600; tone: Theme.c.ink_2; }
+        T { x: Cols.x-kind; y: (27px - self.height) / 2; width: Cols.kind; text: Tr.t("table.kind"); size: 11.5px; weight: 600; tone: Theme.c.ink_2; }
+        if Cols.version > 0 : T { x: Cols.x-version; y: (27px - self.height) / 2; width: Cols.version; text: Tr.t("table.version"); size: 12.5px; weight: 600; tone: Theme.c.ink_2; }
+        if Cols.source > 0 : T { x: Cols.x-source; y: (27px - self.height) / 2; width: Cols.source; text: Tr.t("table.source"); size: 12.5px; weight: 600; tone: Theme.c.ink_2; }
+        T { x: Cols.x-state; y: (27px - self.height) / 2; width: Cols.state; text: Tr.t("table.state"); size: 11.5px; weight: 600; tone: Theme.c.ink_2; } }
+}
+
+component Bulk inherits Btn {
+    icon: @image-url("icons/list-checks-1_75.svg"); after: @image-url("icons/chevron-down-2.svg"); text: Tr.t("select.button"); accessible-expandable: true;
+    property <length> on-w: on-word.natural + 16px; property <length> off-w: off-word.natural + 16px;
+    Measure {
+        on-word := Ink { text: Tr.t("select.set_enabled"); size: 12.5px; } off-word := Ink { text: Tr.t("select.disable"); size: 12.5px; }
+        note := Ink { width: root.inner - 12px; text: Tr.t("select.several"); size: 11.5px; wrap: true; } filter := Ink { width: root.inner - 12px; text: Order.filter-note; size: 11.5px; wrap: true; } }
+    property <length> inner: 300px - 12px - 2 * Theme.hair;
+    property <length> tall: 12px + 2 * Theme.hair + 26px + 12px + Theme.hair + 6 * 28px + (Order.filter-note != "" ? filter.height + 8px : 0px) + note.height + 8px;
+    showing: menu.is-open; clicked => { menu.show(); }
+    property <int> asked: Order.menus; changed asked => { if (asked == 1) { menu.show(); } }
+    menu := PopupWindow { x: 0; y: 32px; width: 300px; height: root.tall; close-policy: no-auto-close;
+        Keys { init => { self.focus(); } key-pressed(e) => { if (e.text == Key.Escape) { menu.close(); return accept; } reject }
+            Sheet { width: 300px; height: root.tall;
+                all-on := Option { x: 6px + Theme.hair; y: 6px + Theme.hair; width: (root.inner - 4px) / 2; text: Tr.t("select.all_on"); enabled: !Profile.taken; clicked => { menu.close(); Order.bulk(-1, true); } }
+                Option { x: all-on.x + all-on.width + 4px; y: all-on.y; width: all-on.width; text: Tr.t("select.all_off"); enabled: !Profile.taken; clicked => { menu.close(); Order.bulk(-1, false); } }
+                Line { x: 6px + Theme.hair; y: all-on.y + 32px; width: root.inner; }
+                for c[i] in ["blocks", "warning", "java", "lua", "map", "vehicle"] : Rectangle { x: 6px + Theme.hair; y: all-on.y + 38px + Theme.hair + i * 28px; width: root.inner; height: 28px;
+                    what := T { x: 6px; y: (28px - self.height) / 2; width: self.natural; text: Tr.t("select.cat." + c); size: 12.5px; }
+                    T { x: 6px + what.natural + space.natural; y: what.y; width: self.natural; text: Order.categories[i]; num: true; size: 12.5px; tone: Theme.c.ink_3; } space := Ink { visible: false; width: 0px; height: 0px; text: " "; size: 12.5px; }
+                    Option { x: root.inner - root.off-w - 4px - root.on-w; y: 1px; width: root.on-w; text: Tr.t("select.set_enabled"); enabled: Order.categories[i] > 0 && !Profile.taken; clicked => { menu.close(); Order.bulk(i, true); } }
+                    Option { x: root.inner - root.off-w; y: 1px; width: root.off-w; text: Tr.t("select.disable"); enabled: Order.categories[i] > 0 && !Profile.taken; clicked => { menu.close(); Order.bulk(i, false); } } }
+                property <length> under: all-on.y + 38px + Theme.hair + 6 * 28px;
+                if Order.filter-note != "" : T { x: 12px + Theme.hair; y: under + 6px; width: root.inner - 12px; text: Order.filter-note; size: 11.5px; wrap: true; tone: Theme.c.ink_2; }
+                T { x: 12px + Theme.hair; y: under + 6px + (Order.filter-note != "" ? filter.height + 8px : 0px); width: root.inner - 12px; text: Tr.t("select.several"); size: 11.5px; wrap: true; tone: Theme.c.ink_2; } } } }
+}
+
+component More inherits Btn {
+    icon: @image-url("icons/ellipsis-1_75.svg"); after: @image-url("icons/chevron-down-2.svg"); text: Tr.t("order.more"); accessible-expandable: true;
+    property <bool> with-sections: Order.sections.length > 0; property <bool> moving: with-sections && Order.move-one != "";
+    property <int> options: !with-sections ? 3 : moving ? 3 + Order.sections.length : 2; property <int> lit;
+    property <length> list-tall: min(224px, (Order.sections.length + 1) * 28px); property <length> hr: 12px + Theme.hair;
+    property <length> tall: 12px + 2 * Theme.hair + 28px + hr + 28px + (!with-sections ? 28px : 0px) + (moving ? hr + 20.67px + list-tall : 0px);
+    function act(i: int) {
+        menu.close();
+        if (i == 0) { Order.toggle-manual(); } else if (i == 1) { Order.new-section(); } else if (!with-sections) { Order.from-categories(); } else { Order.assign(i - 2); }
+    }
+    function open() { root.lit = 0; menu.show(); }
+    showing: menu.is-open; clicked => { open(); }
+    property <int> asked: Order.menus; changed asked => { if (asked == 2) { root.lit = -1; menu.show(); } }
+    menu := PopupWindow { x: root.width - 270px; y: 32px; width: 270px; height: root.tall; close-policy: no-auto-close;
+        Keys { init => { self.focus(); }
+            key-pressed(e) => {
+                if (e.text == Key.Escape || e.text == Key.Tab) { menu.close(); return accept; }
+                if (e.text == Key.DownArrow) { root.lit = mod(root.lit + 1, root.options); return accept; } if (e.text == Key.UpArrow) { root.lit = mod(root.lit + root.options - 1, root.options); return accept; }
+                if (e.text == Key.Home) { root.lit = 0; return accept; } if (e.text == Key.End) { root.lit = root.options - 1; return accept; }
+                if (e.text == Key.Return || e.text == " ") { if (root.lit >= 0) { root.act(root.lit); } return accept; }
+                reject
+            }
+            Sheet { width: 270px; height: root.tall;
+                property <length> at: 6px + Theme.hair; property <length> inner: 270px - 12px - 2 * Theme.hair;
+                Option { x: at; y: at; width: inner; marks: true; on: Order.manual; lit: root.lit == 0; text: Tr.t("table.manual"); tip: Tr.t("table.manual_help"); clicked => { root.act(0); } }
+                Line { x: at; y: at + 34px; width: inner; }
+                Option { x: at; y: at + 28px + root.hr; width: inner; marks: true; lit: root.lit == 1; text: Tr.t("sections.new"); tip: Tr.t("sections.new_help"); enabled: !Profile.taken; clicked => { root.act(1); } }
+                if !root.with-sections : Option { x: at; y: at + 56px + root.hr; width: inner; marks: true; lit: root.lit == 2; text: Tr.t("sections.from_categories"); tip: Tr.t("sections.from_categories_help"); enabled: !Profile.taken; clicked => { root.act(2); } }
+                if root.moving : Line { x: at; y: at + 56px + root.hr + 6px; width: inner; }
+                if root.moving : T { x: at + 26px; y: at + 56px + 2 * root.hr; width: inner - 26px; text: Order.move-one; size: 11.5px; tone: Theme.c.ink_2; }
+                if root.moving : Scroll { x: at; y: at + 56px + 2 * root.hr + 20.67px; width: inner; height: root.list-tall; content: (Order.sections.length + 1) * 28px;
+                    for i in Order.sections.length + 1 : Option { x: 0; y: i * 28px; width: parent.width; marks: true; lit: root.lit == i + 2; text: i == 0 ? Tr.t("sections.none") : Order.sections[i - 1]; enabled: !Profile.taken; clicked => { root.act(i + 2); } } } } } }
+}
+
+export component Search inherits Field {
+    in property <bool> small; in property <length> icon-y: small ? 6.5px : 7px;
+    lead: small ? 26px : 28px; tail: self.text != "" ? 26px : 8px; height: 28px;
+    callback changed-text();
+    edited => { self.changed-text(); } cancelled => { if (self.text != "") { self.text = ""; self.changed-text(); } }
+    Icon { x: 8px; y: root.icon-y; size: root.small ? 13px : 14px; source: @image-url("icons/search-1_75.svg"); tint: Theme.c.ink_3; }
+    if root.text != "" : Press { x: root.width - 25px; y: 3px; width: 22px; height: 22px; tab: false; clicked => { root.text = ""; root.changed-text(); root.take-focus(); } Path { x: 3.5px; y: 6.5px; width: 9px; height: 9px; fit: preserve; stroke-width: 2.7px; stroke: Theme.dark ? #fbfbfb : @linear-gradient(180deg, #4b7dc0 0%, #2f4d7b 100%); commands: "M 1.15 1.15 L 7.85 7.85 M 7.85 1.15 L 1.15 7.85"; } }
+}
+
+component Bar inherits Rectangle {
+    height: 44px + Theme.hair; background: Theme.c.ground;
+    property <length> inner: self.width - 32px; property <bool> short: inner <= 700px;
+    property <length> others: add.preferred-width + bulk.preferred-width + more.preferred-width + (Order.manual ? (short ? 34px : manual.natural + 40px) + 2 * Theme.hair + 8px : 0px) + 24px;
+    manual := Ink { visible: false; width: 0px; height: 0px; text: Tr.t("table.manual"); size: 12.5px; weight: 500; }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+    HorizontalLayout { x: 16px; y: 8px; width: root.inner; height: 28px; spacing: 8px; alignment: start;
+        add := Btn { icon: @image-url("icons/plus-2.svg"); text: Tr.t("add.open"); accessible-expandable: true; accessible-expanded: Add.open; clicked => { Add.open = !Add.open; } }
+        Search { width: max(root.inner <= 520px ? 80px : 150px, min(420px, root.inner - root.others)); placeholder: Tr.t("table.search"); name: Tr.t("table.search"); text <=> Order.search; changed-text => { Order.searched(); } }
+        if Order.manual : Btn { on: true; icon: @image-url("icons/arrow-up-down-1_75.svg"); text: root.short ? "" : Tr.t("table.manual"); name: Tr.t("table.manual"); tip: Tr.t("table.manual_help"); clicked => { Order.toggle-manual(); } }
+        bulk := Bulk { } more := More { } }
+}
+
+component Batch inherits Rectangle {
+    height: 40px; background: Theme.c.accent_soft; accessible-role: groupbox; accessible-label: Order.marked-text;
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+    HorizontalLayout { x: 16px; y: 0; width: root.width - 32px; height: 40px - Theme.hair; spacing: 6px; alignment: start;
+        Mid { T { text: Order.marked-text; num: true; size: 12.5px; weight: 600; } } Rectangle { width: 0px; }
+        Mid { padding-left: -2px; Btn { text: Tr.t("select.set_enabled"); enabled: !Profile.taken; clicked => { Order.batch(true); } } }
+        Mid { Btn { text: Tr.t("select.disable"); enabled: !Profile.taken; clicked => { Order.batch(false); } } }
+        Mid { gone := Btn { icon: @image-url("icons/trash-1_75.svg"); ink: self.hover ? Theme.c.danger : Theme.c.ink; text: Tr.t("batch.remove"); enabled: !Profile.taken; clicked => { Order.remove-marked(); } } }
+        if Order.sections.length > 0 : Mid { Select { name: Tr.t("sections.move_to"); options: Order.move-options; current: 0; picked(i) => { if (i > 0) { Order.assign(i - 1); } } } } }
+    Press { x: root.width - 44px; y: (root.height - Theme.hair - 28px) / 2; width: 28px; height: 28px; name: Tr.t("batch.clear"); tip: Tr.t("batch.clear"); clicked => { Order.clear-marks(); }
+        if self.hover : Rectangle { border-radius: 4px; background: Theme.c.surface_2; } Icon { x: 7px; y: 7px; source: @image-url("icons/x-2.svg"); } if self.ring : Ring { } }
+}
+
+component AddMods inherits Sheet {
+    in property <length> most;
+    width: min(560px, Win.width - 280px); height: head.height + 36px + footer-h + list-h + 2 * Theme.hair;
+    property <length> footer-h: 44px; property <length> head-h: 34.85px;
+    property <length> list-h: max(120px, min(most - head-h - 36px - footer-h - 2 * Theme.hair, Add.rows.length > 0 ? Add.rows.length * 30px : Add.reading ? 180px : 54.85px)) + 2 * Theme.hair;
+    accessible-role: groupbox; accessible-label: Tr.t("add.title");
+    TouchArea { }
+    keys := FocusScope { key-pressed(e) => { if (e.text == Key.Escape) { Add.open = false; return accept; } reject }
+        head := Rectangle { x: Theme.hair; y: Theme.hair; width: root.width - 2 * Theme.hair; height: root.head-h;
+            title := T { x: 12px; y: 10px; width: self.natural; text: Tr.t("add.title"); weight: 600; }
+            T { x: 12px + title.natural + 10px; y: 10px + title.base - self.base; width: min(self.natural, parent.width - self.x - 12px); text: Tr.t("add.score"); size: 11.5px; tone: Theme.c.ink_3; } }
+        field := Search { x: 12px + Theme.hair; y: Theme.hair + root.head-h; width: root.width - 24px - 2 * Theme.hair; icon-y: 9px; placeholder: Tr.t("lib.search"); name: Tr.t("lib.search"); text <=> Add.search; changed-text => { Add.searched(); }
+            init => { self.take-focus(); } cancelled => { Add.open = false; } }
+        Rectangle { x: Theme.hair; y: Theme.hair + root.head-h + 36px; width: root.width - 2 * Theme.hair; height: root.list-h;
+            Line { x: 0; y: 0; width: parent.width; } Line { x: 0; y: parent.height - self.height; width: parent.width; }
+            if Add.error != "" : HorizontalLayout { x: 12px; y: 18px; width: parent.width - 24px; spacing: 6px; VerticalLayout { padding-top: 2px; alignment: start; Icon { source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; } } T { horizontal-stretch: 1; text: Add.error; wrap: true; tone: Theme.c.danger; } }
+            if Add.reading : Rectangle { y: Theme.hair; for i in 6 : Rectangle { x: 12px; y: i * 30px + 10px; width: (parent.width - 24px) * 0.6; height: 10px; border-radius: 4px; background: Theme.c.surface_2; } }
+            if !Add.reading && Add.error == "" && Add.none != "" : T { x: 12px; y: 18px + Theme.hair; width: parent.width - 24px; text: Add.none; tone: Theme.c.ink_2; }
+            list := Scroll { x: 0; y: Theme.hair; width: parent.width; height: parent.height - 2 * Theme.hair; content: Add.rows.length * 30px;
+                property <int> slots: ceil(self.height / 30px) + 2; property <int> first: max(0, floor(-self.top / 30px));
+                for i in slots : Rectangle {
+                    property <int> k: list.first + mod(i - mod(list.first, list.slots) + list.slots, list.slots); property <AddRow> m: Add.rows[k]; property <bool> there: k < Add.rows.length;
+                    x: 0; y: k * 30px; width: list.inner; height: 30px; visible: there; background: m.chosen ? Theme.c.accent_soft : over.has-hover ? Theme.c.surface_2.with-alpha(0.6) : transparent;
+                    accessible-role: checkbox; accessible-checkable: true; accessible-checked: m.chosen; accessible-label: m.name; accessible-action-default => { Add.mark(k, false); }
+                    over := TouchArea { mouse-cursor: pointer; enabled: there; pointer-event(e) => { if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.has-hover) { Add.mark(k, e.modifiers.shift); } } }
+                    box := Box { x: 12px + 4px; y: 8px; on: m.chosen; }
+                    property <length> room: list.inner - 41px - 12px - tag.natural - 8px; property <length> id-w: m.id != "" ? min(id.natural, (list.inner - 24px) * 0.3) : 0px;
+                    name := T { x: 41px; y: (30px - self.height) / 2; width: min(self.natural, room - (id-w > 0 ? id-w + 8px : 0px)); text: m.name; }
+                    id := T { visible: id-w > 0; x: 41px + name.width + 8px; y: (30px - self.height) / 2; width: id-w; text: m.id; size: 11.5px; mono: true; tone: Theme.c.ink_3; }
+                    tag := T { x: list.inner - 12px - self.natural; y: (30px - self.height) / 2; width: self.natural; text: m.kind; size: 11.5px; weight: m.java ? 600 : 400; tone: m.java ? Theme.c.accent : Theme.c.ink_2; }
+                } } }
+        HorizontalLayout { x: 12px + Theme.hair; y: root.height - root.footer-h - Theme.hair; width: root.width - 24px - 2 * Theme.hair; height: root.footer-h; spacing: 8px;
+            Left { spacing: 8px; horizontal-stretch: 1;
+                if Add.rows.length > 0 : Mid { Btn { subtle: true; text: Add.all-text; clicked => { Add.all(); } } }
+                Mid { Check { text: Tr.t("add.set_enabled"); gap: 6px; on: Add.enable; toggled(v) => { Add.enable = v; } } }
+                if Add.with-sections : Mid { Select { name: Tr.t("sections.move_to"); options: Add.sections; current: Add.section; picked(i) => { Add.section = i; } } } }
+            Mid { Btn { subtle: true; icon: @image-url("icons/store-1_75.svg"); text: Tr.t("add.workshop"); clicked => { Add.workshop(); } } }
+            Mid { Btn { primary: true; icon: @image-url("icons/plus-2.svg"); text: Add.button; enabled: Add.chosen > 0 && !Profile.taken; clicked => { Add.add(); } } } } }
+}
+
+export component OrderTable inherits Rectangle {
+    VerticalLayout {
+        bar := Bar { }
+        if Order.marked > 0 : Batch { }
+        Table { vertical-stretch: 1; } }
+    if Add.open : Rectangle {
+        TouchArea { clicked => { Add.open = false; } }
+        AddMods { x: 16px; y: 40px; most: min(540px, Win.height * 0.7); init => { Add.opened(); } } }
+}

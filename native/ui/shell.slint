@@ -1,0 +1,32 @@
+export enum Screen { home, help, profile, library, saves, workshop, zb, install, settings }
+export struct ProfileEntry { id: string, name: string, active: string }
+export struct Account { shown: bool, name: string, initial: string, hours: string, last: string, picture: image }
+export struct Notice { text: string, error: bool, undo: bool, action: string }
+export struct Copying { text: string, percent: string }
+
+export global Shell {
+    in-out property <Screen> screen: Screen.home;
+    in property <string> profile;
+    in property <[ProfileEntry]> profiles;
+    in property <Account> account;
+    in property <string> version;
+    in property <string> version-tip;
+    in property <string> game-version;
+    in property <string> zb-warning;
+    in property <string> update;
+    in property <bool> update-important;
+    in property <Notice> notice;
+    in property <Copying> copying;
+    callback undo(); callback act(); callback cancel-copy();
+    in-out property <bool> disclaimer;
+    in property <bool> searching;
+    in property <string> no-game;
+    callback look-again(); callback use-folder(string);
+    public function go(s: Screen) { screen = s; }
+    callback create(string);
+    callback open-profile(string);
+    callback open-account();
+    callback coffee();
+    callback set-language(int);
+    callback close-disclaimer(bool);
+}

@@ -1,0 +1,214 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Line, Icon, Mid, Left, Plate, Btn, Press, Ring, Check, Segments, Field, Select, Scroll, Keyed } from "base.slint";
+import { Shell } from "shell.slint";
+import { News } from "notices-app.slint";
+
+export struct Swatch { name: string, frame: color, ground: color, accent: color }
+export struct Draft { xmx: string, extra: string, zb: int, policy: int, import: bool }
+
+export global Settings {
+    in property <int> theme; in property <int> palette; in property <[Swatch]> swatches; in property <int> scale: 100; in property <int> motion;
+    callback set-theme(int); callback set-palette(int); callback set-scale(int); callback set-motion(int);
+    in property <bool> ready;
+    in property <int> window; in property <bool> integrity; in property <bool> copies; in property <int> keep: 5; in property <[string]> numbers;
+    callback set-window(int); callback set-integrity(bool); callback set-copies(bool); callback set-keep(int);
+    in property <bool> minimize-note;
+    in-out property <Draft> draft; in property <bool> saved; in property <string> draft-error;
+    callback save-draft();
+    in property <bool> folders-read;
+    in property <string> game; in property <string> profiles; in property <string> backups; in property <string> backups-size; in property <bool> backups-exist; in property <bool> playing;
+    in-out property <bool> changing; in-out property <length> top;
+    callback open-folder(string); callback use-game(string) -> bool;
+    in property <[string]> idle-texts; in property <int> idle; in property <bool> reading;
+    callback set-idle(int); callback rescan();
+    in property <string> pictures-size; in property <bool> pictures-empty; in property <string> workshop-size; in property <string> logs-size; in property <bool> measured; in property <bool> workshop-empty;
+    callback clear-pictures(); callback clear-workshop(); callback clear-logs(); callback open-logs();
+    in property <string> version; in property <string> offer; in property <bool> look-for-updates; in property <int> update-mode; in property <bool> star; in property <bool> disclaimer-at-start; in property <string> discord; in property <[string]> untested;
+    callback check-now(); callback whats-new(); callback set-look-for-updates(bool); callback set-update-mode(int); callback set-star(bool); callback set-disclaimer-at-start(bool); callback report(); callback copy-discord();
+}
+
+component Title inherits Rectangle {
+    in property <string> text; in property <bool> first;
+    height: 27.75px + Theme.hair + (first ? 0px : 12px);
+    accessible-role: AccessibleRole.text; accessible-label: text;
+    Ink { free: true; y: root.first ? 0px : 12px; width: root.width; text: root.text; size: 15px; weight: 600; }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+component Group inherits HorizontalLayout {
+    in property <string> tag;
+    spacing: 14px;
+    VerticalLayout { width: 220px; alignment: start; T { width: 220px; text: root.tag; size: 12.5px; lh: 28px; wrap: self.natural > 220px; tone: Theme.c.ink_2; } }
+    VerticalLayout { horizontal-stretch: 1; alignment: start; spacing: 4px; @children }
+}
+component Help inherits HorizontalLayout {
+    in property <string> text; in property <color> tone: Theme.c.ink_2; in property <length> room;
+    alignment: start;
+    ch := Ink { visible: false; width: 0px; height: 0px; text: "00000000000000000000000000000000000000000000000000000000000000"; size: 12.5px; }
+    T { width: min(ch.natural, root.room, self.natural); text: root.text; size: 12.5px; tone: root.tone; wrap: true; }
+}
+component Path-text inherits T { size: 12px; mono: true; lh: 28px; ch := Ink { visible: false; width: 0px; height: 0px; text: "0000000000000000000000000000000000000000000000000000"; size: 12px; mono: true; } width: min(self.natural, ch.natural); }
+component Amount inherits Mid { in property <string> text; T { text: root.text; num: true; size: 12.5px; lh: 28px; width: max(self.natural, 53.91px); } }
+
+component UpdatesCheck inherits Check { text: Tr.t("update.check"); size: 13px; gap: 6px; on: Settings.look-for-updates; toggled(v) => { Settings.set-look-for-updates(v); } }
+
+component Swatches inherits Rectangle {
+    height: 63.125px + 2 * Theme.hair; horizontal-stretch: 1;
+    property <bool> ring;
+    accessible-role: groupbox; accessible-label: Tr.t("settings.palette");
+    FocusScope { focus-on-click: false;
+        focus-gained(why) => { root.ring = Keyed.ring(why); } focus-lost => { root.ring = false; }
+        key-pressed(e) => {
+            if (e.text == Key.RightArrow || e.text == Key.DownArrow) { Settings.set-palette(mod(Settings.palette + 1, Settings.swatches.length)); return accept; }
+            if (e.text == Key.LeftArrow || e.text == Key.UpArrow) { Settings.set-palette(mod(Settings.palette + Settings.swatches.length - 1, Settings.swatches.length)); return accept; }
+            reject
+        } }
+    for s[i] in Settings.swatches : Rectangle {
+        property <bool> on: i == Settings.palette;
+        x: i * (116px + 2 * Theme.hair); width: 108px + 2 * Theme.hair; height: root.height;
+        accessible-role: radio-button; accessible-label: s.name; accessible-checkable: true; accessible-checked: on; accessible-action-default => { Settings.set-palette(i); }
+        Plate { at: parent.absolute-position; w: parent.width; h: parent.height; border-width: Theme.hair; border-radius: 4px; border-color: on ? Theme.c.accent : Theme.c.line_strong; background: on ? Theme.c.accent_soft : Theme.c.surface; }
+        Rectangle { x: 6px + Theme.hair; y: 6px + Theme.hair; width: 96px; height: 28px;
+            Plate { at: parent.absolute-position; w: 96px; h: 28px; border-radius: 3px; clip: true;
+                property <length> part: (96px - 12px - 2 * Theme.hair) / 3;
+                Rectangle { x: Theme.hair; width: round(part / 1phx) * 1phx; background: s.frame; } Rectangle { x: Theme.hair + round(part / 1phx) * 1phx; width: parent.width - self.x; background: s.ground; } Rectangle { x: parent.width - 12px - Theme.hair; width: 12px; background: s.accent; }
+                Rectangle { border-width: Theme.hair; border-radius: 3px; border-color: Theme.c.line; } } }
+        Ink { x: 6px + Theme.hair; y: 39px + Theme.hair; width: 96px; text: s.name; size: 12.5px; weight: on ? 600 : 400; tone: on ? Theme.c.ink : Theme.c.ink_2; }
+        TouchArea { mouse-cursor: pointer; clicked => { Settings.set-palette(i); } }
+        if on && root.ring : Ring { }
+    }
+}
+
+component Dial inherits Rectangle {
+    width: 34px + mid + 34px + 2 * Theme.hair; height: 40px;
+    property <length> mid: 24px + 13 * 2px + 1px + 12 * 3px; property <length> one: 34px;
+    property <bool> ring;
+    function to(v: int) { Settings.set-scale(max(90, min(150, v))); }
+    accessible-role: slider; accessible-label: Tr.t("settings.scale"); accessible-value: Settings.scale; accessible-value-minimum: 90; accessible-value-maximum: 150; accessible-value-step: 5;
+    accessible-action-increment => { to(Settings.scale + 5); } accessible-action-decrement => { to(Settings.scale - 5); }
+    Plate { at: root.absolute-position; w: root.width; h: 40px; border-width: Theme.hair; border-radius: 4px; border-color: Theme.c.line_strong; background: Theme.c.surface;
+        Rectangle { x: one; width: Theme.hair; background: Theme.c.line_strong; } Rectangle { x: parent.width - one - Theme.hair; width: Theme.hair; background: Theme.c.line_strong; } }
+    less := Press { x: Theme.hair; y: Theme.hair; width: 34px - Theme.hair; height: 40px - 2 * Theme.hair; name: Tr.t("settings.scale_less"); enabled: Settings.scale > 90; clicked => { to(Settings.scale - 5); }
+        Rectangle { background: less.hover ? Theme.c.surface_2 : transparent; } Icon { x: (34px - Theme.hair - 14px) / 2; y: (parent.height - 14px) / 2; source: @image-url("icons/minus-2.svg"); tint: less.enabled ? Theme.c.ink : Theme.c.ink_3; } if less.ring : Ring { } }
+    Ink { x: 35px; y: 8px; width: 87px; text: Settings.scale + (Tr.language == "en" ? "%" : " %"); num: true; weight: 600; lh: 13px; align: center; }
+    FocusScope { x: 35px; y: 1px; width: 87px; height: 38px; focus-on-click: false;
+        focus-gained(why) => { root.ring = Keyed.ring(why); } focus-lost => { root.ring = false; }
+        key-pressed(e) => {
+            if (e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == "+") { to(Settings.scale + 5); return accept; }
+            if (e.text == Key.LeftArrow || e.text == Key.DownArrow || e.text == "-") { to(Settings.scale - 5); return accept; }
+            if (e.text == Key.Home) { to(90); return accept; } if (e.text == Key.End) { to(150); return accept; }
+            reject
+        } }
+    more := Press { x: root.width - 34px; y: Theme.hair; width: 34px - Theme.hair; height: 40px - 2 * Theme.hair; name: Tr.t("settings.scale_more"); enabled: Settings.scale < 150; clicked => { to(Settings.scale + 5); }
+        Rectangle { background: more.hover ? Theme.c.surface_2 : transparent; } Icon { x: (34px - Theme.hair - 14px) / 2 + Theme.hair / 2; y: (parent.height - 14px) / 2; source: @image-url("icons/plus-2.svg"); tint: more.enabled ? Theme.c.ink : Theme.c.ink_3; } if more.ring : Ring { } }
+    for i in 13 : Rectangle {
+        property <bool> on: Settings.scale == 90 + i * 5; property <bool> major: mod(i, 2) == 0; property <int> past: Settings.scale < 90 + i * 5 ? 1 : 0;
+        x: 47px + i * 5px + past * 1px; y: 24px + 8px - self.height; width: on ? 3px : 2px; height: on ? 8px : major ? 7px : 4px; background: on ? Theme.c.accent : Theme.c.line_strong;
+        TouchArea { x: -1px; width: 5px; y: parent.height - 12px; height: 16px; mouse-cursor: pointer; clicked => { to(90 + i * 5); } }
+    }
+    if root.ring : Rectangle { x: 35px; y: 1px; width: 87px; height: 38px; border-width: 2px; border-color: Theme.c.accent; }
+}
+
+export component SettingsScreen inherits Scroll {
+    property <length> room: self.width - 12px - 32px - 234px;
+    content: all.preferred-height;
+    top <=> Settings.top;
+    all := VerticalLayout {
+        x: 0;
+        width: root.width - 12px; alignment: start;
+        Rectangle { height: 26px + big.height + Theme.hair; background: Theme.c.surface; accessible-role: AccessibleRole.text; accessible-label: Tr.t("nav.settings");
+            big := Ink { free: true; x: 16px; y: 14px; width: 400px; text: Tr.t("nav.settings"); size: 24px; weight: 600; }
+            Line { x: 0; y: parent.height - self.height; width: parent.width; } }
+        VerticalLayout { padding: 16px; padding-top: 18px; padding-bottom: 32px; spacing: 14px;
+            Title { text: Tr.t("settings.section.appearance"); first: true; }
+            Group { tag: Tr.t("settings.theme"); Left { Segments { name: Tr.t("settings.theme"); options: [Tr.t("settings.theme.system"), Tr.t("settings.theme.light"), Tr.t("settings.theme.dark")]; current: Settings.theme; picked(i) => { Settings.set-theme(i); } } } }
+            Group { tag: Tr.t("settings.palette"); Swatches { } }
+            Group { tag: Tr.t("settings.scale");
+                Left { spacing: 10px; Dial { } Mid { Btn { subtle: true; text: Tr.t("settings.scale_reset"); enabled: Settings.scale != 100; clicked => { Settings.set-scale(100); } } } }
+                Help { room: root.room; text: Tr.t("settings.scale_help"); } }
+            Group { tag: Tr.t("settings.motion");
+                Left { Segments { name: Tr.t("settings.motion"); options: [Tr.t("settings.motion.system"), Tr.t("settings.motion.on"), Tr.t("settings.motion.off")]; current: Settings.motion; picked(i) => { Settings.set-motion(i); } } }
+                Help { room: root.room; text: Tr.t("settings.motion_help"); } }
+            Group { tag: Tr.t("settings.language"); Left { Segments { name: Tr.t("settings.language"); options: ["Español", "English"]; current: Tr.language == "en" ? 1 : 0; picked(i) => { Shell.set-language(i); } } } }
+
+            if Settings.ready : Title { text: Tr.t("settings.section.play"); }
+            if Settings.ready : Group { tag: Tr.t("settings.window");
+                Left { Segments { name: Tr.t("settings.window"); options: [Tr.t("settings.window.nothing"), Tr.t("settings.window.minimize_restore"), Tr.t("settings.window.minimize")]; current: Settings.window; picked(i) => { Settings.set-window(i); } } }
+                Help { room: root.room; text: Tr.t("settings.window_help"); }
+                if Settings.minimize-note : Help { room: root.room; text: Tr.t("untested.note"); tone: Theme.c.warn; } }
+            if Settings.ready : Group { tag: Tr.t("settings.integrity_tag");
+                Left { Check { text: Tr.t("settings.integrity"); tall: 28px; on: Settings.integrity; toggled(v) => { Settings.set-integrity(v); } } }
+                Help { room: root.room; text: Tr.t("settings.integrity_help"); } }
+            if Settings.ready : Group { tag: Tr.t("nav.saves");
+                Left { Check { text: Tr.t("settings.save_copies"); tall: 28px; on: Settings.copies; toggled(v) => { Settings.set-copies(v); } } }
+                Left { padding-top: 6px; spacing: 8px; Mid { T { text: Tr.t("settings.save_copies_keep"); size: 12.5px; } } Select { name: Tr.t("settings.save_copies_keep"); num: true; size: 12.5px; options: Settings.numbers; current: Settings.keep - 1; picked(i) => { Settings.set-keep(i + 1); } } }
+                Help { room: root.room; text: Tr.t("settings.save_copies_help"); } }
+
+            if Settings.ready : Title { text: Tr.t("settings.section.new_profile"); }
+            if Settings.ready : VerticalLayout { padding-bottom: -2px; Help { room: root.room + 234px; text: Tr.t("settings.new_help"); } }
+            if Settings.ready : Group { tag: Tr.t("settings.memory");
+                Left { Field { name: Tr.t("settings.memory"); mono: true; size: 11.96px; placeholder: "8g"; text <=> Settings.draft.xmx; accepted => { Settings.save-draft(); } } }
+                Help { room: root.room; text: Tr.t("settings.memory_help"); } }
+            if Settings.ready : Group { tag: Tr.t("settings.extra");
+                Left { Field { name: Tr.t("settings.extra"); mono: true; size: 11.96px; text <=> Settings.draft.extra; accepted => { Settings.save-draft(); } } }
+                Help { room: root.room; text: Tr.t("settings.extra_help"); } }
+            if Settings.ready : Group { tag: Tr.t("settings.zb_use"); Left { Select { name: Tr.t("settings.zb_use"); options: [Tr.t("settings.zb_auto"), Tr.t("settings.zb_yes"), Tr.t("settings.zb_no")]; current: Settings.draft.zb; picked(i) => { Settings.draft.zb = i; } } } }
+            if Settings.ready : Group { tag: Tr.t("settings.policy"); Left { Select { name: Tr.t("settings.policy"); options: [Tr.t("settings.prompt"), Tr.t("settings.deny-new"), Tr.t("settings.allow-all")]; current: Settings.draft.policy; picked(i) => { Settings.draft.policy = i; } } } }
+            if Settings.ready : Group { Left { Check { text: Tr.t("settings.import_mods"); tall: 28px; on: Settings.draft.import; toggled(v) => { Settings.draft.import = v; } } } }
+            if Settings.ready : Group { Left { spacing: 10px; Btn { primary: true; text: Tr.t("settings.save"); clicked => { Settings.save-draft(); } }
+                if Settings.saved : Mid { T { text: Tr.t("settings.saved"); size: 12.5px; tone: Theme.c.ok; } }
+                if Settings.draft-error != "" : Mid { Left { spacing: 5px; Mid { Icon { source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; size: 13px; } } T { text: Settings.draft-error; size: 12.5px; tone: Theme.c.danger; } } } } }
+
+            Title { text: Tr.t("settings.section.folders"); }
+            if !Settings.folders-read : Help { room: root.room; text: Tr.t("settings.calculating"); }
+            if Settings.folders-read : Group { tag: Tr.t("settings.folder.game");
+                Left { spacing: 8px; Path-text { text: Settings.game != "" ? Settings.game : Tr.t("settings.folder.none"); }
+                    Btn { subtle: true; icon: @image-url("icons/folder-open-1_75.svg"); text: Tr.t("settings.folder.open"); enabled: Settings.game != ""; clicked => { Settings.open-folder(Settings.game); } }
+                    if !Settings.changing : Btn { subtle: true; text: Tr.t("settings.folder.change"); enabled: !Settings.playing; clicked => { Settings.changing = true; } } }
+                if Settings.changing : Left { spacing: 8px;
+                    where := Field { name: Tr.t("settings.folder.game"); mono: true; size: 11.96px; width: min(52 * 7.0078px, root.room - 216px); text: Settings.game; accepted => { if (Settings.use-game(self.text)) { Settings.changing = false; } } cancelled => { Settings.changing = false; } }
+                    Btn { primary: true; text: Tr.t("settings.folder.use"); enabled: !Settings.playing && where.text != ""; clicked => { if (Settings.use-game(where.text)) { Settings.changing = false; } } }
+                    Btn { subtle: true; text: Tr.t("settings.folder.cancel"); clicked => { Settings.changing = false; } } }
+                if Settings.changing : Help { room: root.room; text: Tr.t("settings.folder.change_help"); } }
+            if Settings.folders-read : Group { tag: Tr.t("settings.folder.profiles");
+                Left { spacing: 8px; Path-text { text: Settings.profiles; } Btn { subtle: true; icon: @image-url("icons/folder-open-1_75.svg"); text: Tr.t("settings.folder.open"); clicked => { Settings.open-folder(Settings.profiles); } } } }
+            if Settings.folders-read : Group { tag: Tr.t("settings.folder.backups");
+                Left { spacing: 8px; Path-text { text: Settings.backups; } Amount { text: Settings.backups-exist ? Settings.backups-size : Tr.t("settings.folder.empty"); }
+                    Btn { subtle: true; icon: @image-url("icons/folder-open-1_75.svg"); text: Tr.t("settings.folder.open"); enabled: Settings.backups-exist; clicked => { Settings.open-folder(Settings.backups); } } } }
+
+            Title { text: Tr.t("settings.section.workshop"); }
+            Group { tag: Tr.t("settings.steam"); Left { Select { name: Tr.t("settings.steam"); options: Settings.idle-texts; current: Settings.idle; picked(i) => { Settings.set-idle(i); } } } Help { room: root.room; text: Tr.t("settings.steam_help"); } }
+            Group { Left { Btn { icon: @image-url("icons/refresh-cw-1_75.svg"); text: Tr.t("settings.rescan"); enabled: !Settings.reading; clicked => { Settings.rescan(); } } } }
+
+            Title { text: Tr.t("settings.section.maintenance"); }
+            Group { tag: Tr.t("settings.maint.pictures");
+                Left { spacing: 8px; Amount { text: Settings.measured ? Settings.pictures-size : Tr.t("settings.calculating"); }
+                    Btn { text: Tr.t("settings.maint.clear"); enabled: Settings.measured && !Settings.pictures-empty; clicked => { Settings.clear-pictures(); } } }
+                Help { room: root.room; text: Tr.t("settings.maint.pictures_help"); } }
+            Group { tag: Tr.t("settings.maint.workshop");
+                Left { spacing: 8px; Amount { text: Settings.measured ? Settings.workshop-size : Tr.t("settings.calculating"); } Btn { text: Tr.t("settings.maint.clear"); enabled: Settings.measured && !Settings.workshop-empty; clicked => { Settings.clear-workshop(); } } }
+                Help { room: root.room; text: Tr.t("settings.maint.workshop_help"); } }
+            Group { tag: Tr.t("settings.logs");
+                Left { spacing: 8px; Amount { text: Settings.measured ? Settings.logs-size : Tr.t("settings.calculating"); } Btn { icon: @image-url("icons/folder-open-1_75.svg"); text: Tr.t("settings.logs_open"); clicked => { Settings.open-logs(); } } Btn { subtle: true; text: Tr.t("settings.maint.logs_clear"); enabled: Settings.measured; clicked => { Settings.clear-logs(); } } }
+                Help { room: root.room; text: Tr.t("settings.logs_help"); } }
+
+            Title { text: Tr.t("settings.section.about"); }
+            Group { tag: Tr.t("settings.version");
+                property <bool> fits: row.preferred-width + 41px + sizes.natural <= root.room;
+                Left { spacing: 14px;
+                    row := HorizontalLayout { spacing: 14px; T { text: Settings.version; size: 12px; mono: true; lh: 28px; }
+                        if Settings.offer != "" : Btn { text: Settings.offer; clicked => { News.open-panel(); } } if Settings.offer == "" : Btn { subtle: true; text: Tr.t("update.check_now"); clicked => { Settings.check-now(); } } Btn { subtle: true; text: Tr.t("settings.whats_new"); clicked => { Settings.whats-new(); } } }
+                    if fits : Mid { UpdatesCheck { } }
+                    sizes := Ink { visible: false; width: 0px; text: Tr.t("update.check"); } }
+                if !fits : VerticalLayout { padding-top: 10px; Left { UpdatesCheck { } } } }
+            if Settings.ready : Group { tag: Tr.t("settings.update_mode");
+                Left { Segments { name: Tr.t("settings.update_mode"); options: [Tr.t("settings.update_mode.instalar"), Tr.t("settings.update_mode.preguntar"), Tr.t("settings.update_mode.avisar")]; current: Settings.update-mode; picked(i) => { Settings.set-update-mode(i); } } }
+                Help { room: root.room; text: Tr.t("settings.update_mode_help"); } }
+            Group { tag: "GitHub"; Left { Check { text: Tr.t("settings.star"); size: 13px; gap: 6px; on: Settings.star; toggled(v) => { Settings.set-star(v); } } } }
+            Group { tag: Tr.t("contact.title"); Left { spacing: 14px; Btn { icon: @image-url("icons/bug-1_75.svg"); text: Tr.t("help.report"); clicked => { Settings.report(); } } Btn { icon: @image-url("icons/copy-1_75.svg"); text: "Discord:"; mono: Settings.discord; clicked => { Settings.copy-discord(); } } } }
+            if Settings.untested.length > 0 : Group { tag: Tr.t("untested.title");
+                VerticalLayout { padding-bottom: 2px; for u in Settings.untested : Left { T { text: "•  " + u; } } }
+                Help { room: root.room; text: Tr.t("untested.help"); } }
+            Group { tag: Tr.t("settings.disclaimer"); Left { spacing: 14px; Btn { text: Tr.t("settings.disclaimer_see"); clicked => { Shell.disclaimer = true; } } Mid { Check { text: Tr.t("settings.disclaimer_start"); size: 13px; gap: 6px; on: Settings.disclaimer-at-start; toggled(v) => { Settings.set-disclaimer-at-start(v); } } } } }
+        }
+    }
+}

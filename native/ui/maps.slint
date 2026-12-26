@@ -1,0 +1,248 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Press, Ring, Link, Check, Box, Field, Tips, Win, Measure, Scroll, Fluid, Keyed } from "base.slint";
+import { Profile } from "profile.slint";
+
+export struct MapRow { key: string, title: string, mod-name: string, color: color, cells: string, clash: bool, server: bool, previewed: bool, chosen: bool, goes-up: bool, goes-down: bool, can-disable: bool, disable: string }
+export struct MapSide { key: string, title: string, mod-name: string, thumb: image, folder: string, cells: int, spawns: int, requires: string, clashes: string, active: bool, can-disable: bool, workshop: bool }
+export struct MapMark { key: string, title: string, color: color }
+export struct MapCell { title: string, urban: bool, state: string, clash: bool, maps: [MapMark] }
+export struct MapHint { shown: bool, x: float, y: float, title: string, base: bool, urban: bool, state: string, clash: bool, maps: [MapMark] }
+export struct MapShape { d: string, fill: color, stroke: color, width: float }
+export struct MapName { x: float, y: float, text: string, tone: color, marked: bool, mark: color, big: bool }
+export struct MapTile { x: float, y: float, w: float, h: float, image: image }
+
+export global Maps {
+    in property <int> state; in property <string> error; in-out property <length> top;
+    in property <string> filter; in property <bool> saved-order; in property <[MapRow]> enabled; in property <[bool]> hot; in property <bool> none; in property <bool> base-in; in property <bool> base-alone; in property <string> line;
+    in property <[MapRow]> others; in property <bool> no-others; in property <bool> batch; in-out property <bool> only-compatible; in property <string> demo; in property <string> announce;
+    in property <bool> has-map; in property <MapSide> side; in property <bool> has-cell; in property <MapCell> cell; in property <MapHint> hint;
+    in-out property <bool> layer-game: true; in-out property <bool> layer-towns: true; in-out property <bool> layer-spawns; in-out property <int> fill: 100; in-out property <string> query; in property <[string]> places;
+    callback changed(); callback layers-changed(); callback choose(string); callback clear-filter(); callback point-row(string, bool); callback auto-order(); callback shift(string, int); callback toggle-server(string); callback preview(string);
+    callback enable(string); callback enable-batch(); callback disable(string); callback copy-line(); callback to-export(); callback open-workshop(); callback go(); callback look-for(string);
+}
+export global World {
+    in property <string> below; in property <string> edge; in property <string> towns; in property <bool> show-towns; in property <string> focus; in property <[MapTile]> tiles; in property <bool> rough; in property <[MapShape]> shapes; in property <[MapName]> names;
+    in property <float> x; in property <float> y; in property <float> across: 1; in property <float> down-y: 1;
+    callback resized(float, float); callback zoom(int); callback step(int, int); callback enter(); callback down(float, float); callback moved(float, float); callback up(float, float); callback left(); callback wheel(bool, float, float);
+}
+
+component Dim inherits VerticalLayout { in property <string> text; padding-top: 13px; T { text: root.text; wrap: true; tone: Theme.c.ink_3; } }
+component Small inherits Press {
+    in property <image> icon; width: 26px; height: 26px; horizontal-stretch: 0; opacity: self.enabled ? 1 : 0.35;
+    if root.hover && root.enabled : Rectangle { border-radius: 4px; background: Theme.c.surface_2; }
+    Icon { x: 6px; y: 6px; source: root.icon; tint: root.hover && root.enabled ? Theme.c.ink : Theme.c.ink_2; }
+    if root.ring : Ring { out: -2px; }
+}
+component Tick inherits Check { in property <string> hint; in property <bool> able: true; width: 21px; gap: 0px; opacity: able ? 1 : 0.5;
+    TouchArea { enabled: root.able; clicked => { root.toggled(!root.on); } changed has-hover => { if (self.has-hover) { Tips.over(root.hint, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(root.hint); } } }
+    if !root.able : TouchArea { changed has-hover => { if (self.has-hover) { Tips.over(root.hint, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(root.hint); } } } }
+
+component Row inherits TouchArea {
+    in property <MapRow> m; in property <bool> on; in property <bool> hot; in property <bool> last; property <length> ends: on ? 88px : enable.preferred-width + 6px; property <length> room: self.width - 52px - ends - 8px;
+    property <bool> down: m.clash && cells.natural + 23px + clash.natural > room; property <length> inner: 44.515625px + (down ? 18.671875px : 0px);
+    height: inner + (last ? 0px : Theme.hair); vertical-stretch: 0; accessible-role: AccessibleRole.list-item; accessible-label: m.title; accessible-item-selected: m.chosen;
+    enable := Btn { changed focused => { root.inside += self.focused ? 1 : -1; } visible: !root.on; tab: !root.on; x: root.width - 6px - self.width; y: (root.inner - 28px) / 2; z: 1; width: self.preferred-width; text: Tr.t("maps.enable"); name: Tr.t("maps.enable") + ": " + root.m.title; enabled: !root.on && !Profile.taken; clicked => { Maps.enable(root.m.key); } }
+    property <int> inside; property <bool> here: self.has-hover || inside > 0; changed here => { Maps.point-row(root.m.key, self.here); }
+    if m.chosen || hot : Rectangle { background: root.m.chosen ? Theme.c.accent_soft : Theme.c.surface_3; }
+    Tick { changed focused => { root.inside += self.focused ? 1 : -1; } x: 15.5px; y: (root.inner - 20px) / 2; on: root.on ? root.m.server : root.m.previewed; able: !root.on || !Profile.taken; name: root.on ? Tr.t("maps.server") + ": " + root.m.title : Tr.t("maps.preview").replace-all("{m}", root.m.title); hint: root.on ? Tr.t("maps.server_hint") : self.name; toggled(v) => { if (root.on) { Maps.toggle-server(root.m.key); } else { Maps.preview(root.m.key); } } }
+    choose := Press { changed focused => { root.inside += self.focused ? 1 : -1; } x: 52px; y: 0; width: root.width - 52px - root.ends; height: root.inner; name: root.m.title; tip: root.on ? "" : root.m.mod-name; clicked => { Maps.choose(root.m.key); } if self.ring : Ring { out: -2px; } }
+    if on : Rectangle { x: 52px; y: 9px; width: 9px; height: 9px; Plate { at: parent.absolute-position; w: 9px; h: 9px; border-radius: 2px; background: root.m.color; } }
+    T { x: 52px + (root.on ? 15px : 0px); y: 4px; width: min(self.natural, root.room - (root.on ? 15px : 0px)); text: root.m.title; }
+    cells := T { x: 52px; y: 23.84375px; width: self.natural; text: root.m.cells; num: true; size: 11.5px; tone: Theme.c.ink_3; }
+    if !on && !m.clash : T { x: 60px + cells.natural; y: 23.84375px; width: self.natural; text: Tr.t("maps.compatible"); size: 11.5px; tone: Theme.c.ink_3; }
+    Rectangle { visible: root.m.clash; x: root.down ? 52px : 60px + cells.natural; y: root.down ? 42.515625px : 23.84375px; width: 15px + clash.natural; height: 16.671875px; Icon { x: 0; y: 2.33px; size: 12px; source: @image-url("icons/triangle-alert-2.svg"); tint: Theme.c.warn; } clash := T { x: 15px; width: self.natural; text: Tr.t("maps.incompatible"); size: 11.5px; weight: 600; tone: Theme.c.warn; } }
+    if on : HorizontalLayout { x: root.width - 88px; y: (root.inner - 26px) / 2; width: 82px; height: 26px; spacing: 2px;
+        Small { changed focused => { root.inside += self.focused ? 1 : -1; } icon: @image-url("icons/circle-minus-2.svg"); name: root.m.disable; tip: root.m.disable; enabled: !Profile.taken && root.m.can-disable; clicked => { Maps.disable(root.m.key); } }
+        Small { changed focused => { root.inside += self.focused ? 1 : -1; } icon: @image-url("icons/chevron-up-2.svg"); name: Tr.t("table.up").replace-all("{n}", root.m.title); enabled: !Profile.taken && root.m.goes-up; clicked => { Maps.shift(root.m.key, -1); } }
+        Small { changed focused => { root.inside += self.focused ? 1 : -1; } icon: @image-url("icons/chevron-down-2.svg"); name: Tr.t("table.down").replace-all("{n}", root.m.title); enabled: !Profile.taken && root.m.goes-down; clicked => { Maps.shift(root.m.key, 1); } } }
+    if !last : Line { x: 0; y: root.height - self.height; width: root.width; tone: Theme.c.line.with-alpha(0.55); }
+}
+component Head inherits Rectangle {
+    in property <string> first; in property <string> last; in property <string> hint; height: 28px; vertical-stretch: 0; background: Theme.c.surface_2;
+    T { x: (52px - self.width) / 2; y: (27px - self.height) / 2; width: self.natural; text: root.first; size: 11.5px; weight: 600; tone: Theme.c.ink_2;
+        if root.hint != "" : TouchArea { changed has-hover => { if (self.has-hover) { Tips.over(root.hint, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(root.hint); } } } }
+    T { x: 52px; y: (27px - self.height) / 2; width: self.natural; text: Tr.t("maps.col_map"); size: 11.5px; weight: 600; tone: Theme.c.ink_2; } T { x: root.width - 10px - self.width; y: (27px - self.height) / 2; width: self.natural; text: root.last; size: 11.5px; weight: 600; tone: Theme.c.ink_2; }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+component Table inherits Rectangle {
+    vertical-stretch: 0; height: rows.preferred-height + 2 * Theme.hair; accessible-role: AccessibleRole.table;
+    Rectangle { x: Theme.hair; y: Theme.hair; width: root.width - 2 * Theme.hair; height: root.height - 2 * Theme.hair; border-radius: 3px; clip: true;
+        rows := VerticalLayout { x: 0; y: 0; width: parent.width; height: self.preferred-height; @children } }
+    Plate { at: root.absolute-position; w: root.width; h: root.height; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line; }
+}
+
+component Lists inherits Rectangle {
+    background: Theme.c.surface; clip: true;
+    list := Fluid { x: 0; y: 0; width: root.width - Theme.hair; height: root.height; content: all.preferred-height; top <=> Maps.top; property <length> w: self.inner - 32px;
+        all := VerticalLayout { x: 16px; y: 0; width: list.w; height: self.preferred-height; padding-top: 12px; padding-bottom: 16px; alignment: start;
+            if Maps.filter != "" : VerticalLayout { padding-bottom: 12px; Rectangle { height: 32px; Plate { at: parent.absolute-position; w: parent.width; h: 32px; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line_strong; background: Theme.c.accent_soft; }
+                T { x: 11px; y: (32px - self.height) / 2; width: self.natural; text: Maps.filter; size: 12.5px; weight: 600; } Small { x: parent.width - 29px; y: 3px; icon: @image-url("icons/x-2.svg"); name: Tr.t("maps.filter_clear"); tip: Tr.t("maps.filter_clear"); clicked => { Maps.clear-filter(); } } } }
+            Rectangle { height: Maps.saved-order ? 28px : 25.75px; T { x: 0; y: (parent.height - 25.75px) / 2; width: self.natural; text: Tr.t("maps.profile"); size: 15px; weight: 600; } if Maps.saved-order : Btn { x: parent.width - self.width; y: 0; width: self.preferred-width; subtle: true; text: Tr.t("maps.order_auto"); enabled: !Profile.taken; clicked => { Maps.auto-order(); } } }
+            T { width: list.w; text: Tr.t("maps.profile_text"); size: 12.5px; wrap: true; tone: Theme.c.ink_2; }
+            if Maps.none : Dim { text: Tr.t("maps.none"); }
+            if !Maps.none : VerticalLayout { padding-top: 8px; alignment: start;
+                Table { accessible-label: Tr.t("maps.profile");
+                    Head { first: Tr.t("maps.col_server"); last: Tr.t("maps.col_order"); hint: Tr.t("maps.server_hint"); }
+                    for m[i] in Maps.enabled : Row { m: m; on: true; hot: Maps.hot[i]; last: Maps.filter != "" && i == Maps.enabled.length - 1; }
+                    if Maps.filter == "" : Rectangle { height: 44.515625px; background: Theme.c.surface_2;
+                        Tick { x: 15.5px; y: (parent.height - 20px) / 2; on: Maps.base-in; able: !Profile.taken && !(Maps.base-in && Maps.base-alone); name: Tr.t("maps.server") + ": Muldraugh, KY"; hint: Tr.t(Maps.base-in && Maps.base-alone ? "maps.base_server_alone" : "maps.base_server_hint"); toggled => { Maps.toggle-server(""); } }
+                        T { x: 52px; y: 4px; width: self.natural; text: "Muldraugh, KY"; } T { x: 52px; y: 23.84375px; width: self.natural; text: Tr.t("maps.base"); size: 11.5px; tone: Theme.c.ink_3; }
+                        Icon { x: parent.width - 25px; y: (parent.height - 13px) / 2; size: 13px; source: @image-url("icons/lock-1_75.svg"); tint: Theme.c.ink_3; TouchArea { changed has-hover => { if (self.has-hover) { Tips.over(Tr.t("export.base_map_fixed"), self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(Tr.t("export.base_map_fixed")); } } } } } }
+                Rectangle { height: 6px; } T { width: list.w; text: Tr.t("maps.server_hint"); size: 12.5px; wrap: true; tone: Theme.c.ink_3; } }
+            Rectangle { height: 16px; }
+            Rectangle { height: 28px; T { x: 0; y: (28px - self.height) / 2; width: self.natural; text: Tr.t("maps.map_line"); size: 12.5px; weight: 600; } Btn { x: parent.width - self.width; width: self.preferred-width; subtle: true; icon: @image-url("icons/copy-1_75.svg"); text: Tr.t("export.copy"); clicked => { Maps.copy-line(); } } }
+            Rectangle { height: 4px; }
+            code := Rectangle { property <length> tall: round(line.preferred-height / 16.671875px) * 16.671875px; height: min(96px, tall + 14px); Plate { at: parent.absolute-position; w: parent.width; h: parent.height; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line; background: Theme.c.ground; }
+                folds := Fluid { x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px; content: code.tall + 12px;
+                    line := Text { x: 8px; y: 5.87px; width: folds.inner - 16px; text: Maps.line; wrap: char-wrap; font-size: 11.5px; font-family: Theme.mono; color: Theme.c.ink; line-height-factor: 1.45 / (Theme.mono-up + Theme.mono-down); } } }
+            Rectangle { height: 6px; }
+            Left { height: 18.84375px; VerticalLayout { alignment: start; Link { lined: true; text: Tr.t("maps.to_export"); clicked => { Maps.to-export(); } } } }
+            Rectangle { height: 20px; }
+            T { text: Tr.t("maps.candidates"); size: 15px; weight: 600; }
+            if Maps.no-others : Dim { text: Tr.t("maps.candidates_none"); }
+            if !Maps.no-others : VerticalLayout { padding-top: 4px; alignment: start;
+                acts := Rectangle { property <bool> one: 21px + only.natural + 8px + every.preferred-width <= self.width; height: one ? 28px : 56px;
+                    Check { x: 0; y: acts.one ? 4px : 0px; width: 21px + only.natural; gap: 0px; text: Tr.t("maps.only_compatible"); on: Maps.only-compatible; toggled(v) => { Maps.only-compatible = v; Maps.changed(); } } Measure { only := Ink { text: Tr.t("maps.only_compatible"); size: 12.5px; } }
+                    every := Btn { x: acts.one ? parent.width - self.width : 0px; y: acts.one ? 0px : 28px; width: self.preferred-width; text: Tr.t("maps.add_compatible"); enabled: !Profile.taken && Maps.batch; clicked => { Maps.enable-batch(); } } }
+                if Maps.others.length == 0 : Dim { text: Tr.t(Maps.filter != "" ? "maps.filter_none" : "maps.candidates_none_compatible"); }
+                if Maps.others.length > 0 : VerticalLayout { padding-top: 8px; Table { accessible-label: Tr.t("maps.candidates"); Head { first: Tr.t("maps.col_show"); } for m[i] in Maps.others : Row { m: m; last: i == Maps.others.length - 1; } } } } } }
+    Line { x: root.width - self.width; width: Theme.hair; height: root.height; }
+}
+
+component Fact inherits Rectangle {
+    in property <length> keys; in property <string> key; in property <string> value; in property <bool> mono; in property <bool> num; in property <bool> warn; property <length> from: keys + (warn ? 17px : 0px);
+    height: max(18.125px, said.height); vertical-stretch: 0;
+    T { x: 0; y: 0; width: self.natural; text: root.key; size: 12.5px; tone: Theme.c.ink_3; } if warn : Icon { x: root.keys; y: 0; size: 13px; source: @image-url("icons/triangle-alert-2.svg"); tint: Theme.c.warn; }
+    said := T { x: root.from; y: 0; width: root.width - root.from; text: root.value; size: root.mono ? 11.5px : 12.5px; mono: root.mono; num: root.num; wrap: !root.num; tone: root.warn ? Theme.c.warn : Theme.c.ink; }
+}
+
+component Details inherits Rectangle {
+    in property <bool> under; background: Theme.c.surface; clip: true; out property <length> tall: all.preferred-height + Theme.hair; property <length> bx: under ? 0px : Theme.hair; property <length> by: under ? Theme.hair : 0px;
+    property <length> keys: max(max(max(k1.natural, k2.natural), Maps.side.spawns > 0 ? k3.natural : 0px), max(Maps.side.requires != "" ? k4.natural : 0px, Maps.side.clashes != "" ? k5.natural : 0px)) + 10px;
+    Measure { k1 := Ink { text: Tr.t("maps.detail_folder"); size: 12.5px; } k2 := Ink { text: Tr.t("maps.detail_cells"); size: 12.5px; } k3 := Ink { text: Tr.t("maps.detail_spawns"); size: 12.5px; } k4 := Ink { text: Tr.t("maps.detail_requires"); size: 12.5px; } k5 := Ink { text: Tr.t("maps.detail_clashes"); size: 12.5px; } }
+    list := Fluid { x: root.bx; y: root.by; width: root.width - Theme.hair; height: root.height - root.by; content: all.preferred-height; property <length> w: self.inner - 32px;
+        all := VerticalLayout { x: 16px; y: 0; width: list.w; height: self.preferred-height; padding-top: 12px; padding-bottom: 16px; alignment: start;
+            if Maps.has-map : VerticalLayout { alignment: start;
+                T { width: list.w; text: Maps.side.title; size: 15px; weight: 600; wrap: true; } Rectangle { height: 2px; } T { width: list.w; text: Maps.side.mod-name; size: 12.5px; wrap: true; tone: Theme.c.ink_3; } Rectangle { height: 8px; }
+                if Maps.side.thumb.width > 0 : Rectangle { property <length> w: min(list.w - 2px, Maps.side.thumb.width * 1px); property <length> h: w * Maps.side.thumb.height / Maps.side.thumb.width; height: h + 16px;
+                    Image { x: 1px; y: 5px; width: w; height: h; source: Maps.side.thumb; } Plate { at: { x: parent.absolute-position.x, y: parent.absolute-position.y + 4px }; y: 4px; w: w + 2px; h: h + 2px; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line; } }
+                Rectangle { height: 2px; }
+                VerticalLayout { padding-top: -2px; padding-bottom: 12px; spacing: 4px;
+                    Fact { keys: root.keys; key: Tr.t("maps.detail_folder"); value: Maps.side.folder; mono: true; }
+                    Fact { keys: root.keys; key: Tr.t("maps.detail_cells"); value: Maps.side.cells; num: true; }
+                    if Maps.side.spawns > 0 : Fact { keys: root.keys; key: Tr.t("maps.detail_spawns"); value: Maps.side.spawns; num: true; }
+                    if Maps.side.requires != "" : Fact { keys: root.keys; key: Tr.t("maps.detail_requires"); value: Maps.side.requires; mono: true; }
+                    if Maps.side.clashes != "" : Fact { keys: root.keys; key: Tr.t("maps.detail_clashes"); value: Maps.side.clashes; warn: true; } }
+                HorizontalLayout { spacing: 8px; alignment: start;
+                    if Maps.side.active : Btn { text: Tr.t("maps.disable"); enabled: !Profile.taken && Maps.side.can-disable; clicked => { Maps.disable(Maps.side.key); } }
+                    if !Maps.side.active : Btn { text: Tr.t("maps.enable"); enabled: !Profile.taken; clicked => { Maps.enable(Maps.side.key); } }
+                    if Maps.side.workshop : Btn { subtle: true; icon: @image-url("icons/external-link-1_75.svg"); text: Tr.t("maps.detail_workshop"); clicked => { Maps.open-workshop(); } } } }
+            if Maps.has-cell && Maps.has-map : VerticalLayout { alignment: start; Rectangle { height: 16px; } Line { width: list.w; } Rectangle { height: 12px; } }
+            if Maps.has-cell : VerticalLayout { alignment: start;
+                T { text: Maps.cell.title; weight: 700; } Rectangle { height: 4px; }
+                if Maps.cell.urban : VerticalLayout { padding-bottom: 8px; T { width: list.w; text: Tr.t("maps.cell_urban"); size: 12.5px; wrap: true; tone: Theme.c.ink_3; } }
+                T { width: list.w; text: Tr.t("maps.detail_cell_maps"); size: 12.5px; wrap: true; tone: Theme.c.ink_3; } Rectangle { height: 8px; }
+                VerticalLayout { spacing: 4px; for m[i] in Maps.cell.maps : Rectangle { height: 18.125px; T { x: 20px - self.width; width: self.natural; text: (i + 1) + ". "; size: 12.5px; } Link { lined: true; x: 20px; text: m.title; clicked => { Maps.choose(m.key); } } } }
+                if Maps.cell.state != "" : VerticalLayout { padding-top: 12.5px; padding-bottom: 12.5px; T { width: list.w; text: Maps.cell.state; size: 12.5px; wrap: true; tone: Maps.cell.clash ? Theme.c.warn : Theme.c.ink; } }
+                if Maps.cell.state == "" : Rectangle { height: 8px; } } } }
+    if under : Line { x: 0; y: 0; width: root.width; } if under : Line { x: root.width - self.width; width: Theme.hair; height: root.height; } if !under : Line { x: 0; width: Theme.hair; height: root.height; }
+}
+
+component Slider inherits Rectangle {
+    in property <int> value; callback moved(int); property <bool> ring; width: 80px; height: 24px; property <length> at: 8px + 64px * value / 100;
+    accessible-role: slider; accessible-label: Tr.t("maps.fill"); accessible-value: value == 0 ? Tr.t("maps.fill_none") : value + " %"; accessible-value-minimum: 0; accessible-value-maximum: 100; accessible-value-step: 10; accessible-action-increment => { put(value + 10); } accessible-action-decrement => { put(value - 10); }
+    function put(v: int) { root.moved(max(0, min(100, round(v / 10) * 10))); }
+    FocusScope { focus-on-click: false; focus-gained(why) => { root.ring = Keyed.ring(why); } focus-lost => { root.ring = false; }
+        key-pressed(e) => { if (e.text == Key.RightArrow || e.text == Key.UpArrow) { put(root.value + 10); return accept; } if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { put(root.value - 10); return accept; } if (e.text == Key.Home) { put(0); return accept; } if (e.text == Key.End) { put(100); return accept; } reject } }
+    Plate { at: { x: root.absolute-position.x + 1px, y: root.absolute-position.y + 8px }; x: 1px; y: 8px; w: 78px; h: 8px; border-radius: 4px; border-width: Theme.hair; border-color: Theme.dark ? #858585 : #b2b2b2; background: Theme.dark ? #3b3b3b : #efefef; }
+    if value > 0 : Rectangle { x: 1px; y: 8px; width: root.at - 1px; height: 8px; clip: true; Plate { at: { x: root.absolute-position.x + 1px, y: root.absolute-position.y + 8px }; w: 78px; h: 8px; border-radius: 4px; border-width: Theme.hair; border-color: Theme.dark ? #858585 : Theme.c.accent.mix(#767676, 50%); background: Theme.c.accent; } }
+    Rectangle { x: root.at - 8px; y: 4px; width: 16px; height: 16px; border-radius: 8px; background: Theme.c.accent; }
+    if ring : Ring { }
+    ta := TouchArea { function to() { put(((self.mouse-x - 8px) / 64px) * 100); } pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { to(); } } moved => { if (self.pressed) { to(); } } }
+}
+
+component Shown inherits Check { gap: 0px; width: self.preferred-width; horizontal-stretch: 0; }
+component Sample inherits Rectangle {
+    in property <int> kind; in property <string> text; width: 17px + said.natural; horizontal-stretch: 0; property <{x: length, y: length}> at: { x: root.absolute-position.x, y: root.absolute-position.y + 2.33px };
+    said := T { x: 17px; width: self.natural; text: root.text; size: 11.5px; tone: Theme.c.ink_2; }
+    if kind == 0 : Plate { at: root.at; y: 2.33px; w: 12px; h: 12px; background: Theme.c.map_3; Rectangle { x: 0; width: 8px; background: Theme.c.map_2; } Rectangle { x: 0; width: 4px; background: Theme.c.map_1; } }
+    if kind == 1 : Plate { at: root.at; y: 2.33px; w: 12px; h: 12px; border-width: Theme.hair; border-color: Theme.c.warn; background: Theme.c.warn.mix(Theme.c.ground, 55%); }
+    if kind == 2 : Plate { at: root.at; y: 2.33px; w: 12px; h: 12px; border-width: Theme.hair; border-color: Theme.c.ink.mix(Theme.c.ink.mix(Theme.c.ground, 10%), 50%); background: Theme.c.ink.mix(Theme.c.ground, 10%); }
+    if kind == 3 : Plate { at: root.at; y: 2.33px; w: 12px; h: 12px; Path { width: 12px; height: 12px; viewbox-width: 12; viewbox-height: 12; stroke: Theme.c.accent; stroke-width: 1px; commands: "M 0 0.5 H 3 M 5 0.5 H 7 M 9 0.5 H 12 M 0 11.5 H 3 M 5 11.5 H 7 M 9 11.5 H 12 M 0.5 1 V 3 M 0.5 5 V 7 M 0.5 9 V 11 M 11.5 1 V 3 M 11.5 5 V 7 M 11.5 9 V 11"; } }
+}
+component Tools inherits Rectangle {
+    background: Theme.c.surface; vertical-stretch: 0; height: max(36px, line.preferred-height + 8px + Theme.hair); in-out property <bool> asking;
+    line := FlexboxLayout { x: 12px; y: 4px; width: root.width - 24px; height: self.preferred-height; spacing-horizontal: 16px; spacing-vertical: 6px; alignment: stretch; cross-axis-alignment: center; cross-axis-line-alignment: start;
+        Field { width: 150px; height: 26px; fill: Theme.c.ground; placeholder: Tr.t("maps.goto"); name: Tr.t("maps.goto_label"); text <=> Maps.query;
+            edited => { Maps.look-for(self.text); root.asking = true; } accepted => { root.asking = false; Maps.go(); } cancelled => { root.asking = false; } left => { root.asking = false; } }
+        Shown { text: Tr.t("maps.layer_game"); on: Maps.layer-game; toggled(v) => { Maps.layer-game = v; Maps.layers-changed(); } }
+        Shown { text: Tr.t("maps.layer_towns"); on: Maps.layer-towns; toggled(v) => { Maps.layer-towns = v; Maps.layers-changed(); } }
+        Shown { text: Tr.t("maps.layer_spawns"); on: Maps.layer-spawns; toggled(v) => { Maps.layer-spawns = v; Maps.layers-changed(); } }
+        Rectangle { width: fill.natural + 90px; height: 28px; horizontal-stretch: 0;
+            TouchArea { changed has-hover => { if (self.has-hover) { Tips.over(Tr.t("maps.fill_hint"), self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(Tr.t("maps.fill_hint")); } } }
+            fill := T { x: 0; y: (28px - self.height) / 2; width: self.natural; text: Tr.t("maps.fill"); size: 12.5px; } Slider { x: fill.natural + 8px; y: 2px; value: Maps.fill; moved(v) => { if (v != Maps.fill) { Maps.fill = v; Maps.layers-changed(); } } } }
+        Rectangle { horizontal-stretch: 1; min-width: legend.preferred-width; preferred-width: legend.preferred-width; height: 16.671875px;
+            legend := HorizontalLayout { x: parent.width - self.width; width: self.preferred-width; height: 16.671875px; spacing: 12px;
+                Sample { kind: 0; text: Tr.t("maps.legend_map"); } Sample { kind: 1; text: Tr.t("maps.legend_shared"); } if Maps.layer-towns : Sample { kind: 2; text: Tr.t("maps.layer_towns"); } Sample { kind: 3; text: Tr.t("maps.legend_preview"); } } } }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+
+component Zoom inherits Press {
+    in property <image> icon; in property <bool> under; width: 28px; height: 28px; tip: self.name;
+    Rectangle { background: root.hover ? Theme.c.accent_soft : transparent; } if under : Line { x: 0; y: 0; width: 28px; }
+    Icon { x: 7px; y: root.under ? 7.5px : 7px; source: root.icon; tint: Theme.c.ink; } if root.ring : Ring { out: -2px; }
+}
+
+component Canvas inherits Rectangle {
+    clip: true; background: Theme.c.ground; property <bool> ring; property <float> w: self.width / 1px; property <float> h: self.height / 1px;
+    init => { World.resized(w, h); } changed width => { World.resized(w, h); } changed height => { World.resized(w, h); }
+    accessible-role: groupbox; accessible-label: Tr.t("maps.canvas"); accessible-description: Maps.announce;
+    keys := FocusScope { focus-on-click: true; focus-gained(why) => { root.ring = Keyed.ring(why); } focus-lost => { root.ring = false; }
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) { World.step(-1, 0); return accept; } if (e.text == Key.RightArrow) { World.step(1, 0); return accept; } if (e.text == Key.UpArrow) { World.step(0, -1); return accept; } if (e.text == Key.DownArrow) { World.step(0, 1); return accept; }
+            if (e.text == Key.Return) { World.enter(); return accept; } if (e.text == "+" || e.text == "=") { World.zoom(1); return accept; } if (e.text == "-") { World.zoom(-1); return accept; } if (e.text == "0") { World.zoom(0); return accept; } if (e.text == Key.Escape) { Maps.clear-filter(); return accept; } reject } }
+    Rectangle { x: round(root.absolute-position.x / 1phx) * 1phx - root.absolute-position.x; y: round(root.absolute-position.y / 1phx) * 1phx - root.absolute-position.y; width: root.width; height: root.height;
+        if World.below != "" : Path { x: 0; y: 0; width: root.width; height: root.height; viewbox-width: root.w; viewbox-height: root.h; commands: World.below; fill: Theme.c.surface; stroke-width: 0px; }
+        for t in World.tiles : Image { x: t.x * 1px; y: t.y * 1px; width: t.w * 1px; height: t.h * 1px; source: t.image; image-rendering: World.rough ? pixelated : smooth; image-fit: fill; }
+        if World.edge != "" : Path { x: 0; y: 0; width: root.width; height: root.height; viewbox-width: root.w; viewbox-height: root.h; commands: World.edge; stroke: Theme.c.line_strong; stroke-width: 1px; }
+        if World.show-towns && World.towns != "" : Path { x: 0; y: 0; width: root.width; height: root.height; viewbox-x: World.x; viewbox-y: World.y; viewbox-width: World.across; viewbox-height: World.down-y; commands: World.towns; fill-rule: nonzero; fill: Theme.c.ink.with-alpha(0.1); stroke: Theme.c.ink.with-alpha(0.5); stroke-width: 1px; }
+        for p in World.shapes : Path { x: 0; y: 0; width: root.width; height: root.height; viewbox-width: root.w; viewbox-height: root.h; commands: p.d; fill-rule: nonzero; fill: p.fill; stroke: p.stroke; stroke-width: p.width * 1px; }
+        Rectangle { cache-rendering-hint: true; width: root.width; height: root.height; for n in World.names : Rectangle { property <length> size: n.big ? 12px : 11px; property <length> from: n.marked ? 12px : 0px; x: n.x * 1px; y: n.y * 1px; width: 1px; height: 1px;
+            if n.marked : Rectangle { x: -1px; y: -5px; width: 10px; height: 10px; background: Theme.c.surface; Rectangle { x: 1px; y: 1px; width: 8px; height: 8px; background: n.mark; } }
+            for halo in [true, false] : Text { x: from; y: size * (0.5 * (Theme.sans-up - Theme.sans-down) / (Theme.sans-up + Theme.sans-down) - Theme.sans-up); text: n.text; font-family: Theme.sans; font-size: size; font-weight: n.marked ? 600 : 500; color: halo ? Theme.c.surface : n.tone; stroke: halo ? Theme.c.surface : transparent; stroke-width: halo ? 3.5px : 0px; stroke-style: center; } } }
+        if World.focus != "" : Path { x: 0; y: 0; width: root.width; height: root.height; viewbox-width: root.w; viewbox-height: root.h; commands: World.focus; stroke: Theme.c.accent; stroke-width: 2px; } }
+    ta := TouchArea { mouse-cursor: self.pressed ? grabbing : grab;
+        pointer-event(e) => { if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { World.down(self.mouse-x / 1px, self.mouse-y / 1px); } if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) { World.up(self.mouse-x / 1px, self.mouse-y / 1px); } if (e.kind == PointerEventKind.move) { World.moved(self.mouse-x / 1px, self.mouse-y / 1px); } }
+        changed has-hover => { if (!self.has-hover && !self.pressed) { World.left(); } }
+        scroll-event(e) => { if (e.delta-y != 0) { World.wheel(e.delta-y > 0, self.mouse-x / 1px, self.mouse-y / 1px); } accept } }
+    if ring : Ring { out: -2px; }
+    if Maps.hint.shown : hint := Rectangle { property <length> px: Maps.hint.x * 1px; property <length> py: Maps.hint.y * 1px; width: min(260px, said.preferred-width + 18px); height: said.preferred-height + 14px;
+        x: px > root.width - 280px ? px - 14px - self.width : px + 14px; y: py > root.height - 140px ? py - 14px - self.height : py + 14px;
+        Plate { at: hint.absolute-position; w: hint.width; h: hint.height; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line_strong; background: Theme.c.surface; }
+        said := VerticalLayout { x: 9px; y: 7px; width: hint.width - 18px; height: self.preferred-height; alignment: start;
+            T { text: Maps.hint.title; size: 11.5px; weight: 600; }
+            if Maps.hint.base : T { text: Tr.t("maps.tip_base"); size: 11.5px; tone: Theme.c.ink_3; }
+            if !Maps.hint.base : VerticalLayout { padding-top: 2px; padding-bottom: 2px; for m in Maps.hint.maps : HorizontalLayout { spacing: 6px; alignment: start; Mid { Rectangle { width: 9px; height: 9px; border-radius: 2px; background: m.color; } } T { text: m.title; size: 11.5px; } } }
+            if Maps.hint.state != "" : T { width: min(self.natural-line + 0.1px, 242px); text: Maps.hint.state; size: 11.5px; wrap: true; tone: Maps.hint.clash ? Theme.c.warn : Theme.c.ink; }
+            if Maps.hint.urban : T { width: min(self.natural-line + 0.1px, 242px); text: Tr.t("maps.cell_urban"); size: 11.5px; wrap: true; tone: Theme.c.ink_3; } } }
+    box := Rectangle { x: root.width - 38px; y: 8px; width: 30px; height: 86px; Plate { at: box.absolute-position; w: 30px; h: 86px; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line_strong; background: Theme.c.surface; }
+        Zoom { x: 1px; y: 1px; icon: @image-url("icons/plus-2.svg"); name: Tr.t("maps.zoom_in"); clicked => { World.zoom(1); } } Zoom { x: 1px; y: 29px; under: true; icon: @image-url("icons/minus-2.svg"); name: Tr.t("maps.zoom_out"); clicked => { World.zoom(-1); } } Zoom { x: 1px; y: 57px; under: true; icon: @image-url("icons/maximize-2.svg"); name: Tr.t("maps.fit"); clicked => { World.zoom(0); } } }
+}
+
+export component MapsTab inherits Rectangle {
+    background: Theme.c.ground; property <bool> narrow: self.width <= 1000px; property <bool> aside: Maps.has-map || Maps.has-cell; property <length> first: narrow ? 300px : aside && self.width <= 1200px ? 320px : 340px; property <length> last: narrow || !aside ? 0px : self.width <= 1200px ? 300px : 340px;
+    property <length> under: narrow && aside ? min(details-tall, Win.height * 0.45) : 0px; property <length> details-tall;
+    if Maps.state == 1 : T { x: (root.width - self.width) / 2; y: (root.height - self.height) / 2; width: self.natural; text: Tr.t("maps.loading"); tone: Theme.c.ink_3; }
+    if Maps.state == 2 : Rectangle { said := T { x: (root.width - self.width - 20px) / 2 + 20px; y: (root.height - self.height) / 2; width: min(self.natural-line + 0.1px, root.width - 52px); text: Maps.error; wrap: true; tone: Theme.c.danger; } Icon { x: said.x - 20px; y: (root.height - 14px) / 2; source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; } }
+    if Maps.state == 3 : Rectangle {
+        Lists { x: 0; y: 0; width: root.first; height: root.height - root.under; }
+        VerticalLayout { x: root.first; y: 0; width: root.width - root.first - root.last; height: root.height;
+            tools := Tools { }
+            if Maps.demo != "" : Rectangle { height: 25.671875px; vertical-stretch: 0; T { x: 12px; y: 4px; width: self.natural; text: Maps.demo; size: 11.5px; tone: Theme.c.ink_3; } Line { x: 0; y: parent.height - self.height; width: parent.width; } }
+            Canvas { vertical-stretch: 1; } }
+        if root.aside : Details { under: root.narrow; x: root.narrow ? 0px : root.width - root.last; y: root.narrow ? root.height - root.under : 0px; width: root.narrow ? root.first : root.last; height: root.narrow ? root.under : root.height; init => { root.details-tall = self.tall; } changed tall => { root.details-tall = self.tall; } }
+        if tools.asking && Maps.places.length > 0 : places := Rectangle { x: root.first + 12px; y: 32px; width: 220px; height: min(8, Maps.places.length) * 24px + 10px;
+            Plate { at: places.absolute-position; w: places.width; h: places.height; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line_strong; background: Theme.c.surface; }
+            Scroll { x: 1px; y: 5px; width: places.width - 2px; height: places.height - 10px; content: Maps.places.length * 24px;
+                for p[i] in Maps.places : Rectangle { y: i * 24px; height: 24px; background: one.has-hover ? Theme.c.accent_soft : transparent; T { x: 8px; y: (24px - self.height) / 2; width: min(self.natural, parent.width - 16px); text: p; } one := TouchArea { clicked => { Maps.query = p; tools.asking = false; Maps.go(); } } } } } }
+}

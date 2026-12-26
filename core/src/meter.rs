@@ -27,7 +27,7 @@ impl MeterKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Unavailable {
     NoZombieBuddy,
@@ -555,7 +555,7 @@ pub fn attribute(
         }
     };
     let mut summary = summary(&report.frames);
-    let spikes = report
+    let mut spikes: Vec<SlowFrameView> = report
         .frames
         .slow
         .iter()
@@ -579,6 +579,7 @@ pub fn attribute(
             }
         })
         .collect();
+    spikes.sort_by(|a, b| b.ms.total_cmp(&a.ms));
     summary.top = by_mod
         .iter()
         .find(|m| m.key.is_some() && m.ns > 0)

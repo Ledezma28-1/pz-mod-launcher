@@ -12,15 +12,17 @@ The interface is available in English and Spanish.
 
 Get the installer from [Releases](https://github.com/Ledezma28-1/pz-mod-launcher/releases/latest). The app also has a [Steam Workshop page](https://steamcommunity.com/sharedfiles/filedetails/?id=3851172125); subscribing to it adds nothing to the game.
 
+The interface is made with Slint:
+
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
+
 Each installer is built by [GitHub Actions](.github/workflows/release.yml) from the tagged source in this repository, not on someone's PC. The release notes list its SHA-256, and GitHub signs a record of where it was built, which you can check with the [GitHub CLI](https://cli.github.com):
 
 ```bash
-gh attestation verify PZ.Mod.Manager_0.5.0_x64-setup.exe --repo Ledezma28-1/pz-mod-launcher
+gh attestation verify PZ.Mod.Manager_<version>_x64-setup.exe --repo Ledezma28-1/pz-mod-launcher
 ```
 
-**Linux:** the same release has an AppImage and a `.deb` for 64-bit Linux. Make the AppImage executable and run it, or install the `.deb` with `sudo apt install ./PZ.Mod.Manager_<version>_amd64.deb`. The app needs WebKitGTK 4.1: the `.deb` installs it and most desktops already have it. The AppImage updates itself from the app; the `.deb` tells you about the new version and you install it the same way. Some things have not been tested on real Linux yet, and the app lists them in Settings › Version. Reports of what works or fails are welcome.
-
-[VirusTotal report for v0.6.0](https://www.virustotal.com/gui/file/a11db07cb2805e9a8915035e64fae696685423b9565f6b3203d6b31704d254cd): 3 of 68 engines flag it (Arctic Wolf, SecureAge and DeepInstinct, all machine-learning engines). These are false positives that unsigned installers often get; Microsoft Defender, Kaspersky, ESET, BitDefender and the rest find nothing.
+**Linux:** the same release has an AppImage and a `.deb` for 64-bit Linux. Make the AppImage executable and run it, or install the `.deb` with `sudo apt install ./PZ.Mod.Manager_<version>_amd64.deb`. The app uses `curl` or `wget` for the network, and `zenity` or `kdialog` to choose files; desktops usually have them. The AppImage updates itself from the app; the `.deb` tells you about the new version and you install it the same way. Some things have not been tested on real Linux yet, and the app lists them in Settings › Version. Reports of what works or fails are welcome.
 
 ## In action
 
@@ -39,8 +41,8 @@ gh attestation verify PZ.Mod.Manager_0.5.0_x64-setup.exe --repo Ledezma28-1/pz-m
 | Home: your profiles and this week's featured mods | Conflicts, grouped by topic |
 | ![Game console errors grouped by mod](screenshots/console.png) | ![Library of installed mods, ready to add to a profile](screenshots/library.png) |
 | Game console errors, grouped by mod | Library: every installed mod, ready to add to a profile |
-| ![Server and sandbox options editor](screenshots/sandbox.png) | ![Server .ini lines and map order](screenshots/export.png) |
-| Server and sandbox options, from the game and your mods | `Mods=`, `WorkshopItems=` and `Map=` lines for a server `.ini` |
+| ![Maps of a profile, with the cells where two of them overlap](screenshots/maps.png) | ![Saves and the copies kept of each one](screenshots/saves.png) |
+| Maps of the profile and where they overlap | Saves, with the copies kept of each one |
 
 The GIFs and screenshots use sample data.
 
@@ -72,7 +74,7 @@ The app has to do some things that an antivirus or a code review may flag. This 
 - Saves: when the game closes, it reads the single-player save you played, also in the game's own `Zomboid/Saves` folder, and keeps the last five copies in `PZModManager/copias-partidas`, inside your user folder. It writes to a saves folder only when you restore a copy, always as a new save, and in the game's own folder it asks first. You can turn the copies off in Settings.
 - Server passwords: when you edit a server's options, its passwords are written only to that server's `.ini`, where the game needs them. Importing a server's `.ini` reads its mods, Workshop items, maps and name, and nothing else is stored.
 - Performance meter: only in a profile where you turn it on. It puts a small Lua mod, or with ZombieBuddy a Java mod that ZombieBuddy asks you to approve, in that profile's own folder and first in its mod list, and saves Java's flight recording there. Nothing goes in the game folder, and turning it off takes it out.
-- Network: it talks to Steam (through the running Steam client) and loads Workshop page images from wherever they are hosted. A minute after it opens and once a day it asks this repository's releases on GitHub for a new version. Depending on Settings › Version it downloads the new installer, checks its signature against a key built into the app and installs it when you close the app; it never installs while the game is running. You can turn the check off. There is no telemetry and no server of its own.
+- Network: it talks to Steam (through the running Steam client) and loads Workshop page images from wherever they are hosted. A minute after it opens and once a day it asks this repository's releases on GitHub for a new version; it also reads them right after an update, to show what changed. Depending on Settings › Version it downloads the new installer, checks its signature against a key built into the app and installs it when you close the app; it never installs while the game is running. You can turn the check off. There is no telemetry and no server of its own.
 
 The installer is not signed with a Windows certificate, so SmartScreen will warn that the publisher is unknown.
 
@@ -83,22 +85,27 @@ The installer is not signed with a Windows certificate, so SmartScreen will warn
 
 ## Building
 
-You need stable [Rust](https://rustup.rs), Node.js 22.12 or later, the Visual Studio C++ build tools, and a JDK 25 to build the Java performance meter. Run `sh meter/build.sh` once before building the app: its JARs are bundled with it.
+You need stable [Rust](https://rustup.rs) and the Visual Studio C++ build tools. The installer also needs Node.js, for the tool that packs it, and a JDK 25 to build the Java performance meter: run `sh meter/build.sh` once before.
+
+```bash
+cd native
+cargo run --release
+```
+
+`cargo run --release --features demo -- --demo` opens it with sample data, without the game. To try the Java meter without the installer, copy `meter/out/*.jar` to `native/target/release/meter/`.
+
+To build the installer, from the repository's folder:
 
 ```bash
 npm ci
-npx tauri dev
+sh native/tools/pack.sh
 ```
 
-To build the installer:
+The installer ends up in `native/target/release/bundle/nsis/`. The Tauri command line only packs it: the app does not use Tauri or a WebView.
 
-```bash
-npx tauri build
-```
+On Linux you also need `libfontconfig1-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev` (names on Ubuntu) and, in `~/.cache/tauri`, the two AppImage tools that the [release workflow](.github/workflows/release.yml) downloads. The packages end up in `native/target/release/bundle/appimage/` and `native/target/release/bundle/deb/`.
 
-The installer ends up in `target/release/bundle/nsis/`.
-
-On Linux you also need the WebKitGTK development packages (`libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf` on Ubuntu). `npx tauri build --bundles appimage,deb` leaves the packages in `target/release/bundle/appimage/` and `target/release/bundle/deb/`.
+`native/vendor` holds two modified crates of Slint 1.19.1; the changes are in `native/slint.patch`. The texts of the interface are in `native/texts`.
 
 ## Credits
 
@@ -108,4 +115,7 @@ If you find the app useful, you can [buy me a coffee](https://buymeacoffee.com/l
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE), except:
+
+- `native/vendor`: Slint's code, under its own licenses (in the `LICENSES` folder of each crate).
+- `native/ui/icons`: icons from [Lucide](https://lucide.dev), under the ISC license ([text](native/ui/icons/LICENSE)).

@@ -1,0 +1,47 @@
+[package]
+name = "pzmm-native"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+base64 = "0.23.1"
+gif = "0.14.2"
+minisign-verify = "0.3.2"
+pzmm-app = { path = "../app" }
+pzmm-core = { path = "../core" }
+serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde_json = "1.0.154"
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "accessibility", "image-default-formats", "unstable-winit-030"] }
+
+[features]
+live = ["slint/live-preview", "demo"]
+demo = []
+update-test = []
+
+[build-dependencies]
+serde_json = "1.0.154"
+slint-build = "=1.19.1"
+
+[profile.dev]
+debug = false
+
+[profile.dev.package.i-slint-compiler]
+opt-level = 3
+[profile.dev.package.slint-interpreter]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.release.package.pzmm-native]
+opt-level = "s"
+codegen-units = 16
+
+[workspace]
+
+[patch.crates-io]
+i-slint-core = { path = "vendor/i-slint-core-1.19.1" }
+i-slint-renderer-skia = { path = "vendor/i-slint-renderer-skia-1.19.1" }

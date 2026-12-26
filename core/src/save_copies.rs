@@ -12,6 +12,7 @@ use crate::{CoreResult, Error};
 
 const SEEN: &str = "vistas.json";
 pub const THUMB: &str = "thumb.png";
+const HALF: &str = "pzmm-recuperando";
 const MARK: &str = "_copia_";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -342,6 +343,13 @@ pub fn clean_leftovers(root: &Path) {
     }
 }
 
+pub fn clean_half_restored(cache: &Path) {
+    let half = cache.join(HALF);
+    if half.is_dir() {
+        let _ = fs::remove_dir_all(long(&half));
+    }
+}
+
 fn zip_error(path: &Path) -> impl Fn(zip::result::ZipError) -> Error + '_ {
     move |source| Error::Zip {
         path: path.to_path_buf(),
@@ -489,7 +497,7 @@ pub fn restore(
     {
         return Err(Error::Backup("fecha de la copia no válida".into()));
     }
-    let tmp = cache.join("pzmm-recuperando");
+    let tmp = cache.join(HALF);
     let whole = extract(&file(root, &copy.id, "zip"), &tmp, on);
     let moved = whole.and_then(|whole| {
         if !whole {

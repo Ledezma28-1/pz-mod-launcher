@@ -1,0 +1,218 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Press, Ring, Check, Field, Tips, Win, Measure, Fluid, SideBar, Under, Moving } from "base.slint";
+import { Profile, Stop } from "profile.slint";
+import { Shell } from "shell.slint";
+import { News, AppNotice, ImportForm } from "notices-app.slint";
+
+export struct HomeTab { id: string, name: string, line: string, used: string, play: string, kind: int, state: string, link: string }
+export struct Broken { text: string, reason: string, path: string }
+export struct Cover { id: string, title: string, author: string, subs: string, rank: string, tip: string, kids: string, collection: bool, pic: image, pictured: bool, initials: string, excerpt: string, url: string }
+
+export global Home {
+    in property <bool> loaded; in property <bool> known; in property <string> game; in property <string> zb; in property <string> zb-new; in property <string> mods;
+    in property <[HomeTab]> tabs; in property <int> on; in property <[Broken]> broken; in property <bool> busy; in property <string> running;
+    in property <int> shelf; in property <string> read; in property <string> error; in property <bool> updating;
+    in property <[Cover]> lead; in property <[Cover]> collections; in property <[Cover]> more; in property <string> bisect;
+    in-out property <bool> creating; in-out property <bool> importing; in-out property <string> name; in-out property <bool> do-import; in-out property <length> top;
+    callback entered(); callback pick(string); callback open(string); callback play(string); callback conflicts(string); callback console(); callback open-create(); callback create(); callback open-folder(string);
+    callback update(); callback open-item(string, bool); callback workshop(bool); callback open-zb(); callback resume();
+}
+
+component Said inherits Rectangle {
+    in property <int> kind; in property <string> text; in property <color> tone: kind == 1 ? Theme.c.danger : kind == 2 ? Theme.c.warn : Theme.c.ok;
+    width: 18px + label.natural; height: 18.125px; horizontal-stretch: 0;
+    Icon { x: 0; y: (root.height - 13px) / 2; size: 13px; source: root.kind == 1 ? @image-url("icons/circle-x-2.svg") : root.kind == 2 ? @image-url("icons/triangle-alert-2.svg") : @image-url("icons/circle-check-2.svg"); tint: root.tone; }
+    label := T { x: 18px; width: self.natural; text: root.text; size: 12.5px; tone: root.tone; }
+}
+
+component System inherits Rectangle {
+    in property <length> base;
+    property <length> x-zb: b.x + b.natural + 18px; property <length> x-val: x-zb + c.natural + 8px; property <length> val-w: Home.zb != "" ? 18px + v.natural + (Home.zb-new != "" ? 3.42px + fresh.width : 0px) : none.width; property <length> x-lib: x-val + val-w + 18px;
+    width: Home.mods != "" ? n.x + n.natural : x-val + val-w; accessible-role: groupbox; accessible-label: Tr.t("home.system");
+    a := T { x: 0; y: root.base - self.base; width: self.natural; text: Tr.t("home.game"); size: 12.5px; tone: Theme.c.ink_3; }
+    b := T { x: a.natural + 8px; y: root.base - self.base; width: self.natural; text: Home.game; size: 11.5px; mono: true; tone: Theme.c.ink_2; }
+    c := T { x: root.x-zb; y: root.base - self.base; width: self.natural; text: "ZombieBuddy"; size: 12.5px; tone: Theme.c.ink_3; }
+    if Home.zb != "" : Icon { x: root.x-val; y: root.base - 13px; size: 13px; source: @image-url("icons/circle-check-2.svg"); tint: Theme.c.ok; }
+    v := T { visible: Home.zb != ""; x: root.x-val + 18px; y: root.base - self.base; width: self.natural; text: Home.zb; size: 11.5px; mono: true; tone: Theme.c.ok; }
+    fresh := Under { visible: Home.zb != "" && Home.zb-new != ""; tab: self.visible; x: v.x + v.natural + 3.42px; y: root.base - self.base; text: Home.zb-new; tone: Theme.c.ink_2; clicked => { Home.open-zb(); } }
+    none := Under { visible: Home.zb == ""; tab: self.visible; x: root.x-val; y: root.base - 6.5px - self.height / 2; icon: @image-url("icons/info-2.svg"); text: Tr.t("home.zb_no"); tone: Theme.c.ink_2; clicked => { Home.open-zb(); } }
+    if Home.mods != "" : T { x: root.x-lib; y: root.base - self.base; width: self.natural; text: Tr.t("home.mods"); size: 12.5px; tone: Theme.c.ink_3; }
+    lib := Ink { visible: false; text: Tr.t("home.mods"); size: 12.5px; width: 0px; height: 0px; }
+    n := T { visible: Home.mods != ""; x: root.x-lib + lib.natural + 8px; y: root.base - self.base; width: self.natural; text: Home.mods; num: true; size: 12.5px; tone: Theme.c.ink_2; }
+}
+
+component ProfileTab inherits TouchArea {
+    in property <HomeTab> p; in property <bool> on; in property <length> tall;
+    property <length> one: line.natural + 10px + (on ? used.natural : p.kind == 0 ? 70px : said.width); property <length> words: max(name.natural, one);
+    property <length> acts: 22px + actions.preferred-width; property <bool> below: on && 160px + acts > 458px;
+    property <length> inside: root.width - 2 * Theme.hair; property <length> pick-w: on && !below ? inside - 10px - acts : inside; property <bool> two: one > pick-w - 24px;
+    property <length> pick-h: 9px + name.height + 2px + 18.125px * (two ? 2 : 1) + 9px;
+    out property <length> need: on ? pick-h + (below ? 28px : 0px) + 31.69px + 2 * Theme.hair : pick-h + 2 * Theme.hair;
+    width: on ? min(460px, max(160px, 26px + words + 10px + acts)) : min(200px, max(160px, 26px + words)); height: tall; horizontal-stretch: 0; vertical-stretch: 0;
+    accessible-role: list-item; accessible-label: p.name;
+    Plate { at: root.absolute-position; w: root.width; h: root.height; border-radius: 4px; border-width: Theme.hair; border-color: root.on ? Theme.c.accent : root.has-hover ? Theme.c.line_strong : Theme.c.line; background: root.on ? Theme.c.accent_soft : Theme.c.surface;
+        animate border-color, background { duration: Theme.dur; easing: cubic-bezier(0.16, 1, 0.3, 1); } }
+    pick := Press { x: Theme.hair; y: (root.height - root.need) / 2 + Theme.hair; width: root.pick-w; height: root.pick-h; name: root.p.name; tip: name.natural > self.width - 24px ? root.p.name : ""; accessible-checkable: true; accessible-checked: root.on;
+        clicked => { Home.pick(root.p.id); } double-clicked => { Home.open(root.p.id); }
+        name := T { x: 12px; y: 9px; width: min(self.natural, parent.width - 24px); text: root.p.name; size: 15px; weight: 600; }
+        line := T { x: 12px; y: 11px + name.height; width: self.natural; text: root.p.line; num: true; size: 12.5px; tone: Theme.c.ink_2; }
+        used := T { visible: root.on; x: root.two ? 12px : 22px + line.natural; y: line.y + (root.two ? 18.125px : 0px); width: self.natural; text: root.p.used; size: 12.5px; tone: Theme.c.ink_2; }
+        said := Said { visible: !root.on && root.p.kind > 0; x: used.x; y: used.y; kind: root.p.kind; text: root.p.state; }
+        if !root.on && root.p.kind == 0 : Rectangle { x: used.x; y: used.y + 5px; width: 70px; height: 8px; border-radius: 4px; background: Theme.c.surface_3; }
+        if self.ring : Ring { } }
+    actions := HorizontalLayout { visible: root.on; x: root.below ? 12px + Theme.hair : root.width - Theme.hair - 10px - self.width; y: root.below ? pick.y + pick.height : pick.y + (pick.height - self.height) / 2; width: self.preferred-width; height: self.preferred-height; spacing: 8px;
+        if root.on && !Home.busy : Btn { primary: true; big: true; icon: @image-url("icons/play-2.svg"); icon-size: 15px; text: Tr.t("home.play"); name: root.p.play; clicked => { Home.play(root.p.id); } }
+        if root.on && !Home.busy : Btn { big: true; pad: 9px; icon: @image-url("icons/folder-open-1_75.svg"); icon-size: 15px; name: Tr.t("home.open_profile"); tip: Tr.t("home.open_profile"); clicked => { Home.open(root.p.id); } }
+        if root.on && Home.busy : Mid { T { text: Home.running; weight: 600; } }
+        if root.on && Home.busy : Stop { frame: false; }
+        if root.on && Home.busy : Btn { text: Tr.t("home.show_console"); clicked => { Home.console(); } } }
+    if root.on : Rectangle { x: 12px + Theme.hair; y: pick.y + pick.height + (root.below ? 28px : 0px) + 3px; width: root.inside - 24px; height: 18.125px;
+        if root.p.kind == 0 : Rectangle { x: 0; y: 5px; width: 70px; height: 8px; border-radius: 4px; background: Theme.c.surface_3; }
+        if root.p.kind == 1 : Under { x: 0; icon: @image-url("icons/circle-x-2.svg"); text: root.p.link; clicked => { Home.conflicts(root.p.id); } }
+        if root.p.kind > 1 : Said { x: 0; kind: root.p.kind; text: root.p.state; } }
+}
+
+component Strip inherits Rectangle {
+    property <length> need; property <length> adds-w: Home.creating || Home.importing ? 0px : adds.preferred-width + 12px; property <length> room: self.width - adds-w; property <bool> over: tabs.preferred-width > room + 1px;
+    property <length> tall: max(need, 58px - 2px); height: tall + 2px + (over ? 10px : 0px);
+    Measure { all := VerticalLayout { for p[i] in Home.tabs : probe := ProfileTab { p: p; on: i == Home.on; tall: self.need; height: 0px; function tell() { if (self.on) { root.need = self.need; } } changed need => { tell(); } changed on => { tell(); } init => { tell(); } } } }
+    view := Flickable { x: 0; y: 0; width: root.room; height: root.tall + 2px; interactive: false; content-width: max(tabs.preferred-width + (root.over ? 32px : 0px), self.width); content-height: self.height;
+        tabs := HorizontalLayout { x: 0; y: 0; width: self.preferred-width; height: root.tall; spacing: 8px;
+            for p[i] in Home.tabs : ProfileTab { p: p; on: i == Home.on; tall: root.tall; }
+            for b in Home.broken : Rectangle { height: root.tall; width: min(200px, 20px + bad.width + 16px + reason.natural + folder.width); horizontal-stretch: 0;
+                Plate { at: parent.absolute-position; w: parent.width; h: parent.height; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line; background: Theme.c.surface; }
+                bad := Said { x: 13px; y: (parent.height - self.height) / 2; kind: 1; text: b.text; }
+                reason := T { x: bad.x + bad.width + 8px; y: (parent.height - self.height) / 2; width: max(0px, folder.x - 8px - self.x); text: b.reason; size: 11.5px; mono: true; tone: Theme.c.ink_3; }
+                folder := Btn { x: parent.width - 7px - self.width; y: (parent.height - 28px) / 2; width: self.preferred-width; subtle: true; icon: @image-url("icons/folder-open-1_75.svg"); text: Tr.t("home.open_folder"); tip: b.reason; clicked => { Home.open-folder(b.path); } } } } }
+    if root.over : SideBar { x: 0; y: root.tall + 2px; width: root.room; content: view.content-width; left <=> view.content-x; }
+    if root.over : Rectangle { x: root.room - 32px; width: 32px; background: @linear-gradient(90deg, Theme.c.ground.transparentize(1) 0%, Theme.c.ground 100%); }
+    if !Home.creating && !Home.importing : VerticalLayout { x: root.width - adds.preferred-width; y: (root.height - 58px) / 2; width: adds.preferred-width; height: 58px; spacing: 2px;
+        Left { Btn { subtle: true; icon: @image-url("icons/plus-2.svg"); text: Tr.t("nav.new"); clicked => { Home.open-create(); } } }
+        Left { Btn { subtle: true; icon: @image-url("icons/file-up-1_75.svg"); text: Tr.t("share.import"); clicked => { Home.importing = true; } } } }
+    Measure { adds := VerticalLayout { Btn { text: Tr.t("nav.new"); icon: @image-url("icons/plus-2.svg"); } Btn { text: Tr.t("share.import"); icon: @image-url("icons/plus-2.svg"); } } }
+}
+
+component Create inherits HorizontalLayout {
+    height: 32px; spacing: 8px; alignment: start;
+    Field { height: 32px; width: 240px; name: Tr.t("home.name_profile"); placeholder: Home.do-import ? Tr.t("empty.profiles.imported_name") : Tr.t("empty.profiles.name_empty"); text <=> Home.name; accepted => { Home.create(); } cancelled => { Home.creating = false; } init => { self.take-focus(); } }
+    Mid { Check { text: Tr.t("home.import"); gap: 6px; tone: Theme.c.ink_2; on: Home.do-import; toggled(v) => { Home.do-import = v; } } }
+    Btn { primary: true; big: true; icon: @image-url("icons/plus-2.svg"); icon-size: 15px; text: Tr.t("home.create"); clicked => { Home.create(); } }
+    Btn { big: true; text: Tr.t("common.cancel"); clicked => { Home.creating = false; } }
+}
+
+component Desk inherits Rectangle {
+    property <bool> tight: Win.width <= 1180px; property <bool> first: Home.loaded && Home.tabs.length == 0; property <length> w: self.width - 48px; property <length> head: 30px + (tight && Home.known ? 35.5px : 0px) + 12px;
+    height: 18px + head + body.preferred-height + 16px + Theme.hair; vertical-stretch: 0;
+    big := T { x: 24px; y: 18px; width: self.natural; text: root.first ? Tr.t("home.new_hello") : Tr.t("home.your_profiles"); size: 24px; weight: 600; lh: 30px; }
+    if Home.known : System { x: root.tight ? 24px : root.width - 24px - self.width; y: 0; height: 100px; base: root.tight ? 78.84px : big.y + big.base; }
+    body := VerticalLayout { x: 24px; y: 18px + root.head; width: root.w; height: self.preferred-height; alignment: start;
+        if root.first && !Home.creating && !Home.importing : VerticalLayout { T { width: min(wide.natural, root.w); text: Tr.t("empty.profiles.text"); wrap: true; tone: Theme.c.ink_2; }
+            HorizontalLayout { padding-top: 14px; spacing: 8px; alignment: start;
+                Btn { height: 42px; primary: true; pad: 22px; size: 15px; weight: 600; icon: @image-url("icons/plus-2.svg"); icon-size: 18px; space: 9px; text: Tr.t("home.create_first"); clicked => { Home.open-create(); } }
+                Mid { Btn { big: true; icon: @image-url("icons/file-up-1_75.svg"); icon-size: 15px; text: Tr.t("share.import"); clicked => { Home.importing = true; } } } } }
+        if Home.loaded && !root.first : Strip { width: root.w; }
+        if Home.creating : VerticalLayout { padding-top: 12px; Create { } }
+        if Home.importing : ImportForm { room: root.w; } }
+    Measure { wide := Ink { text: "00000000000000000000000000000000000000000000000000000000000000"; } }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+
+export component CoverCard inherits Press {
+    in property <Cover> c; in property <length> img-h: root.width * 9 / 16; in property <bool> big; in property <length> small: big ? 12.5px : 11.5px;
+    out property <length> under: 5px + 3px + title.height + 3px + Theme.hair + 4px + who.height + (big && c.excerpt != "" ? 7px + min(about.height, 36.25px) : 0px);
+    name: c.title; tip: c.tip; height: img-h + under;
+    property <bool> lit: self.hover || self.ring; property <bool> moves: lit && c.pictured && Theme.moves;
+    changed moves => { if (moves) { Moving.over(c.url); } else { Moving.out(c.url); } }
+    Plate { at: root.absolute-position; w: root.width; h: root.img-h; border-radius: 4px; background: Theme.c.surface_3; clip: true;
+        if root.c.pictured : Image { x: 0; y: 0; width: parent.width; height: parent.height; source: root.moves && Moving.url == root.c.url ? Moving.frame : root.c.pic; image-fit: cover; }
+    }
+    if !root.c.pictured : Ink { x: (root.width - self.natural) / 2; y: (root.img-h - self.height) / 2; width: self.natural; text: root.c.initials; size: root.big ? 64px : 28px; weight: 600; tone: Theme.c.ink_3; }
+    Plate { at: root.absolute-position; w: root.width; h: root.img-h; border-radius: 4px; border-width: Theme.hair; border-color: root.lit ? Theme.c.accent : Theme.c.line; animate border-color { duration: Theme.dur; easing: cubic-bezier(0.16, 1, 0.3, 1); } }
+    if root.c.collection : Rectangle { x: 6px + Theme.hair; y: root.img-h - Theme.hair - 6px - self.height; width: 28px + kids.natural; height: 18.67px;
+        Plate { at: parent.absolute-position; w: parent.width; h: parent.height; border-radius: 4px; background: Theme.c.shell; }
+        Icon { x: 6px; y: (parent.height - 12px) / 2; size: 12px; source: @image-url("icons/layers-2.svg"); tint: Theme.c.shell_ink; } kids := T { x: 22px; y: 1px; width: self.natural; text: root.c.kids; size: 11.5px; tone: Theme.c.shell_ink; } }
+    rank := T { visible: root.c.rank != ""; x: 0; y: root.img-h + 8px; width: self.natural; text: root.c.rank; num: true; size: root.big ? 19px : 13px; weight: 600; tone: Theme.c.ink_3; }
+    title := T { x: root.c.rank != "" ? rank.natural + 8px : 0px; y: rank.y; width: root.width - self.x; text: root.c.title; size: root.big ? 19px : 13px; weight: 600; }
+    Line { x: 0; y: title.y + title.height + 3px; width: root.width; }
+    who := T { x: 0; y: title.y + title.height + 3px + Theme.hair + 4px; width: min(self.natural, subs.x - 8px); text: root.c.author; size: root.small; tone: Theme.c.ink_3; }
+    subs := Rectangle { x: root.width - self.width; y: who.y; width: 15px + count.natural; height: who.height;
+        Icon { x: 0; y: (parent.height - 12px) / 2; size: 12px; source: @image-url("icons/users-1_75.svg"); tint: Theme.c.ink_3; } count := T { x: 15px; width: self.natural; text: root.c.subs; num: true; size: root.small; tone: Theme.c.ink_3; } }
+    if root.big && root.c.excerpt != "" : Rectangle { x: 0; y: who.y + who.height + 7px; width: about.width; height: min(about.height, 36.25px); clip: true; Text { x: 0; y: about.base - 12.5px * Theme.sans-up - (18.125px - 12.5px * (Theme.sans-up + Theme.sans-down)) / 2; width: about.width; height: 36.25px + 3px; text: root.c.excerpt; font-size: 12.5px; font-family: Theme.sans; color: Theme.c.ink_2; wrap: word-wrap; overflow: elide; line-height-factor: 18.125px / (12.5px * (Theme.sans-up + Theme.sans-down)); accessible-role: none; } }
+    Measure { seventy-two := Ink { text: "000000000000000000000000000000000000000000000000000000000000000000000000"; size: 12.5px; } about := Ink { width: min(root.width, seventy-two.natural); text: root.c.excerpt; size: 12.5px; wrap: true; } }
+    if root.ring : Ring { }
+}
+
+component Ghost inherits Rectangle {
+    in property <length> img-h;
+    Rectangle { x: 0; y: 0; width: root.width; height: root.img-h; border-radius: 4px; background: Theme.c.surface_3; }
+    Rectangle { x: 0; y: root.img-h + 12px; width: root.width * 0.7; height: 9px; border-radius: 4px; background: Theme.c.surface_3; }
+    Rectangle { x: 0; y: root.img-h + 33px; width: root.width * 0.45; height: 9px; border-radius: 4px; background: Theme.c.surface_3; }
+}
+
+component Shelf inherits Rectangle {
+    in property <[Cover]> covers; property <length> cover-w: max(176px, min(Win.width * 0.13, 232px)); property <length> cover-h: cover-w * 9 / 16 + 51.516px; property <length> wide: covers.length * (cover-w + 16px) - 16px; property <bool> over: wide > self.width;
+    property <length> goal; property <float> t: 1; property <length> from;
+    height: cover-h + 6px + (over ? 10px : 0px);
+    public function move(way: int) { let at = view.content-x; from = at; goal = max(root.width - wide, min(0px, at - way * root.width * 0.8)); t = 0; if (Theme.moves) { slide.running = true; } else { view.content-x = goal; } }
+    slide := Timer { interval: 16ms; running: false; triggered => { root.t = min(1, root.t + 0.06); view.content-x = root.from + (root.goal - root.from) * (1 - (1 - root.t) * (1 - root.t) * (1 - root.t)); if (root.t >= 1) { self.running = false; } } }
+    view := Flickable { x: 0; y: 0; width: root.width; height: root.cover-h + 6px; interactive: false; content-width: max(root.wide, self.width); content-height: self.height;
+        for c[i] in root.covers : CoverCard { x: i * (root.cover-w + 16px); y: 0; width: root.cover-w; c: c; clicked => { Home.open-item(c.id, c.collection); } } }
+    if root.over : SideBar { x: 0; y: root.cover-h + 6px; width: root.width; content: root.wide; left <=> view.content-x; }
+}
+
+component Divide inherits Rectangle { width: 9px; horizontal-stretch: 0; Plate { at: { x: root.absolute-position.x + 4px, y: root.absolute-position.y + 6px }; x: 4px; y: 6px; w: 1px; h: 16px; background: Theme.c.line; } }
+
+component Head inherits Rectangle {
+    in property <string> text; height: 28px; vertical-stretch: 0;
+    T { x: 0; y: (28px - self.height) / 2; width: self.natural; text: root.text; size: 19px; weight: 600; }
+    HorizontalLayout { x: root.width - self.width; width: self.preferred-width; height: 28px; spacing: 2px; @children }
+}
+
+component Note inherits Rectangle {
+    in property <string> title; in property <string> text; in property <bool> error;
+    height: 28px + 2 * Theme.hair + words.preferred-height; vertical-stretch: 0;
+    Plate { at: root.absolute-position; w: root.width; h: root.height; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line; background: Theme.c.surface; }
+    Icon { x: 16px + Theme.hair; y: (root.height - self.height) / 2; size: root.error ? 18px : 22px; source: root.error ? @image-url("icons/circle-x-1_75.svg") : @image-url("icons/layers-1_5.svg"); tint: root.error ? Theme.c.danger : Theme.c.ink_2; }
+    words := VerticalLayout { x: (root.error ? 46px : 50px) + Theme.hair; y: 14px + Theme.hair; width: button.x - self.x - 12px; height: self.preferred-height; spacing: 2px; T { text: root.title; weight: 600; } T { text: root.text; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } }
+    button := HorizontalLayout { x: root.width - 16px - Theme.hair - self.width; y: (root.height - 28px) / 2; width: self.preferred-width; height: 28px; @children }
+}
+
+component Mosaic inherits Rectangle {
+    property <length> one: (self.width - 32px) / (Win.width <= 1180px ? 3.4 : 4); property <length> big: self.width - 32px - 2 * one; property <length> img-h: one * 9 / 16; property <length> cell: img-h + 51.516px;
+    property <bool> ready: Home.shelf == 3; property <int> n: ready ? Home.lead.length : 5; property <length> tall: n > 3 || n == 1 ? 2 * cell + 18px : 2 * cell + 18px;
+    height: tall; vertical-stretch: 0; accessible-role: AccessibleRole.list; accessible-label: Tr.t("home.featured_week");
+    for i in root.n : Rectangle { x: i == 0 ? 0px : root.big + 16px + mod(i - 1, 2) * (root.one + 16px); y: i < 3 ? 0px : root.cell + 18px; width: i == 0 ? root.big : root.one; height: i == 0 ? root.tall : root.cell;
+        if !root.ready : Ghost { width: parent.width; height: parent.height; img-h: i == 0 ? root.tall - 58.67px : root.img-h; }
+        if root.ready : card := CoverCard { x: 0; y: 0; width: parent.width; big: i == 0; img-h: i == 0 ? root.tall - self.under : root.img-h; c: Home.lead[i]; clicked => { Home.open-item(self.c.id, self.c.collection); } } }
+}
+
+export component HomeScreen inherits Rectangle {
+    init => { Home.entered(); }
+    list := Fluid { width: root.width; height: root.height; content: all.preferred-height; top <=> Home.top;
+        all := VerticalLayout { x: 0; y: 0; width: list.inner; height: self.preferred-height; alignment: start;
+            Desk { width: list.inner; }
+            VerticalLayout { padding: 24px; padding-top: 18px; padding-bottom: 28px; spacing: 26px; alignment: start;
+                if News.kind > 0 : AppNotice { }
+                if Home.bisect != "" : Rectangle { height: 48px + 2 * Theme.hair; vertical-stretch: 0; Plate { at: parent.absolute-position; w: parent.width; h: parent.height; border-radius: 4px; border-width: Theme.hair; border-color: Theme.c.line_strong; background: Theme.c.surface; }
+                    said := T { x: 14px + Theme.hair; y: (parent.height - self.height) / 2; width: min(self.natural, parent.width - 48px - go.width); text: Home.bisect; } go := Btn { x: said.x + said.width + 10px; y: (parent.height - 28px) / 2; width: self.preferred-width; text: Tr.t("bisect.continue"); clicked => { Home.resume(); } } }
+                VerticalLayout { spacing: 10px;
+                    Head { text: Tr.t("home.featured_week");
+                        if Home.read != "" : HorizontalLayout { padding-right: 4px; Mid { HorizontalLayout {
+                            if Home.error != "" : Icon { y: 2px; size: 13px; source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; } if Home.error != "" : T { text: " " + Tr.t("home.not_updated"); size: 11.5px; tone: Theme.c.danger; } if Home.error != "" : T { text: " · "; size: 11.5px; tone: Theme.c.ink_3; }
+                            T { text: Home.read; size: 11.5px; tone: Theme.c.ink_3; } } } }
+                        if Home.read != "" : Btn { subtle: true; pad: 6px; icon: @image-url("icons/refresh-cw-1_75.svg"); name: Tr.t("home.update"); tip: Tr.t("home.update_note"); enabled: !Home.updating; turn: Home.updating && Theme.moves ? mod(animation-tick(), 900ms) / 900ms * 1turn : 0deg; clicked => { Home.update(); } }
+                        if Home.read != "" : Divide { }
+                        Btn { subtle: true; after-size: 14px; after: @image-url("icons/arrow-right-1_75.svg"); text: Tr.t("home.show_workshop"); clicked => { Home.workshop(false); } } }
+                    if Home.shelf == 0 || Home.shelf == 3 : Mosaic { width: list.inner - 48px; }
+                    if Home.shelf == 1 : Note { error: true; title: Tr.t("home.no_steam"); text: Home.error; Btn { icon: @image-url("icons/refresh-cw-1_75.svg"); text: Tr.t("home.retry"); clicked => { Home.update(); } } }
+                    if Home.shelf == 2 : Note { title: Tr.t("home.invitation"); text: Tr.t("home.invitation_note"); Btn { text: Tr.t("home.show_featured"); clicked => { Home.update(); } } }
+                    if Home.shelf == 4 : T { text: Tr.t("home.shelf_empty"); tone: Theme.c.ink_3; } }
+                if Home.collections.length > 0 : VerticalLayout { spacing: 10px;
+                    Head { text: Tr.t("home.featured_collections");
+                        Btn { subtle: true; pad: 6px; icon: @image-url("icons/chevron-left-1_75.svg"); icon-size: 16px; name: Tr.t("home.older"); clicked => { kits.move(-1); } } Btn { subtle: true; pad: 6px; icon: @image-url("icons/chevron-right-1_75.svg"); icon-size: 16px; name: Tr.t("home.next_many"); clicked => { kits.move(1); } }
+                        Divide { } Btn { subtle: true; after-size: 14px; after: @image-url("icons/arrow-right-1_75.svg"); text: Tr.t("home.show_collections"); clicked => { Home.workshop(true); } } }
+                    kits := Shelf { width: list.inner - 48px; covers: Home.collections; } }
+                if Home.more.length > 0 : VerticalLayout { spacing: 10px;
+                    Head { text: Tr.t("home.more_mods"); Btn { subtle: true; pad: 6px; icon: @image-url("icons/chevron-left-1_75.svg"); icon-size: 16px; name: Tr.t("home.older"); clicked => { rest.move(-1); } } Btn { subtle: true; pad: 6px; icon: @image-url("icons/chevron-right-1_75.svg"); icon-size: 16px; name: Tr.t("home.next_many"); clicked => { rest.move(1); } } }
+                    rest := Shelf { width: list.inner - 48px; covers: Home.more; } } } } }
+}

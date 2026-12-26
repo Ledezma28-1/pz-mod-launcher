@@ -1,0 +1,45 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Mid, Left, Btn, Check, Field, Select, Ask, Fluid } from "base.slint";
+import { Profile } from "profile.slint";
+
+export struct ProfileDraft { name: string, xmx: string, extra: string, zb: int, policy: int, meter: int, memory: bool, probe: bool }
+export global ProfileForm {
+    in-out property <ProfileDraft> draft; in property <[string]> meters; in property <bool> java-meter; in property <bool> saved; in property <string> delete-ask; in-out property <length> top;
+    callback save(); callback pick-meter(int); callback duplicate(); callback delete();
+}
+
+component Item inherits HorizontalLayout {
+    in property <string> tag; in property <string> help; in property <length> room;
+    spacing: 14px;
+    VerticalLayout { width: 220px; alignment: start; Rectangle { height: max(28px, tag-text.height); tag-text := T { x: 0; y: (parent.height - self.height) / 2; width: 220px; text: root.tag; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } } }
+    VerticalLayout { width: root.room; alignment: start; spacing: 4px; @children if root.help != "" : T { width: root.room; text: root.help; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } }
+}
+component Tick inherits Rectangle {
+    in property <string> text; in property <bool> on; in property <length> room; callback toggled(bool);
+    height: max(20px, label.height);
+    Check { x: 0; y: (root.height - self.height) / 2; width: 21px; text: root.text; on: root.on; toggled(v) => { root.toggled(v); } clip: true; }
+    label := Ink { x: 29px; y: (root.height - self.height) / 2; width: root.room - 29px; text: root.text; wrap: true; TouchArea { clicked => { root.toggled(!root.on); } } }
+}
+
+export component ProfileSettingsTab inherits Rectangle {
+    clip: true;
+    property <length> w: min(620px, list.inner) - 32px; property <length> room: w - 234px;
+    list := Fluid { x: 0; width: root.width; height: root.height; content: all.preferred-height + 36px; top <=> ProfileForm.top;
+        all := VerticalLayout { x: 16px; y: 18px; width: root.w; height: self.preferred-height; alignment: start; spacing: 14px;
+            Item { tag: Tr.t("profile.rename"); room: root.room; Field { width: root.room; name: Tr.t("profile.rename"); text <=> ProfileForm.draft.name; accepted => { ProfileForm.save(); } } }
+            Item { tag: Tr.t("settings.memory"); help: Tr.t("settings.memory_help"); room: root.room; Left { Field { width: 120px; mono: true; size: 11.5px; placeholder: "8g"; name: Tr.t("settings.memory"); text <=> ProfileForm.draft.xmx; accepted => { ProfileForm.save(); } } } }
+            Item { tag: Tr.t("settings.extra"); help: Tr.t("settings.extra_help"); room: root.room; Field { width: root.room; mono: true; size: 11.5px; name: Tr.t("settings.extra"); text <=> ProfileForm.draft.extra; accepted => { ProfileForm.save(); } } }
+            Item { tag: Tr.t("settings.zb_use"); room: root.room; Select { width: root.room; name: Tr.t("settings.zb_use"); options: [Tr.t("settings.zb_auto"), Tr.t("settings.zb_yes"), Tr.t("settings.zb_no")]; current: ProfileForm.draft.zb; picked(i) => { ProfileForm.draft.zb = i; } } }
+            Item { tag: Tr.t("settings.policy"); room: root.room; Select { width: root.room; name: Tr.t("settings.policy"); options: [Tr.t("settings.prompt"), Tr.t("settings.deny-new"), Tr.t("settings.allow-all")]; current: ProfileForm.draft.policy; picked(i) => { ProfileForm.draft.policy = i; } } }
+            Item { tag: Tr.t("settings.meter_tag"); help: Tr.t("settings.meter_help"); room: root.room; Select { width: root.room; name: Tr.t("settings.meter_tag"); options: ProfileForm.meters; current: ProfileForm.draft.meter; picked(i) => { ProfileForm.pick-meter(i); } } }
+            if ProfileForm.java-meter : HorizontalLayout { padding-left: 234px; Tick { room: root.room; text: Tr.t("settings.meter_memory"); on: ProfileForm.draft.memory; toggled(v) => { ProfileForm.draft.memory = v; } } }
+            HorizontalLayout { spacing: 14px;
+                VerticalLayout { width: 220px; alignment: start; Rectangle { height: 20px; T { x: 0; y: (20px - self.height) / 2; width: 220px; text: Tr.t("settings.probe_tag"); size: 12.5px; tone: Theme.c.ink_2; } } }
+                VerticalLayout { width: root.room; alignment: start; spacing: 4px; Tick { room: root.room; text: Tr.t("settings.probe"); on: ProfileForm.draft.probe; toggled(v) => { ProfileForm.draft.probe = v; } } T { width: root.room; text: Tr.t("settings.probe_help"); size: 12.5px; wrap: true; tone: Theme.c.ink_2; } } }
+            VerticalLayout { padding-top: 6px; Rectangle { height: 28px;
+                save := Btn { x: 0; width: self.preferred-width; primary: true; text: Tr.t("settings.save"); enabled: !Profile.taken; clicked => { ProfileForm.save(); } }
+                if ProfileForm.saved : T { x: save.width + 10px; y: (28px - self.height) / 2; width: self.natural; text: Tr.t("settings.saved"); size: 12.5px; tone: Theme.c.ok; }
+                Btn { x: root.w - question.width - 10px - self.width; width: self.preferred-width; subtle: true; text: Tr.t("profile.duplicate"); clicked => { ProfileForm.duplicate(); } }
+                question := Ask { x: root.w - self.width; width: gone.preferred-width; height: 28px; text: ProfileForm.delete-ask; yes: Tr.t("profile.delete"); accepted => { ProfileForm.delete(); }
+                    gone := Btn { width: self.preferred-width; subtle: true; danger: true; text: Tr.t("profile.delete"); clicked => { question.ask(); } } } } } } }
+}

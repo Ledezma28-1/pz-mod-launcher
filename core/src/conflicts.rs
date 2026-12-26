@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::game::Modification;
 use crate::modinfo::normalize_id;
@@ -13,7 +13,7 @@ use crate::scripts;
 use crate::version::Version;
 use crate::zb::{self, ApprovalState, JarChoice};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Severity {
     Blocks,
     Warning,
@@ -21,7 +21,7 @@ pub enum Severity {
     Detail,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum Kind {
     MissingDependency {
@@ -149,7 +149,7 @@ pub enum Kind {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LuaFn {
     pub name: String,
     #[serde(default)]
@@ -158,7 +158,7 @@ pub struct LuaFn {
     pub lost: Vec<LuaDef>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LuaDef {
     #[serde(rename = "mod")]
     pub mod_id: String,
@@ -166,7 +166,7 @@ pub struct LuaDef {
     pub wraps: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pair {
     pub loses: String,
     pub wins: String,
@@ -204,7 +204,7 @@ fn changes_behavior(rel: &str) -> bool {
     rel.ends_with(".lua") || (rel.starts_with("media/scripts/") && rel.ends_with(".txt"))
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", content = "data")]
 pub enum Fix {
     Enable(String),
@@ -219,7 +219,7 @@ pub enum Fix {
     UseId(String, String),
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Finding {
     pub severity: Severity,
     pub mods: Vec<String>,

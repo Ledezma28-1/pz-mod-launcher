@@ -1,0 +1,152 @@
+import { Theme, Tr } from "theme.slint";
+import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Press, Ring, Ask, Tips, Measure, Fluid } from "base.slint";
+import { Profile } from "profile.slint";
+
+export struct FixButton { text: string, tip: string, ask: string, act: int }
+export struct ConflictLine { kind: int, text: string, tip: string }
+export struct Keep { name: string, declares: string, tip: string, act: int }
+export struct ConflictRow {
+    kind: int, severity: int, title: string, count: string, name: string, text: string, tip: string, target: string, who: string,
+    selected: bool, open: bool, sub: bool, last: bool, lines: [ConflictLine], keeps: [Keep], fixes: [FixButton],
+}
+
+export global Conflicts {
+    in-out property <int> filter; in property <[int]> counts; in property <string> summary; in property <string> summary-ask; in property <bool> empty; in property <string> only-detail; in property <string> probe; in property <bool> probe-bad;
+    in property <[ConflictRow]> rows; in-out property <length> top;
+    callback set-filter(int); callback unfold(string); callback choose(string); callback act(int); callback disable-all();
+}
+
+component Mark inherits Rectangle {
+    in property <int> severity; in property <length> size: 15px;
+    width: size; height: size; accessible-role: image; accessible-label: severity == 4 ? Tr.t("sev.blocks") : severity == 3 ? Tr.t("sev.warning") : severity == 2 ? Tr.t("sev.info") : Tr.t("sev.detail");
+    Icon { x: 0; y: 0; size: root.size; source: root.severity == 4 ? @image-url("icons/circle-x-2.svg") : root.severity == 3 ? @image-url("icons/triangle-alert-2.svg") : root.severity == 2 ? @image-url("icons/info-2.svg") : @image-url("icons/minus-2.svg"); tint: root.severity == 4 ? Theme.c.danger : root.severity == 3 ? Theme.c.warn : root.severity == 2 ? Theme.c.ink_2 : Theme.c.ink_3; }
+}
+
+component Pill inherits Press {
+    in property <string> text; in property <int> n; in property <bool> on; in property <bool> minor; in property <int> id;
+    width: 22px + label.natural + space.natural + 2px + figure.natural; height: 26px; horizontal-stretch: 0;
+    accessible-role: radio-button; accessible-label: text + " " + n; accessible-checkable: true; accessible-checked: on; clicked => { Conflicts.set-filter(root.id); }
+    Plate { at: root.absolute-position; w: root.width; h: 26px; border-radius: 13px; border-width: Theme.hair; border-color: root.on ? Theme.c.ink : root.minor ? Theme.c.line : Theme.c.line_strong; background: root.on ? Theme.c.ink : root.minor ? transparent : Theme.c.surface; }
+    label := Ink { x: 11px; y: (26px - self.height) / 2; width: self.natural; text: root.text; size: 12.5px; tone: root.on ? Theme.c.surface : root.minor ? Theme.c.ink_2 : Theme.c.ink; }
+    Measure { a := Ink { text: "a a"; size: 12.5px; } b := Ink { text: "aa"; size: 12.5px; } }
+    property <length> gap: a.natural - b.natural; space := Rectangle { width: 0px; height: 0px; out property <length> natural: root.gap; }
+    figure := Ink { x: 13px + label.natural + root.gap; y: label.y; width: self.natural; text: root.n; num: true; size: 12.5px; tone: root.on ? Theme.c.surface.with-alpha(0.75) : Theme.c.ink_3; }
+    if root.ring : Ring { radius: 16px; }
+}
+
+component Filters inherits Rectangle {
+    height: 42px + Theme.hair; background: Theme.c.ground; accessible-role: groupbox; accessible-label: Tr.t("profile.tab.conflicts");
+    HorizontalLayout { x: 16px; y: 8px; width: self.preferred-width; height: 26px; spacing: 4px;
+        for k[i] in ["conflict.filter.all", "sev.blocks", "sev.warning", "sev.info", "sev.detail"] : HorizontalLayout { padding-left: i == 3 ? 12px : 0px;
+            pill := Pill { text: Tr.t(k); n: Conflicts.counts[i]; on: Conflicts.filter == i; minor: i > 2; id: i; } } }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+
+component Summary inherits Rectangle {
+    height: 48px + Theme.hair; background: Theme.c.danger_soft;
+    Icon { x: 16px; y: (48px - 16px) / 2; size: 16px; source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; }
+    T { x: 40px; y: (48px - self.height) / 2; width: min(self.natural, buttons.x - 48px); text: Conflicts.summary; weight: 600; }
+    buttons := HorizontalLayout { x: root.width - 16px - self.width; y: 10px; width: self.preferred-width; height: 28px; spacing: 6px;
+        if Conflicts.filter == 0 : Btn { subtle: true; text: Tr.t("conflict.only_blocks"); clicked => { Conflicts.set-filter(1); } }
+        question := Ask { width: all.preferred-width; height: 28px; text: Conflicts.summary-ask; yes: Tr.t("conflict.disable_all"); accepted => { Conflicts.disable-all(); }
+            all := Btn { width: self.preferred-width; text: Tr.t("conflict.disable_all"); enabled: !Profile.taken; clicked => { question.ask(); } } } }
+    Line { x: 0; y: root.height - self.height; width: root.width; }
+}
+
+component Fine inherits HorizontalLayout {
+    in property <string> text;
+    padding: 24px; padding-left: 16px; padding-right: 16px; spacing: 8px;
+    Mid { Icon { size: 18px; source: @image-url("icons/check-2.svg"); tint: Theme.c.ok; } } T { horizontal-stretch: 1; text: root.text; tone: Theme.c.ok; }
+}
+
+component FixIt inherits Rectangle {
+    in property <FixButton> f; in property <length> most;
+    out property <bool> focused: go.focused;
+    width: min(go.preferred-width, most); height: 26.125px;
+    question := Ask { width: root.width; height: root.height; text: root.f.ask; yes: root.f.text; accepted => { Conflicts.act(root.f.act); }
+        go := Btn { width: root.width; height: root.height; text: root.f.text; tip: root.f.tip; danger: root.f.ask != ""; enabled: !Profile.taken; clicked => { if (root.f.ask != "") { question.ask(); } else { Conflicts.act(root.f.act); } } } }
+}
+
+component Fixes inherits FlexboxLayout {
+    in property <[FixButton]> fixes; in property <length> most; in property <bool> under;
+    callback focused(int);
+    spacing: 6px; alignment: under ? start : end; cross-axis-alignment: start; cross-axis-line-alignment: start;
+    for f in root.fixes : FixIt { f: f; most: root.most; changed focused => { root.focused(self.focused ? 1 : -1); } }
+}
+component FixSizes inherits HorizontalLayout { in property <[FixButton]> fixes; spacing: 6px; for f in root.fixes : Btn { text: f.text; } }
+
+component KeepRow inherits Rectangle {
+    in property <Keep> k; in property <bool> lit;
+    height: 30px;
+    ta := TouchArea {
+        name := T { x: 0; y: (30px - self.height) / 2; width: self.natural; text: root.k.name; size: 12.5px; mono: true; }
+        if root.k.declares != "" : T { x: name.natural + 10px; y: (30px - self.height) / 2; width: root.width - self.x - (keep.visible ? keep.width + 10px : 0px); text: root.k.declares; size: 12.5px; tone: Theme.c.ink_3; }
+        keep := Btn { visible: root.k.act >= 0 && (ta.has-hover || root.lit || self.ring); x: root.width - self.width; y: 3px; width: self.preferred-width; height: 24px; text: Tr.t("conflict.keep_this"); tip: root.k.tip; enabled: !Profile.taken; clicked => { Conflicts.act(root.k.act); } } }
+}
+
+component What inherits VerticalLayout {
+    in property <ConflictRow> r; in property <length> one; in property <length> two; in property <length> three; in property <bool> lit;
+    callback focused(int);
+    alignment: start;
+    if r.who != "" : VerticalLayout { padding-bottom: 2px; T { text: r.who; size: 11.5px; mono: true; wrap: true; tone: Theme.c.ink_2; } }
+    HorizontalLayout { alignment: start; link := Press { width: min(root.one, root.width); height: text.height; name: root.r.text; changed focused => { root.focused(self.focused ? 1 : -1); } clicked => { Conflicts.choose(root.r.target); }
+        text := Ink { width: link.width; text: root.r.text; wrap: true; under: link.hover; } if link.ring : Ring { } } }
+    for l in root.r.lines : HorizontalLayout { alignment: start; padding-top: l.kind == 2 ? 3px : 4px;
+        if l.kind < 2 : T { width: min(root.two, root.width); text: l.text; size: 12.5px; wrap: true; tone: l.kind == 1 ? Theme.c.ink_3 : Theme.c.ink_2; }
+        if l.kind == 2 : T { width: min(root.three, root.width, self.natural); text: l.text; size: 11.5px; mono: true; tone: Theme.c.ink_3;
+            tip := TouchArea { changed has-hover => { if (l.tip != "") { if (self.has-hover) { Tips.over(l.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(l.tip); } } } } } }
+    if root.r.keeps.length > 0 : VerticalLayout { padding-top: 4px; for k in root.r.keeps : KeepRow { k: k; lit: root.lit; } }
+}
+
+component Row inherits Rectangle {
+    in property <ConflictRow> r; in property <bool> narrow;
+    property <int> inside; property <bool> lit: ta.has-hover || r.selected || inside > 0 || (r.kind == 2);
+    property <bool> with-fixes: lit && r.fixes.length > 0;
+    property <length> left: r.sub ? 46px : 16px; property <length> x-text: left + 30px;
+    property <length> fixes-w: with-fixes && !narrow ? min(sizes.preferred-width, 420px) : 0px;
+    property <length> room: self.width - x-text - 16px - (narrow ? 0px : 8px + fixes-w);
+    property <length> text-h: r.kind == 3 ? what.preferred-height + 4px : line.height + 4px;
+    height: max(42px, 14px + (r.sub || r.kind == 2 ? 0px : Theme.hair) + (narrow ? text-h + (with-fixes ? fixes.preferred-height + 8px : 0px) : max(text-h, with-fixes ? fixes.preferred-height : 0px))) + (r.last ? 4px + Theme.hair : r.kind == 2 && !r.open ? Theme.hair : 0px);
+    Measure { sizes := FixSizes { fixes: root.r.fixes; } ch := Ink { text: "0000000000000000000000000000000000000000000000000000000000000000"; } small := Ink { text: ch.text; size: 12.5px; } files := Ink { text: "0000000000000000000000000000000000000000000000000000000000000000000000"; size: 11.5px; mono: true; } }
+    accessible-role: AccessibleRole.list-item; accessible-label: r.kind == 1 ? r.name + ": " + r.text : r.kind == 2 ? r.title : r.text;
+    if root.r.selected : Plate { at: root.absolute-position; w: root.width; h: root.height; background: Theme.c.accent_soft; }
+    if r.last || (!r.sub && !r.open) : Line { x: 0; y: root.height - self.height; width: root.width; }
+    ta := TouchArea {
+        if root.r.severity > 0 : Mark { x: root.left; y: 12px; severity: root.r.severity; }
+        line := Press { visible: root.r.kind != 3; x: root.x-text; y: 11px; width: root.room; height: root.r.kind == 1 ? max(why.height, name.y + name.height) : 18.85px + (root.narrow && !root.r.open ? names.height : 0px); name: root.accessible-label; tab: root.r.kind != 3; tip: root.r.kind == 1 ? root.r.tip : "";
+            accessible-expandable: root.r.kind == 2; accessible-expanded: root.r.open;
+            changed focused => { root.inside += self.focused ? 1 : -1; }
+            clicked => { if (root.r.kind == 2) { Conflicts.unfold(root.r.target); } else { Conflicts.choose(root.r.target); } }
+            name := Ink { visible: root.r.kind == 1; x: 0; y: why.base - self.base; width: root.r.kind == 1 ? min(self.natural, line.width) : 0px; text: root.r.name; size: 12.5px; mono: true; }
+            why := Ink { visible: root.r.kind == 1; x: root.r.kind == 1 ? name.natural + 10px : 0px; y: 0; width: max(10px, line.width - self.x); text: root.r.kind == 1 ? root.r.text : ""; wrap: true; under: line.hover; tone: Theme.c.ink_2; }
+            if root.r.kind == 2 : Icon { x: 0; y: (18.85px - 14px) / 2; source: @image-url("icons/chevron-right-2.svg"); tint: Theme.c.ink_3; turn: root.r.open ? 90deg : 0deg; animate turn { duration: Theme.dur; easing: cubic-bezier(0.16, 1, 0.3, 1); } }
+            title := Ink { visible: root.r.kind == 2; x: 24px; y: 0; width: self.natural; text: root.r.title; weight: 600; }
+            if root.r.kind == 2 && line.hover : Rectangle { x: 24px; y: title.base + 2px; width: title.natural; height: 1px; background: Theme.c.ink; }
+            names := Ink { visible: root.r.kind == 2; x: root.narrow ? 0px : 24px + title.natural + 10px; y: root.narrow ? 18.85px : title.base - self.base; width: max(0px, min(self.natural, line.width - self.x)); text: root.r.kind == 2 ? root.r.text : ""; size: 11.5px; mono: true; tone: Theme.c.ink_3; }
+            if line.ring : Ring { } }
+        if root.r.kind == 3 : Rectangle { x: root.x-text; y: 11px; width: root.room; height: what.preferred-height; body := What { width: parent.width; r: root.r; one: ch.natural; two: small.natural; three: files.natural; lit: root.r.selected || root.inside > 0; focused(n) => { root.inside += n; } } }
+        fixes := Fixes { visible: root.with-fixes; x: root.narrow ? root.x-text : root.width - 16px - root.fixes-w; y: root.narrow ? 7px + root.text-h + 8px : 7px; width: root.narrow ? root.room : root.fixes-w; height: self.preferred-height; most: root.narrow ? root.room : 420px; under: root.narrow; fixes: root.with-fixes ? root.r.fixes : []; focused(n) => { root.inside += n; } }
+    }
+    what := What { visible: false; width: root.room; height: self.preferred-height; r: root.r; one: ch.natural; two: small.natural; three: files.natural; }
+}
+
+export component ConflictsTab inherits Rectangle {
+    background: Theme.c.surface; clip: true;
+    Measure { sixty-four := Ink { text: "0000000000000000000000000000000000000000000000000000000000000000"; size: 12.5px; } }
+    if Conflicts.empty : Fine { y: 0; width: root.width; text: Tr.t("conflict.empty"); }
+    if !Conflicts.empty : Filters { x: 0; y: 0; width: list.inner; }
+    list := Fluid { under: Conflicts.empty ? 0px : 42px + Theme.hair; width: root.width; height: root.height; content: Conflicts.empty ? 0px : all.preferred-height; top <=> Conflicts.top;
+        all := VerticalLayout { visible: !Conflicts.empty; x: 0; y: 0; width: list.inner; height: self.preferred-height; alignment: start;
+            Rectangle { height: 42px + Theme.hair; }
+            if Conflicts.summary != "" && Conflicts.filter < 2 : Summary { }
+            if Conflicts.only-detail != "" : Fine { text: Conflicts.only-detail; }
+            if Conflicts.probe != "" : HorizontalLayout { padding: 8px; padding-left: 16px; padding-right: 16px; T { horizontal-stretch: 1; text: Conflicts.probe; size: 12.5px; wrap: true; tone: Conflicts.probe-bad ? Theme.c.warn : Theme.c.ink_2; } }
+            for r in Conflicts.rows : VerticalLayout {
+                if r.kind == 0 : Rectangle { height: 38.672px + Theme.hair;
+                    if r.severity > 0 : Mark { x: 16px; y: 16px + (16.672px - 15px) / 2; severity: r.severity; }
+                    title := T { x: 16px + (r.severity > 0 ? 21px : 0px); y: 16px; width: self.natural; text: r.title; size: 11.5px; weight: 600; tone: Theme.c.ink_2; }
+                    T { x: title.x + title.natural + 6px; y: 16px; width: self.natural; text: r.count; num: true; size: 11.5px; tone: Theme.c.ink_3; }
+                    Line { x: 0; y: parent.height - self.height; width: parent.width; } }
+                if r.kind > 0 && r.kind < 4 : Row { r: r; narrow: root.width <= 620px; }
+                if r.kind == 4 : HorizontalLayout { alignment: start; padding: 8px; padding-bottom: 4px; padding-left: 46px; padding-right: 16px; T { width: min(sixty-four.natural - 62px, list.inner - 62px); text: r.text; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } } } } }
+}

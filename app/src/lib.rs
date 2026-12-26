@@ -1,0 +1,3401 @@
+mod commands_sandbox;
+mod commands_saves;
+mod commands_server_import;
+mod commands_workshop;
+mod dto;
+mod events;
+pub mod logging;
+pub mod maps_view;
+mod only_copy;
+mod preferences;
+pub mod update_store;
+pub mod updates;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use base64::Engine;
+use pzmm_core::app_settings::{self, AppSettings};
+use pzmm_core::conflicts::{self, Context};
+use pzmm_core::game::{self, Game};
+use pzmm_core::maintenance;
+use pzmm_core::mod_cache;
+use pzmm_core::mods::{self, ScannedMod};
+use pzmm_core::profiles::{self, ModEntry, Profile, ProfileStore};
+use pzmm_core::sections::Layout;
+use pzmm_core::steamworks::{self, Steamworks};
+use pzmm_core::version::Version;
+use pzmm_core::{PZ_APP_ID, backups, bisect, diagnosis, launch, links, order, steam, zb};
+
+pub use commands_sandbox::*;
+pub use commands_saves::*;
+pub use commands_server_import::*;
+pub use commands_workshop::*;
+pub use dto::*;
+pub use events::*;
+pub use only_copy::{TITLE, only_copy};
+pub use preferences::*;
+
+pub type R<T> = Result<T, String>;
+
+#[derive(Clone)]
+pub struct App(Arc<Inner>);
+
+struct Inner {
+    state: AppState,
+    resources: Option<PathBuf>,
+    tell: Box<dyn Fn(Event) + Send + Sync>,
+}
+
+impl App {
+    pub fn new(
+        settings: AppSettings,
+        resources: Option<PathBuf>,
+        tell: impl Fn(Event) + Send + Sync + 'static,
+    ) -> App {
+        App(Arc::new(Inner {
+            state: AppState {
+                settings: Mutex::new(settings),
+                ..AppState::default()
+            },
+            resources,
+            tell: Box::new(tell),
+        }))
+    }
+
+    pub fn start(&self) {
+        for left in store().map(|a| cut_trials(&a.root)).unwrap_or_default() {
+            if let Err(e) = trash::delete(&left) {
+                logging::error(&format!("trial left behind {}: {e}", left.display()));
+            }
+        }
+        spawn_watcher(self, watch_mods);
+        spawn_watcher(self, watch_steam);
+        spawn_watcher(self, watch_saves);
+    }
+
+    pub fn update_mode(&self) -> app_settings::UpdateMode {
+        lock(&self.state().settings).update_mode
+    }
+
+    pub fn game_open(&self) -> bool {
+        game_open(self.state())
+    }
+
+    pub fn map_picture(&self, path: &str) -> Option<Vec<u8>> {
+        maps_view::serve(&self.state().map_sources, path)
+    }
+
+    fn state(&self) -> &AppState {
+        &self.0.state
+    }
+
+    fn resources(&self) -> Option<&std::path::Path> {
+        self.0.resources.as_deref()
+    }
+
+    fn tell(&self, event: Event) {
+        (self.0.tell)(event);
+    }
+}
+
+#[derive(Default)]
+struct AppState {
+    game: Mutex<Option<Game>>,
+    mods: Mutex<Option<Arc<Vec<ScannedMod>>>>,
+    media: Mutex<Option<Arc<std::collections::BTreeSet<String>>>>,
+    session: Mutex<Option<Session>>,
+    steam: Mutex<Option<(Steamworks, Instant)>>,
+    steam_idle: std::sync::atomic::AtomicU64,
+    sandbox: Mutex<Option<(String, Arc<pzmm_core::sandbox::Definition>)>>,
+    counts: Mutex<std::collections::HashMap<String, (SignatureCount, Count)>>,
+    settings: Mutex<AppSettings>,
+    last_scan: Mutex<Option<LastScan>>,
+    map_sources: Mutex<std::collections::HashMap<String, PathBuf>>,
+    maps_view: Mutex<Option<KeptMaps>>,
+}
+
+struct KeptMaps {
+    of: String,
+    mods: Arc<Vec<ScannedMod>>,
+    media: Arc<std::collections::BTreeSet<String>>,
+    view: Arc<maps_view::MapsView>,
+}
+
+struct LastScan {
+    mods: Arc<Vec<ScannedMod>>,
+    version: Version,
+    library: Option<PathBuf>,
+    manifests: std::collections::BTreeMap<u64, String>,
+}
+
+type SignatureCount = (u64, usize);
+
+fn signature_count(p: &Profile, vis: &Arc<Vec<ScannedMod>>) -> SignatureCount {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    serde_json::to_string(&(&p.mods, &p.accepted_overrides, &p.zombiebuddy))
+        .unwrap_or_default()
+        .hash(&mut h);
+    (h.finish(), Arc::as_ptr(vis) as usize)
+}
+
+struct Session {
+    profile: String,
+    game: launch::Running,
+    start: Instant,
+    before: Option<(Vec<PathBuf>, pzmm_core::integrity::Snapshot)>,
+    pid: u32,
+    cache: PathBuf,
+    stopped_by_user: bool,
+    launched_at: SystemTime,
+    zb: bool,
+    meter: Option<pzmm_core::meter::MeterKind>,
+    without: Option<(String, String)>,
+}
+
+fn watched(j: &Game) -> Vec<PathBuf> {
+    pzmm_core::integrity::session_folders(j)
+}
+
+const INTEGRITY_LIMITS: [(&str, usize); 1] = [("Saves", 3)];
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn err<E: std::fmt::Display>(e: E) -> String {
+    let s = e.to_string();
+    logging::error(&s);
+    s
+}
+
+fn store() -> R<ProfileStore> {
+    ProfileStore::default_location()
+        .ok_or_else(|| "no se encuentra la carpeta del usuario".to_string())
+}
+
+pub fn app_data(name: &str) -> R<PathBuf> {
+    pzmm_core::platform::config_dir()
+        .map(|d| d.join(name))
+        .ok_or_else(|| NO_DATA_FOLDER.to_string())
+}
+
+fn settings_file() -> R<PathBuf> {
+    app_data("ajustes.json")
+}
+
+pub fn had_webview() -> bool {
+    webview_dir().is_some_and(|d| d.is_dir())
+}
+
+pub fn remove_what_the_webview_left() {
+    let mut all = maintenance::old_installers(&std::env::temp_dir());
+    all.extend(webview_dir());
+    let freed = maintenance::remove_dirs(&all);
+    if freed > 0 {
+        logging::info(&format!(
+            "left by the previous interface: {:.1} MB removed",
+            freed as f64 / 1_048_576.0
+        ));
+    }
+}
+
+pub const IMAGES: &str = "imagenes";
+
+pub fn load_settings() -> AppSettings {
+    let read = settings_file().and_then(|f| app_settings::read(&f));
+    read.unwrap_or_else(|e| {
+        logging::error(&format!("settings: {e}"));
+        AppSettings::default()
+    })
+}
+
+pub fn settings_get(app: App) -> R<AppSettings> {
+    Ok(app.state().settings.lock().map_err(err)?.clone())
+}
+
+pub fn settings_set(app: App, s: AppSettings) -> R<()> {
+    app_settings::validate(&s)?;
+    let e = app.state();
+    let mut current = lock(&e.settings);
+    app_settings::write(&settings_file()?, &s).map_err(err)?;
+    *current = s;
+    Ok(())
+}
+
+fn backups_folder() -> R<PathBuf> {
+    app_data("copias")
+}
+
+fn chosen_game_file() -> Option<PathBuf> {
+    app_data("juego.txt").ok()
+}
+
+fn saved_game_folder(text: &str) -> Option<PathBuf> {
+    let p = PathBuf::from(text.trim());
+    if p.as_os_str().is_empty() {
+        return None;
+    }
+    game::depot_of(&p).map(|(_, folder)| folder)
+}
+
+fn game(e: &AppState) -> R<Game> {
+    let mut g = lock(&e.game);
+    if g.is_none() {
+        let chosen = chosen_game_file()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|s| saved_game_folder(&s));
+        let j = match chosen {
+            Some(c) => game::from_folder(&c),
+            None => game::detect(),
+        };
+        *g = Some(j.map_err(err)?);
+    }
+    Ok(g.clone().expect("just detected"))
+}
+
+fn game_folder_change_allowed(session_running: bool) -> R<()> {
+    if session_running {
+        return Err("el juego está abierto: ciérralo antes".into());
+    }
+    Ok(())
+}
+
+pub fn folders_info(app: App) -> R<FoldersInfo> {
+    let e = app.state();
+    let backups = backups_folder()?;
+    Ok(FoldersInfo {
+        game: game(e).ok().map(|j| j.folder.display().to_string()),
+        profiles: store()?.root.display().to_string(),
+        backups_exists: backups.is_dir(),
+        backups_bytes: maintenance::dir_size(&backups),
+        backups: backups.display().to_string(),
+    })
+}
+
+const APP_ID: &str = "dev.pzmodmanager.app";
+
+#[cfg(windows)]
+fn webview_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join(APP_ID))
+}
+
+#[cfg(not(windows))]
+fn webview_dir() -> Option<PathBuf> {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| pzmm_core::platform::home_dir().map(|h| h.join(".local").join("share")))?;
+    Some(data.join(APP_ID))
+}
+
+fn end_lines(
+    success: Option<bool>,
+    stopped_by_user: bool,
+    recent: &std::collections::VecDeque<String>,
+) -> Vec<String> {
+    match success {
+        Some(false) if !stopped_by_user => recent.iter().cloned().collect(),
+        _ => Vec::new(),
+    }
+}
+
+const NO_DATA_FOLDER: &str = if cfg!(windows) {
+    "no se encuentra %APPDATA%"
+} else {
+    "no se encuentra la carpeta de configuración (~/.config)"
+};
+
+const WORKSHOP_FILES: [&str; 2] = ["workshop.json", "destacados.json"];
+
+pub fn steam_profile() -> Option<SteamProfileView> {
+    let p = pzmm_core::steam_profile::read(&steam::steam_folder()?)?;
+    Some(SteamProfileView {
+        steamid: p.steamid.to_string(),
+        name: p.name,
+        minutes: p.minutes,
+        last_played: p.last_played,
+        avatar: p.avatar_png.map(|b| {
+            format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(b)
+            )
+        }),
+    })
+}
+
+pub fn maintenance_info() -> R<MaintenanceInfo> {
+    let file_size = |n: &str| {
+        app_data(n)
+            .ok()
+            .and_then(|f| std::fs::metadata(f).ok())
+            .map_or(0, |m| m.len())
+    };
+    Ok(MaintenanceInfo {
+        pictures_bytes: app_data(IMAGES).map_or(0, |d| maintenance::dir_size(&d)),
+        workshop_bytes: WORKSHOP_FILES.iter().map(|n| file_size(n)).sum(),
+        logs_bytes: logging::folder().map_or(0, |f| maintenance::dir_size(&f)),
+    })
+}
+
+pub fn maintenance_clear(what: String) -> R<u64> {
+    let files: Vec<PathBuf> = match what.as_str() {
+        "pictures" => return Ok(maintenance::remove_dirs(&[app_data(IMAGES)?])),
+        "workshop" => {
+            pzmm_core::steamworks::forget_cards();
+            WORKSHOP_FILES
+                .iter()
+                .filter_map(|n| app_data(n).ok())
+                .collect()
+        }
+        "logs" => logging::folder()
+            .map(|f| maintenance::old_logs(&f, &logging::today_name()))
+            .unwrap_or_default(),
+        _ => return Err("opción no válida".into()),
+    };
+    let mut freed = 0;
+    for f in files {
+        let size = std::fs::metadata(&f).map_or(0, |m| m.len());
+        match std::fs::remove_file(&f) {
+            Ok(()) => freed += size,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(err(format!("{}: {e}", f.display()))),
+        }
+    }
+    Ok(freed)
+}
+
+fn window_on_play(app: &App, starting: bool) {
+    use app_settings::WindowOnPlay;
+    let mode = lock(&app.state().settings).window_on_play;
+    let action = match (mode, starting) {
+        (WindowOnPlay::Nothing, _) | (WindowOnPlay::Minimize, false) => return,
+        (_, true) => WindowAction::Minimize,
+        (WindowOnPlay::MinimizeRestore, false) => WindowAction::Restore,
+    };
+    app.tell(Event::Window(action));
+}
+
+pub fn choose_game(app: App, path: String) -> R<()> {
+    game_folder_change_allowed(app.state().session.lock().map_err(err)?.is_some())?;
+    let folder = PathBuf::from(path.trim().trim_matches('"'));
+    let folder = game::from_folder(&folder)
+        .map_err(|_| {
+            format!(
+                "{} no parece la carpeta de Project Zomboid: falta projectzomboid.jar",
+                folder.display()
+            )
+        })?
+        .folder;
+    let f = chosen_game_file().ok_or(NO_DATA_FOLDER)?;
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d).map_err(err)?;
+    }
+    std::fs::write(&f, folder.display().to_string()).map_err(err)?;
+    let e = app.state();
+    *lock(&e.game) = None;
+    *lock(&e.last_scan) = None;
+    *lock(&e.media) = None;
+    forget_mods(e);
+    Ok(())
+}
+
+fn forget_mods(e: &AppState) {
+    *lock(&e.mods) = None;
+    *lock(&e.sandbox) = None;
+    *lock(&e.maps_view) = None;
+    pzmm_core::maps::forget();
+    lock(&e.counts).clear();
+}
+
+fn version_of(j: &Game) -> Version {
+    j.version
+        .as_ref()
+        .map(|v| v.version)
+        .unwrap_or(pzmm_core::version::NEWEST_KNOWN)
+}
+
+fn user_mods_folder(j: Option<&Game>) -> Option<PathBuf> {
+    pzmm_core::game::user_folder_of(j).map(|z| z.join("mods"))
+}
+
+fn profile_mods(e: &AppState, id: &str) -> R<Arc<Vec<ScannedMod>>> {
+    let vis = visible_mods(e, false)?;
+    let extra = mods::scan_profile_folder(&store()?.cache(id), version_of(&game(e)?));
+    if extra.is_empty() {
+        return Ok(vis);
+    }
+    let mut all = (*vis).clone();
+    all.extend(extra);
+    Ok(Arc::new(all))
+}
+
+fn analysis_folder() -> R<PathBuf> {
+    app_data("analisis")
+}
+
+fn manifests(e: &AppState) -> std::collections::BTreeMap<u64, String> {
+    lock(&e.last_scan)
+        .as_ref()
+        .map(|l| l.manifests.clone())
+        .unwrap_or_default()
+}
+
+fn entries_to_analyze<'a>(
+    e: &AppState,
+    p: &Profile,
+    vis: &'a [ScannedMod],
+) -> Vec<conflicts::ProfileEntry<'a>> {
+    let entries = conflicts::profile_entries(p, vis);
+    if let Ok(dir) = analysis_folder() {
+        let enabled: Vec<&ScannedMod> = entries
+            .iter()
+            .filter(|x| x.enabled)
+            .filter_map(|x| x.found)
+            .collect();
+        let known = manifests(e);
+        mod_cache::fill(&dir, &enabled, &|id| known.get(&id).cloned());
+    }
+    entries
+}
+
+fn keep_analysis(app: &App, vis: Arc<Vec<ScannedMod>>) {
+    static ONE: Mutex<()> = Mutex::new(());
+    static CLEANED: AtomicBool = AtomicBool::new(false);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _one = lock(&ONE);
+        let e = app.state();
+        let Ok(dir) = analysis_folder() else { return };
+        let known = manifests(e);
+        let mods: Vec<&ScannedMod> = vis.iter().collect();
+        mod_cache::save(&dir, &mods, &|id| known.get(&id).cloned());
+        if !CLEANED.swap(true, Ordering::SeqCst) {
+            mod_cache::clean(&dir, &vis);
+        }
+        let changed = mod_cache::verify(&dir, &vis);
+        if changed.is_empty() {
+            return;
+        }
+        logging::info(&format!("changed outside Steam: {}", changed.join(", ")));
+        if let Some(l) = lock(&e.last_scan).as_mut() {
+            for m in vis.iter().filter(|m| changed.contains(&m.key)) {
+                if let mods::Source::Workshop { id } = m.source {
+                    l.manifests.remove(&id);
+                }
+            }
+        }
+        changed_mods(&app);
+    });
+}
+
+fn visible_mods(e: &AppState, force: bool) -> R<Arc<Vec<ScannedMod>>> {
+    let j = game(e)?;
+    let mut g = lock(&e.mods);
+    if force || g.is_none() {
+        let t0 = Instant::now();
+        let v = version_of(&j);
+        let manifests: std::collections::BTreeMap<u64, String> = j
+            .library
+            .as_ref()
+            .and_then(|b| steam::read_workshop_state(b, PZ_APP_ID).ok())
+            .map(|w| {
+                w.items
+                    .into_iter()
+                    .map(|(id, i)| (id, i.manifest))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut last = lock(&e.last_scan);
+        let reuse = last
+            .as_ref()
+            .filter(|l| !force && l.version == v && l.library == j.library);
+        let keep = |id: u64| {
+            reuse.is_some_and(|l| {
+                l.manifests.contains_key(&id) && l.manifests.get(&id) == manifests.get(&id)
+            })
+        };
+        let old: &[ScannedMod] = reuse.map(|l| l.mods.as_slice()).unwrap_or(&[]);
+        let mut all = j
+            .library
+            .as_ref()
+            .map(|b| {
+                mods::scan_workshop_reusing(
+                    &steam::workshop_content_folder(b, PZ_APP_ID),
+                    v,
+                    old,
+                    &keep,
+                )
+            })
+            .unwrap_or_default();
+        let reused = all
+            .iter()
+            .filter(|m| matches!(m.source, mods::Source::Workshop { id } if keep(id)))
+            .count();
+        if let Some(local_dir) = user_mods_folder(Some(&j)) {
+            all.extend(mods::scan_folder(
+                &local_dir,
+                mods::Source::Local,
+                "local:",
+                v,
+            ));
+        }
+        logging::info(&format!(
+            "scan: {} mods ({reused} unchanged, reused) in {:?}",
+            all.len(),
+            t0.elapsed()
+        ));
+        let all = Arc::new(all);
+        *last = Some(LastScan {
+            mods: all.clone(),
+            version: v,
+            library: j.library.clone(),
+            manifests,
+        });
+        *g = Some(all);
+    }
+    Ok(g.clone().expect("just scanned"))
+}
+
+fn game_media(e: &AppState) -> R<Arc<std::collections::BTreeSet<String>>> {
+    let j = game(e)?;
+    let mut g = lock(&e.media);
+    if g.is_none() {
+        *g = Some(Arc::new(game::media_index(&j.folder)));
+    }
+    Ok(g.clone().expect("just computed"))
+}
+
+pub fn environment(app: App) -> R<Environment> {
+    let e = app.state();
+    let j = game(e)?;
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        let e = app2.state();
+        let _ = visible_mods(e, false);
+    });
+    let app3 = app.clone();
+    std::thread::spawn(move || {
+        let e = app3.state();
+        let _ = game_media(e);
+    });
+    Ok(Environment::of(&j, steam::steam_folder().as_deref()))
+}
+
+pub fn rescan(app: App) -> R<usize> {
+    let e = app.state();
+    *lock(&e.game) = None;
+    *lock(&e.media) = None;
+    if let Ok(dir) = analysis_folder() {
+        mod_cache::clear(&dir);
+    }
+    forget_mods(e);
+    Ok(visible_mods(e, true)?.len())
+}
+
+pub type Unreadable = (String, String, String);
+
+pub fn profiles() -> R<(Vec<ProfileSummary>, Vec<Unreadable>)> {
+    let a = store()?;
+    let (good, bad) = a.read_all();
+    let bad = bad
+        .into_iter()
+        .map(|(id, reason)| {
+            let path = a.folder(&id).join(profiles::FILE).display().to_string();
+            (id, path, reason)
+        })
+        .collect();
+    Ok((good.iter().map(ProfileSummary::of).collect(), bad))
+}
+
+pub fn profile_create(app: App, name: String, do_import: bool) -> R<ProfileSummary> {
+    let a = store()?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("el perfil necesita un nombre".into());
+    }
+    let list = if do_import {
+        let path = user_mods_folder(game(app.state()).ok().as_ref())
+            .map(|m| m.join("default.txt"))
+            .ok_or("no se encuentra la carpeta del usuario")?;
+        if !path.is_file() {
+            return Err(format!(
+                "el juego no tiene todavía una lista de mods que copiar: falta {}",
+                path.display()
+            ));
+        }
+        Some(pzmm_core::mod_list::ModList::read_file(&path).map_err(err)?)
+    } else {
+        None
+    };
+    let mut p = a.create(name).map_err(err)?;
+    let defaults = app
+        .state()
+        .settings
+        .lock()
+        .map_err(err)?
+        .new_profile
+        .clone();
+    app_settings::apply_new_profile(&mut p, &defaults);
+    a.save(&p).map_err(err)?;
+    if let Some(l) = list {
+        let e = app.state();
+        let vis = visible_mods(e, false)?;
+        p.mods = profiles::entries_from(&l, |id| {
+            let found = vis.iter().find(|m| m.id() == Some(id));
+            found.map(|m| m.key.clone())
+        });
+        p.maps = l.maps;
+        a.save(&p).map_err(err)?;
+    }
+    Ok(ProfileSummary::of(&p))
+}
+
+pub fn profile_rename(id: String, name: String) -> R<()> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("el perfil necesita un nombre".into());
+    }
+    modify(&id, |p| {
+        p.name = name.to_string();
+        Ok(())
+    })
+}
+
+pub fn profile_delete(app: App, id: String) -> R<()> {
+    check_not_playing(&app, &id)
+        .map_err(|_| "este perfil se está jugando: cierra el juego antes")?;
+    let a = store()?;
+    let folder = a.folder(&id);
+    if !folder.join(profiles::FILE).is_file() {
+        return Err("no es la carpeta de un perfil".into());
+    }
+    trash::delete(&folder).map_err(err)
+}
+
+static EDIT_LOCK: Mutex<()> = Mutex::new(());
+
+fn modify(id: &str, f: impl FnOnce(&mut Profile) -> R<()>) -> R<()> {
+    let _g = EDIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let a = store()?;
+    let mut p = a.load(id).map_err(err)?;
+    f(&mut p)?;
+    a.save(&p).map_err(err)
+}
+
+pub fn profile_set_enabled(app: App, id: String, mod_id: String, enabled: bool) -> R<ProfileView> {
+    let e = app.state();
+    let vis = profile_mods(e, &id)?;
+    let searched = pzmm_core::modinfo::normalize_id(&mod_id);
+    let key = vis
+        .iter()
+        .find(|m| {
+            m.id().map(pzmm_core::modinfo::normalize_id).as_deref() == Some(searched.as_str())
+        })
+        .map(|m| m.key.clone());
+    modify(&id, |p| {
+        if p.set_enabled(&mod_id, enabled, key.as_deref()) {
+            Ok(())
+        } else if enabled {
+            Err(format!("«{mod_id}» no está instalado"))
+        } else {
+            Err("el mod no está en el perfil".into())
+        }
+    })?;
+    view_of(&app, &id)
+}
+
+fn game_list_of(id: &str) -> R<Option<pzmm_core::mod_list::ModList>> {
+    let path = store()?.cache(id).join("mods").join("default.txt");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    pzmm_core::mod_list::ModList::read_file(&path)
+        .map(Some)
+        .map_err(err)
+}
+
+fn game_open(e: &AppState) -> bool {
+    lock(&e.session).is_some()
+        || starting_profile().is_some()
+        || !pzmm_core::platform::game_processes().is_empty()
+}
+
+fn no_game_open(app: &App) -> R<()> {
+    if game_open(app.state()) {
+        return Err("cierra el juego antes de cambiar la lista".into());
+    }
+    Ok(())
+}
+
+pub fn profile_game_list(id: String) -> R<Option<profiles::GameListChange>> {
+    let Some(game) = game_list_of(&id)? else {
+        return Ok(None);
+    };
+    let a = store()?;
+    if !profiles::game_changed_list(&a.cache(&id)) {
+        return Ok(None);
+    }
+    Ok(a.load(&id).map_err(err)?.game_list_change(&game))
+}
+
+pub fn profile_take_game_list(app: App, id: String) -> R<()> {
+    no_game_open(&app)?;
+    let game = game_list_of(&id)?.ok_or("el juego no dejó ninguna lista")?;
+    let e = app.state();
+    let vis = profile_mods(e, &id)?;
+    modify(&id, |p| {
+        p.take_game_list(&game, |mid| {
+            vis.iter()
+                .find(|m| m.id().map(pzmm_core::modinfo::normalize_id).as_deref() == Some(mid))
+                .map(|m| m.key.clone())
+        });
+        Ok(())
+    })?;
+    profiles::remember_game_list(&store()?.cache(&id)).map_err(err)
+}
+
+fn enabled_ids(p: &Profile) -> Vec<String> {
+    p.mods
+        .iter()
+        .filter(|m| m.enabled)
+        .map(|m| pzmm_core::modinfo::normalize_id(&m.id))
+        .collect()
+}
+
+pub fn saves_gaps(app: App, id: String) -> R<Vec<pzmm_core::saves::SaveGap>> {
+    let p = store()?.load(&id).map_err(err)?;
+    let mut gaps = pzmm_core::saves::gaps(&store()?.cache(&id), &enabled_ids(&p));
+    if gaps.is_empty() {
+        return Ok(gaps);
+    }
+    let e = app.state();
+    let vis = profile_mods(e, &id)?;
+    for g in &mut gaps {
+        g.with_map = g
+            .missing
+            .iter()
+            .filter(|m| {
+                vis.iter().any(|v| {
+                    v.id().map(pzmm_core::modinfo::normalize_id).as_deref() == Some(m.as_str())
+                        && !v.maps().is_empty()
+                })
+            })
+            .cloned()
+            .collect();
+    }
+    Ok(gaps)
+}
+
+pub fn saves_add(app: App, id: String, dirs: Vec<String>) -> R<usize> {
+    no_game_open(&app)?;
+    let p = store()?.load(&id).map_err(err)?;
+    let cache = store()?.cache(&id);
+    let mut n = 0;
+    for d in &dirs {
+        n += pzmm_core::saves::add(&cache, d, &enabled_ids(&p)).map_err(err)?;
+    }
+    logging::info(&format!(
+        "saves: {n} mods added to {} saves of “{}”",
+        dirs.len(),
+        p.name
+    ));
+    Ok(n)
+}
+
+pub fn saves_restore(app: App, id: String, dirs: Vec<String>) -> R<()> {
+    no_game_open(&app)?;
+    let cache = store()?.cache(&id);
+    for d in &dirs {
+        pzmm_core::saves::restore(&cache, d).map_err(err)?;
+    }
+    Ok(())
+}
+
+pub fn saves_ignore(id: String, dirs: Vec<String>) -> R<()> {
+    let p = store()?.load(&id).map_err(err)?;
+    let cache = store()?.cache(&id);
+    for g in pzmm_core::saves::gaps(&cache, &enabled_ids(&p)) {
+        if dirs.contains(&g.dir) {
+            pzmm_core::saves::ignore(&cache, &g.dir, &g.missing).map_err(err)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn profile_discard_game_list(app: App, id: String) -> R<()> {
+    no_game_open(&app)?;
+    let a = store()?;
+    let p = a.load(&id).map_err(err)?;
+    profiles::write_game_list(&a.cache(&id), &p.mod_list().text(), false).map_err(err)
+}
+
+pub fn profile_win(app: App, id: String, mod_id: String, rivals: Vec<String>) -> R<Layout> {
+    let vis = profile_mods(app.state(), &id)?;
+    edit_layout(&id, |p| {
+        let prev = p.layout();
+        let entries: Vec<_> = conflicts::profile_entries(p, &vis)
+            .iter()
+            .map(|x| x.order_entry())
+            .collect();
+        if p.win_over_many(&mod_id, &rivals, &order::edges(&entries)) {
+            Ok(prev)
+        } else {
+            Err("el mod no está en el perfil".into())
+        }
+    })
+}
+
+pub fn profile_change_id(id: String, old: String, now: String) -> R<()> {
+    modify(&id, |p| {
+        if p.change_id(&old, &now) {
+            Ok(())
+        } else {
+            Err("el mod no está en el perfil".into())
+        }
+    })
+}
+
+pub fn profile_accept(id: String, pairs: Vec<(String, String)>) -> R<Layout> {
+    edit_layout(&id, |p| {
+        let prev = p.layout();
+        for (loses, wins) in &pairs {
+            p.accept(loses, wins);
+        }
+        Ok(prev)
+    })
+}
+
+pub fn profile_remove_many(id: String, mod_ids: Vec<String>) -> R<Vec<(usize, ModEntry)>> {
+    let mut removed = Vec::new();
+    modify(&id, |p| {
+        removed = p.remove_many(&mod_ids);
+        Ok(())
+    })?;
+    Ok(removed)
+}
+
+pub fn profile_put_back(id: String, removed: Vec<(usize, ModEntry)>) -> R<()> {
+    modify(&id, |p| {
+        p.put_back(removed);
+        Ok(())
+    })
+}
+
+pub fn profile_set_enabled_many(id: String, mod_ids: Vec<String>, enabled: bool) -> R<usize> {
+    let mut n = 0;
+    modify(&id, |p| {
+        n = p.set_enabled_many(&mod_ids, enabled).len();
+        Ok(())
+    })?;
+    Ok(n)
+}
+
+pub fn profile_pin(id: String, mod_id: String, pinned: bool) -> R<()> {
+    modify(&id, |p| {
+        let m = p
+            .mods
+            .iter_mut()
+            .find(|m| m.id == mod_id)
+            .ok_or("el mod no está en el perfil")?;
+        m.pinned = pinned;
+        Ok(())
+    })
+}
+
+fn edit_layout(id: &str, f: impl FnOnce(&mut Profile) -> Result<Layout, String>) -> R<Layout> {
+    let mut prev = None;
+    modify(id, |p| {
+        prev = Some(f(p)?);
+        Ok(())
+    })?;
+    prev.ok_or_else(|| "sin cambios".into())
+}
+
+pub fn profile_move(id: String, from: usize, to: usize, section: Option<String>) -> R<Layout> {
+    edit_layout(&id, |p| p.move_mod(from, to, section.as_deref()))
+}
+
+pub fn section_create(id: String, name: String, at_mod: Option<String>) -> R<Layout> {
+    edit_layout(&id, |p| p.section_create(&name, at_mod.as_deref()))
+}
+
+pub fn section_rename(id: String, old: String, new: String) -> R<Layout> {
+    edit_layout(&id, |p| p.section_rename(&old, &new))
+}
+
+pub fn section_move(id: String, name: String, to: usize) -> R<Layout> {
+    edit_layout(&id, |p| p.section_move(&name, to))
+}
+
+pub fn section_delete(id: String, name: String) -> R<Layout> {
+    edit_layout(&id, |p| p.section_delete(&name))
+}
+
+pub fn section_assign(
+    id: String,
+    mod_ids: Vec<String>,
+    name: Option<String>,
+    first: Option<bool>,
+) -> R<Layout> {
+    edit_layout(&id, |p| {
+        p.section_assign(&mod_ids, name.as_deref(), first == Some(true))
+    })
+}
+
+pub fn profile_restore_layout(id: String, layout: Layout) -> R<()> {
+    modify(&id, |p| {
+        p.restore_layout(layout);
+        Ok(())
+    })
+}
+
+pub fn sections_from_categories(
+    app: App,
+    id: String,
+    names: std::collections::BTreeMap<String, String>,
+) -> R<Layout> {
+    let e = app.state();
+    let vis = profile_mods(e, &id)?;
+    let p = store()?.load(&id).map_err(err)?;
+    let resolved = conflicts::profile_entries(&p, &vis);
+    let list: Vec<(&str, bool, Option<&ScannedMod>)> = resolved
+        .iter()
+        .map(|x| (x.id.as_str(), x.enabled, x.found))
+        .collect();
+    let rules = pzmm_core::categories::user_rules(
+        pzmm_core::game::user_folder_of(game(e).ok().as_ref()).as_deref(),
+    );
+    let (_, info) = pzmm_core::categories::plan_order(&list, &rules, &p.accepted_overrides);
+    let entries: Vec<_> = resolved.iter().map(|x| x.order_entry()).collect();
+    let edges = pzmm_core::order::edges(&entries);
+    edit_layout(&id, |p| {
+        if !p.sections.is_empty() {
+            return Err("el perfil ya tiene secciones".into());
+        }
+        let prev = p.layout();
+        for m in &mut p.mods {
+            let key = info
+                .get(&pzmm_core::modinfo::normalize_id(&m.id))
+                .map_or("undefined", |i| i.category.key());
+            let name = names
+                .get(key)
+                .and_then(|n| pzmm_core::sections::clean_name(n))
+                .unwrap_or_else(|| key.to_string());
+            if !p.sections.contains(&name) {
+                p.sections.push(name.clone());
+            }
+            m.section = Some(name);
+        }
+        p.regroup();
+        p.pull_requirements(&edges);
+        Ok(prev)
+    })
+}
+
+pub fn profile_add(
+    app: App,
+    id: String,
+    keys: Vec<String>,
+    enabled: Option<bool>,
+    section: Option<String>,
+) -> R<()> {
+    let enabled = enabled.unwrap_or(true);
+
+    let e = app.state();
+    let vis = profile_mods(e, &id)?;
+    modify(&id, |p| {
+        let section = match section.as_deref() {
+            None => p.sections.last().cloned(),
+            Some("") => None,
+            Some(s) if p.sections.iter().any(|x| x == s) => Some(s.to_string()),
+            Some(_) => return Err("no existe esa sección".into()),
+        };
+        for c in &keys {
+            let m = vis
+                .iter()
+                .find(|m| &m.key == c)
+                .ok_or("mod no encontrado")?;
+            let mid = m.id().ok_or("el mod no tiene id")?.to_string();
+            match p.mods.iter_mut().find(|x| x.id == mid) {
+                Some(x) => x.enabled |= enabled,
+                None => p.mods.push(ModEntry {
+                    key: c.clone(),
+                    id: mid,
+                    enabled,
+                    pinned: false,
+                    section: section.clone(),
+                }),
+            }
+        }
+        p.regroup();
+        Ok(())
+    })
+}
+
+pub fn profile_settings(id: String, settings: ProfileSettings) -> R<()> {
+    modify(&id, |p| {
+        if !["prompt", "deny-new", "allow-all"].contains(&settings.policy.as_str()) {
+            return Err("política de ZombieBuddy no válida".into());
+        }
+        if !["auto", "si", "no"].contains(&settings.use_zb.as_str()) {
+            return Err("opción de ZombieBuddy no válida".into());
+        }
+        let xmx = settings.xmx.trim();
+        if !xmx.is_empty() && !profiles::is_valid_xmx(xmx) {
+            return Err("memoria no válida: usa un tamaño como 8g o 3072m".into());
+        }
+        p.launch.xmx = xmx.to_string();
+        p.launch.game_extra = settings
+            .game_extra
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        p.zombiebuddy.policy = settings.policy;
+        p.zombiebuddy.usage = settings.use_zb;
+        p.launch.probe = settings.probe;
+        p.launch.meter = settings.meter;
+        p.launch.meter_memory = settings.meter_memory;
+        Ok(())
+    })
+}
+
+pub fn probe_report(app: App, id: String) -> R<Option<dto::ProbeReport>> {
+    let e = app.state();
+    let a = store()?;
+    let p = a.load(&id).map_err(err)?;
+    if !pzmm_core::probe::same_list(&a.cache(&p.id), &p.mod_list().text()) {
+        return Ok(None);
+    }
+    let seen = pzmm_core::probe::read(&a.cache(&p.id));
+    let Some(phase) = ["start", "boot"]
+        .into_iter()
+        .find(|f| seen.iter().any(|s| s.phase == *f))
+    else {
+        return Ok(None);
+    };
+    let j = game(e)?;
+    let vis = profile_mods(e, &id)?;
+    let media = game_media(e)?;
+    let asked = pzmm_core::probe::asked(&a.cache(&p.id));
+    let predicted: Vec<(String, String)> = conflicts::lua_predictions(
+        &entries_to_analyze(e, &p, &vis),
+        &vis,
+        &context(&j, &p, &media),
+        if phase == "start" {
+            conflicts::LuaPhase::Start
+        } else {
+            conflicts::LuaPhase::Boot
+        },
+    )
+    .into_iter()
+    .filter(|(n, _)| asked.contains(n))
+    .collect();
+    let mismatches = pzmm_core::probe::check(&predicted, &seen, phase);
+    Ok(Some(dto::ProbeReport {
+        phase: phase.to_string(),
+        total: predicted.len(),
+        mismatches,
+    }))
+}
+
+fn context<'a>(
+    j: &'a Game,
+    p: &Profile,
+    media: &'a std::collections::BTreeSet<String>,
+) -> Context<'a> {
+    let cfg = j.user_home().map(|h| zb::config_folder(&h));
+    Context {
+        game: version_of(j),
+        game_files: Some(media),
+        game_folder: Some(&j.folder),
+        zb: zb::jar_version(&j.folder.join("ZombieBuddy.jar")),
+        policy_zb: p.zombiebuddy.policy.clone(),
+        approvals: cfg.as_deref().map(zb::read_approvals).unwrap_or_default(),
+        trust: cfg.as_deref().map(zb::trusted_authors).unwrap_or_default(),
+        modifications: j.modifications.clone(),
+        accepted_overrides: p
+            .accepted_overrides
+            .iter()
+            .map(|a| (a.loses.clone(), a.wins.clone()))
+            .collect(),
+        maps: p.maps.clone(),
+        sections: p.sections.clone(),
+        urban: pzmm_core::maps::game_urban(&j.folder),
+    }
+}
+
+pub fn profile_view(app: App, id: String) -> R<ProfileView> {
+    view_of(&app, &id)
+}
+
+#[derive(Clone, serde::Serialize)]
+pub struct ViewProgress {
+    pub profile: String,
+    pub stage: &'static str,
+    pub done: usize,
+    pub total: usize,
+}
+
+fn view_of(app: &App, id: &str) -> R<ProfileView> {
+    {
+        let id = id.to_string();
+        let e = app.state();
+        let tell = |stage: &'static str, done: usize, total: usize| {
+            app.tell(Event::ViewProgress(ViewProgress {
+                profile: id.clone(),
+                stage,
+                done,
+                total,
+            }));
+        };
+        let counted = |stage: &'static str| {
+            let tell = &tell;
+            move |done: usize, total: usize| {
+                if done == total || done.is_multiple_of((total / 100).max(1)) {
+                    tell(stage, done, total);
+                }
+            }
+        };
+        let j = game(e)?;
+        tell("mods", 0, 0);
+        let vis = profile_mods(e, &id)?;
+        let p = store()?.load(&id).map_err(err)?;
+        tell("game", 0, 0);
+        let media = game_media(e)?;
+        let start = Instant::now();
+        let resolved = entries_to_analyze(e, &p, &vis);
+        let enabled: Vec<&ScannedMod> = resolved
+            .iter()
+            .filter(|x| x.enabled)
+            .filter_map(|x| x.found)
+            .collect();
+        logging::info(&format!("analysis of {id}: {} enabled", enabled.len()));
+        ScannedMod::index_all_with(&enabled, &counted("files"));
+        let with_scripts: Vec<&ScannedMod> = enabled
+            .iter()
+            .copied()
+            .filter(|m| {
+                m.relative_paths()
+                    .iter()
+                    .any(|r| r.starts_with("media/scripts/"))
+            })
+            .collect();
+        ScannedMod::scripts_all_with(&with_scripts, &counted("scripts"));
+        let with_lua: Vec<&ScannedMod> = enabled
+            .iter()
+            .copied()
+            .filter(|m| {
+                m.relative_paths()
+                    .iter()
+                    .any(|r| r.starts_with("media/lua/"))
+            })
+            .collect();
+        ScannedMod::lua_all_with(&with_lua, &counted("lua"));
+        tell("conflicts", 0, 0);
+        let ctx = context(&j, &p, &media);
+        let findings = conflicts::analyze_with(&resolved, &vis, &ctx, &counted("conflicts"));
+        let mut v = ProfileView::of(&p, &resolved, findings);
+        v.settings.meter_options = meter_options(ctx.zb.as_deref(), &p.zombiebuddy.policy);
+        logging::info(&format!("analysis of {id}: done in {:?}", start.elapsed()));
+        let signature = signature_count(&p, &vis);
+        e.counts
+            .lock()
+            .map_err(err)?
+            .insert(id.clone(), (signature, v.counts.clone()));
+        keep_analysis(app, vis.clone());
+        Ok(v)
+    }
+}
+
+pub fn profile_export(app: App, id: String) -> R<Export> {
+    let e = app.state();
+    let vis = profile_mods(e, &id)?;
+    let p = store()?.load(&id).map_err(err)?;
+    let resolved = conflicts::profile_entries(&p, &vis);
+    Ok(Export::of(&p, &resolved))
+}
+
+pub fn profile_maps_view(app: App, id: String, language: String) -> R<Arc<maps_view::MapsView>> {
+    let e = app.state();
+    let j = game(e)?;
+    let media = game_media(e)?;
+    let vis = profile_mods(e, &id)?;
+    let p = store()?.load(&id).map_err(err)?;
+    let of = serde_json::to_string(&(&p.id, &p.mods, &p.maps, &p.server_excluded_maps, &language))
+        .map_err(err)?;
+    if let Some(k) = lock(&e.maps_view).as_ref()
+        && k.of == of
+        && Arc::ptr_eq(&k.mods, &vis)
+        && Arc::ptr_eq(&k.media, &media)
+    {
+        return Ok(k.view.clone());
+    }
+    let resolved = entries_to_analyze(e, &p, &vis);
+    let view = Arc::new(maps_view::build(
+        &j.folder,
+        &media,
+        &vis,
+        &p,
+        &resolved,
+        &language,
+        &e.map_sources,
+    ));
+    *lock(&e.maps_view) = Some(KeptMaps {
+        of,
+        mods: vis.clone(),
+        media,
+        view: view.clone(),
+    });
+    Ok(view)
+}
+
+pub fn profile_maps(id: String, maps: Vec<String>, server_excluded: Vec<String>) -> R<()> {
+    modify(&id, |p| {
+        let mut m: Vec<String> = maps
+            .into_iter()
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty() && x != profiles::BASE_MAP)
+            .collect();
+        m.dedup();
+        m.push(profiles::BASE_MAP.to_string());
+        p.maps = m;
+        p.server_excluded_maps = server_excluded
+            .into_iter()
+            .filter(|x| profiles::is_valid_map(x))
+            .collect();
+        Ok(())
+    })
+}
+
+pub fn profile_sort(app: App, id: String, section: Option<String>) -> R<OrderProposal> {
+    sorted(&app, &id, section).map(|(proposal, _)| proposal)
+}
+
+pub fn profile_apply_order(app: App, id: String, section: Option<String>) -> R<Layout> {
+    let (_, order) = sorted(&app, &id, section)?;
+    edit_layout(&id, |p| {
+        let before = p.layout();
+        pzmm_core::sections::apply_order(p, &order);
+        Ok(before)
+    })
+}
+
+fn sorted(app: &App, id: &str, section: Option<String>) -> R<(OrderProposal, Vec<String>)> {
+    let e = app.state();
+    let vis = profile_mods(e, id)?;
+    let a = store()?;
+    let p = a.load(id).map_err(err)?;
+    let resolved = entries_to_analyze(e, &p, &vis);
+    let entries: Vec<order::Entry> = resolved.iter().map(|x| x.order_entry()).collect();
+    let rules = pzmm_core::categories::user_rules(
+        pzmm_core::game::user_folder_of(game(e).ok().as_ref()).as_deref(),
+    );
+    let list: Vec<(&str, bool, Option<&ScannedMod>)> = resolved
+        .iter()
+        .map(|x| (x.id.as_str(), x.enabled, x.found))
+        .collect();
+    let (options, info) = pzmm_core::categories::plan_order(&list, &rules, &p.accepted_overrides);
+    let section_of: Vec<usize> = p.mods.iter().map(|m| p.section_index(m)).collect();
+    let only = match &section {
+        Some(name) => Some(
+            p.sections
+                .iter()
+                .position(|s| s == name)
+                .ok_or("no existe esa sección")?
+                + 1,
+        ),
+        None => None,
+    };
+    let mut r = pzmm_core::sections::sort_sections(&entries, &options, &section_of, only);
+    let version = version_of(&game(e)?);
+    conflicts::mark_winner_moves(&mut r, &resolved, &vis, version);
+    Ok((OrderProposal::of(&r, &info, rules.len()), r.order))
+}
+
+pub fn library(app: App) -> R<Vec<LibraryMod>> {
+    let e = app.state();
+    let j = game(e)?;
+    let pending_ids: std::collections::BTreeSet<u64> = j
+        .library
+        .as_ref()
+        .and_then(|b| steam::read_workshop_state(b, PZ_APP_ID).ok())
+        .map(|w| w.pending_ids().into_iter().collect())
+        .unwrap_or_default();
+    Ok(visible_mods(e, false)?
+        .iter()
+        .map(|m| LibraryMod::of(m, &pending_ids))
+        .collect())
+}
+
+pub fn library_count(app: App) -> R<usize> {
+    Ok(visible_mods(app.state(), false)?.len())
+}
+
+fn changed_mods(app: &App) {
+    forget_mods(app.state());
+    app.tell(Event::ModsChanged);
+}
+
+fn spawn_watcher(app: &App, watcher: fn(&App)) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| watcher(&app)));
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    });
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+struct SteamMark {
+    game: Option<String>,
+    workshop: Option<String>,
+}
+
+#[derive(Default)]
+struct SteamFiles {
+    dates: [Option<SystemTime>; 2],
+    mark: SteamMark,
+}
+
+impl SteamFiles {
+    fn mark(&mut self, library: Option<&std::path::Path>) -> SteamMark {
+        let Some(apps) = library.map(|b| b.join("steamapps")) else {
+            return SteamMark::default();
+        };
+        let game = apps.join(format!("appmanifest_{PZ_APP_ID}.acf"));
+        let workshop = apps
+            .join("workshop")
+            .join(format!("appworkshop_{PZ_APP_ID}.acf"));
+        let date = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let dates = [date(&game), date(&workshop)];
+        if dates != self.dates {
+            self.dates = dates;
+            self.mark = SteamMark {
+                game: steam::read_app_manifest(&game)
+                    .ok()
+                    .map(|m| format!("{m:?}")),
+                workshop: library
+                    .and_then(|b| steam::read_workshop_state(b, PZ_APP_ID).ok())
+                    .map(|w| format!("{w:?}")),
+            };
+        }
+        self.mark.clone()
+    }
+}
+
+fn watch_mods(app: &App) {
+    let mut lib: Option<PathBuf> = None;
+    let mut steam_files = SteamFiles::default();
+    let mut signature = |lib: &Option<PathBuf>| -> (SteamMark, Vec<Option<SystemTime>>) {
+        let mut paths: Vec<PathBuf> = Vec::new();
+        if let Some(b) = lib {
+            paths.push(steam::workshop_content_folder(b, PZ_APP_ID));
+        }
+        let j = lock(&app.state().game).clone();
+        if let Some(local) = user_mods_folder(j.as_ref()) {
+            paths.push(local.clone());
+            for m in std::fs::read_dir(&local).into_iter().flatten().flatten() {
+                let dir = m.path();
+                paths.push(dir.join("mod.info"));
+                for sub in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                    if sub.file_type().is_ok_and(|t| t.is_dir()) {
+                        paths.push(sub.path().join("mod.info"));
+                    }
+                }
+                paths.push(dir);
+            }
+        }
+        let dates = paths
+            .iter()
+            .map(|r| std::fs::metadata(r).and_then(|m| m.modified()).ok())
+            .collect();
+        (steam_files.mark(lib.as_deref()), dates)
+    };
+    let mut previous = signature(&lib);
+    loop {
+        std::thread::sleep(Duration::from_secs(3));
+        if lib.is_none() {
+            let e = app.state();
+            lib = e
+                .game
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().and_then(|j| j.library.clone()));
+            if lib.is_some() {
+                previous = signature(&lib);
+            }
+            continue;
+        }
+        let current = {
+            let e = app.state();
+            e.game
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().and_then(|j| j.library.clone()))
+        };
+        if current.is_some() && current != lib {
+            lib = current;
+            previous = signature(&lib);
+            changed_mods(app);
+            continue;
+        }
+        let now = signature(&lib);
+        if now != previous {
+            if now.0.game != previous.0.game {
+                let e = app.state();
+                let _ = e.game.lock().map(|mut g| *g = None);
+                let _ = e.media.lock().map(|mut g| *g = None);
+                let _ = e.counts.lock().map(|mut g| g.clear());
+            }
+            previous = now;
+            changed_mods(app);
+        }
+    }
+}
+
+pub fn mod_details(app: App, key: String, profile: Option<String>) -> R<ModDetails> {
+    let e = app.state();
+    let j = game(e)?;
+    let vis = match &profile {
+        Some(p) => profile_mods(e, p)?,
+        None => visible_mods(e, false)?,
+    };
+    let m = vis
+        .iter()
+        .find(|m| m.key == key)
+        .ok_or("mod no encontrado")?;
+    Ok(ModDetails::of(
+        m,
+        zb::jar_version(&j.folder.join("ZombieBuddy.jar")).as_deref(),
+    ))
+}
+
+static STARTING: Mutex<Option<String>> = Mutex::new(None);
+static CANCEL_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn starting_profile() -> Option<String> {
+    lock(&STARTING).clone()
+}
+
+pub fn profile_meter(app: App, id: String) -> R<dto::MeterRead> {
+    let cache = store()?.cache(&id);
+    if let pzmm_core::meter::ReadResult::Bad(why) = pzmm_core::meter::read(&cache) {
+        return Ok(dto::MeterRead {
+            view: None,
+            unreadable: Some(why),
+        });
+    }
+    Ok(dto::MeterRead {
+        view: meter_view(&app, &id, &cache)?,
+        unreadable: None,
+    })
+}
+
+pub fn profile_measurements(id: String) -> R<Vec<pzmm_core::measurements::Header>> {
+    Ok(pzmm_core::measurements::headers(&store()?.folder(&id)))
+}
+
+pub fn compare_measurements(
+    id: String,
+    before: u64,
+    after: u64,
+) -> R<pzmm_core::measurements::Comparison> {
+    let dir = store()?.folder(&id);
+    let find = |at: u64| {
+        pzmm_core::measurements::load(&dir, at)
+            .ok_or_else(|| "esa medición ya no existe".to_string())
+    };
+    Ok(pzmm_core::measurements::compare(
+        &find(before)?,
+        &find(after)?,
+    ))
+}
+
+pub fn launch_without(app: App, id: String, mod_id: String, name: String) -> R<Option<u32>> {
+    if TRYING.swap(true, Ordering::SeqCst) {
+        return Err("ya hay una prueba en marcha".into());
+    }
+    TRIAL_CANCEL.store(false, Ordering::SeqCst);
+    let mut trying = Trying {
+        app: app.clone(),
+        origin: id.clone(),
+        mod_id: mod_id.clone(),
+        playing: false,
+    };
+    let tell = {
+        let (app, origin, mod_id) = (app.clone(), id.clone(), mod_id.clone());
+        move |phase| emit_trial(&app, &origin, &mod_id, phase)
+    };
+    let Some(temp) = copy_without(&app, &id, &mod_id, &name, &tell)? else {
+        return Ok(None);
+    };
+    tell(TrialPhase::Playing);
+    let started = launch(app, temp.clone());
+    if started.is_err()
+        && let Ok(a) = store()
+    {
+        let _ = trash::delete(a.folder(&temp));
+    }
+    trying.playing = started.is_ok();
+    started.map(Some)
+}
+
+struct Trying {
+    app: App,
+    origin: String,
+    mod_id: String,
+    playing: bool,
+}
+
+impl Drop for Trying {
+    fn drop(&mut self) {
+        TRYING.store(false, Ordering::SeqCst);
+        if !self.playing {
+            let ended = TrialPhase::Ended {
+                at: None,
+                baseline: None,
+            };
+            emit_trial(&self.app, &self.origin, &self.mod_id, ended);
+        }
+    }
+}
+
+static TRYING: AtomicBool = AtomicBool::new(false);
+static TRIAL_CANCEL: AtomicBool = AtomicBool::new(false);
+const TRIAL_MARGIN: u64 = 200 * 1024 * 1024;
+
+#[derive(Clone, serde::Serialize)]
+pub struct Trial {
+    pub origin: String,
+    pub mod_id: String,
+    pub phase: TrialPhase,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TrialPhase {
+    Copying {
+        done: u64,
+        total: u64,
+    },
+    Playing,
+    Ended {
+        at: Option<u64>,
+        baseline: Option<u64>,
+    },
+}
+
+fn emit_trial(app: &App, origin: &str, mod_id: &str, phase: TrialPhase) {
+    app.tell(Event::Trial(Trial {
+        origin: origin.to_string(),
+        mod_id: mod_id.to_string(),
+        phase,
+    }));
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct TrialInfo {
+    pub save_bytes: u64,
+    pub enough_space: bool,
+    pub baseline: Option<u64>,
+}
+
+fn enough_space(folder: &std::path::Path, bytes: u64) -> bool {
+    pzmm_core::platform::free_space(folder).is_none_or(|free| free >= bytes + TRIAL_MARGIN)
+}
+
+pub fn trial_info(id: String) -> R<TrialInfo> {
+    let a = store()?;
+    let cache = a.cache(&id);
+    let save_bytes = newest_save(&cache).map_or(0, |s| pzmm_core::trial::folder_size(&s));
+    Ok(TrialInfo {
+        save_bytes,
+        enough_space: save_bytes == 0 || enough_space(&cache, save_bytes),
+        baseline: pzmm_core::measurements::baseline(&a.folder(&id)),
+    })
+}
+
+pub fn trial_cancel() {
+    TRIAL_CANCEL.store(true, Ordering::SeqCst);
+}
+
+fn copy_without(
+    app: &App,
+    id: &str,
+    mod_id: &str,
+    name: &str,
+    tell: &dyn Fn(TrialPhase),
+) -> R<Option<String>> {
+    let a = store()?;
+    let origin = a.load(id).map_err(err)?;
+    if origin.launch.meter.is_none() {
+        return Err("este perfil no tiene el medidor encendido".to_string());
+    }
+    if lock(&app.state().session).is_some()
+        || starting_profile().is_some()
+        || !pzmm_core::platform::game_processes().is_empty()
+    {
+        return Err("el juego ya está abierto".into());
+    }
+    let cache = a.cache(id);
+    let save = newest_save(&cache);
+    let total = save.as_deref().map_or(0, pzmm_core::trial::folder_size);
+    if save.is_some() && !enough_space(&cache, total) {
+        return Err("no hay sitio en el disco para copiar la partida".into());
+    }
+    tell(TrialPhase::Copying { done: 0, total });
+    let temp = duplicate_profile(id, name)?;
+    let fill = || -> R<bool> {
+        let mut q = pzmm_core::measurements::without_mod(&origin, mod_id);
+        q.id = temp.id.clone();
+        q.name = temp.name.clone();
+        a.save(&q).map_err(err)?;
+        let marker = serde_json::to_string(&(id, mod_id)).map_err(err)?;
+        profiles::write_atomic(&a.folder(&temp.id).join(WITHOUT_FILE), &marker).map_err(err)?;
+        if let Some(save) = &save {
+            let to = a
+                .cache(&temp.id)
+                .join(save.strip_prefix(&cache).map_err(err)?);
+            let mut told = Instant::now();
+            let whole = pzmm_core::trial::copy_with(save, &to, &mut |done| {
+                if told.elapsed() >= Duration::from_millis(100) {
+                    told = Instant::now();
+                    tell(TrialPhase::Copying { done, total });
+                }
+                !TRIAL_CANCEL.load(Ordering::SeqCst)
+            })
+            .map_err(err)?;
+            if !whole {
+                return Ok(false);
+            }
+            pzmm_core::saves::remove_everywhere(&a.cache(&temp.id), mod_id).map_err(err)?;
+        }
+        Ok(!TRIAL_CANCEL.load(Ordering::SeqCst))
+    };
+    let filled = fill();
+    if !matches!(filled, Ok(true)) {
+        let _ = trash::delete(a.folder(&temp.id));
+    }
+    Ok(filled?.then_some(temp.id))
+}
+
+fn newest_save(cache: &std::path::Path) -> Option<PathBuf> {
+    std::fs::read_dir(cache.join("Saves"))
+        .ok()?
+        .flatten()
+        .filter(|m| m.path().is_dir())
+        .flat_map(|m| std::fs::read_dir(m.path()).into_iter().flatten().flatten())
+        .filter(|w| w.path().is_dir())
+        .map(|w| w.path())
+        .max_by_key(|p| {
+            let folder = std::fs::metadata(p).and_then(|m| m.modified()).ok();
+            (pzmm_core::save_copies::changed_at(p), folder)
+        })
+}
+
+pub fn launch(app: App, id: String) -> R<u32> {
+    struct Launching;
+    impl Drop for Launching {
+        fn drop(&mut self) {
+            *lock(&STARTING) = None;
+        }
+    }
+    {
+        let mut s = lock(&STARTING);
+        if s.is_some() {
+            return Err("el juego ya está arrancando".into());
+        }
+        *s = Some(id.clone());
+    }
+    CANCEL_START.store(false, std::sync::atomic::Ordering::SeqCst);
+    let _launching = Launching;
+    let e = app.state();
+    if lock(&e.session).is_some() || !pzmm_core::platform::game_processes().is_empty() {
+        return Err("el juego ya está abierto".into());
+    }
+    commands_saves::make_way()?;
+    let j = game(e)?;
+    let vis = profile_mods(e, &id)?;
+    let a = store()?;
+    let p = a.load(&id).map_err(err)?;
+    let cache = a.cache(&p.id);
+    let options = j.user_folder().map(|z| z.join("options.ini"));
+    profiles::prepare_cache(&cache, &p, options.as_deref()).map_err(err)?;
+    let entries = entries_to_analyze(e, &p, &vis);
+    if p.launch.probe {
+        let media = game_media(e)?;
+        let ctx = context(&j, &p, &media);
+        let names = conflicts::lua_contested(&entries, &vis, &ctx);
+        pzmm_core::probe::install(&cache, &names, &p.mod_list().text()).map_err(err)?;
+    } else {
+        pzmm_core::probe::remove(&cache).map_err(err)?;
+    }
+    let mut launched = p.clone();
+    if let Some(kind) = p.launch.meter {
+        let zb_now = zb::jar_version(&j.folder.join("ZombieBuddy.jar"));
+        pzmm_core::meter::availability(kind, zb_now.as_deref(), &p.zombiebuddy.policy)
+            .map_err(|u| meter_unavailable(&u))?;
+        let jars = app.resources().map(|d| d.join("meter"));
+        pzmm_core::meter::install(
+            &cache,
+            kind,
+            p.launch.meter_memory,
+            &p.mod_list().text(),
+            jars.as_deref(),
+        )
+        .map_err(err)?;
+        launched
+            .launch
+            .jvm_extra
+            .extend(pzmm_core::meter::jfr_args(&cache));
+    } else {
+        pzmm_core::meter::remove(&cache).map_err(err)?;
+    }
+    pzmm_core::saves::set_first_everywhere(&cache, pzmm_core::meter::ID, p.launch.meter.is_some())
+        .map_err(err)?;
+    let wanted = links::wanted(&entries);
+    let changes = links::sync(&cache.join("mods"), &wanted).map_err(err)?;
+    if !changes.taken.is_empty() {
+        return Err(format!(
+            "la carpeta mods del perfil ya tiene una carpeta real con el nombre de: {}",
+            changes.taken.join(", ")
+        ));
+    }
+    let active = entries.iter().filter(|x| x.enabled).count();
+    let has_java = entries
+        .iter()
+        .filter(|x| x.enabled)
+        .filter_map(|x| x.found?.info.as_ref())
+        .any(|i| i.is_java());
+    let use_zb = uses_zb(&p.zombiebuddy.usage, has_java, p.launch.meter);
+    if use_zb && !j.folder.join(zb::loader_of(j.depot)).is_file() {
+        return Err("este perfil usa mods Java y ZombieBuddy no está instalado".into());
+    }
+    let zb_opts = use_zb.then(|| launch::ZbOptions {
+        policy: p.zombiebuddy.policy.clone(),
+        verbosity: p.zombiebuddy.verbosity,
+    });
+    let line = launch::build(&j, &launched, &cache, zb_opts.as_ref()).map_err(err)?;
+    *lock(&e.steam) = None;
+    let folders = watched(&j);
+    let t0 = Instant::now();
+    let checking = should_snapshot(&lock(&e.settings));
+    let before =
+        checking.then(|| pzmm_core::integrity::take_with_limits(&folders, &INTEGRITY_LIMITS));
+    logging::info(&format!(
+        "launch “{}” ({} enabled mods, ZB {}): snapshot of {} files in {:?}",
+        p.name,
+        active,
+        if use_zb { "yes" } else { "no" },
+        before
+            .as_ref()
+            .map_or(0, |b| b.folders.values().map(|m| m.len()).sum::<usize>()),
+        t0.elapsed()
+    ));
+    let game = launch::launch(&line, &CANCEL_START).map_err(err)?;
+    let without = read_without(&a.folder(&p.id));
+    let _ = std::fs::remove_file(a.folder(&p.id).join(WITHOUT_FILE));
+    let pid = game.id();
+    *lock(&e.session) = Some(Session {
+        profile: id.clone(),
+        game,
+        start: Instant::now(),
+        before: before.map(|b| (folders, b)),
+        pid,
+        cache: cache.clone(),
+        stopped_by_user: false,
+        launched_at: SystemTime::now() - Duration::from_secs(2),
+        zb: use_zb,
+        meter: p.launch.meter,
+        without: without.clone(),
+    });
+    watch(
+        app.clone(),
+        id,
+        cache.join("console.txt"),
+        active,
+        p.launch.meter.map(|_| (cache.clone(), without)),
+    );
+    window_on_play(&app, true);
+    Ok(pid)
+}
+
+fn read_new(path: &std::path::Path, from: &mut u64, rest: &mut Vec<u8>) -> (Vec<String>, bool) {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return (Vec::new(), false);
+    };
+    let length = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut reset = false;
+    if length < *from {
+        *from = 0;
+        rest.clear();
+        reset = true;
+    }
+    if length == *from || f.seek(SeekFrom::Start(*from)).is_err() {
+        return (Vec::new(), reset);
+    }
+    let before = rest.len();
+    if f.take(4 << 20).read_to_end(rest).is_err() {
+        rest.truncate(before);
+        return (Vec::new(), reset);
+    }
+    *from += (rest.len() - before) as u64;
+    let Some(end) = rest.iter().rposition(|&b| b == b'\n') else {
+        return (Vec::new(), reset);
+    };
+    let tail = rest.split_off(end + 1);
+    let mut lines: Vec<String> = String::from_utf8_lossy(rest)
+        .split('\n')
+        .map(|l| l.trim_end_matches('\r').to_string())
+        .collect();
+    lines.pop();
+    *rest = tail;
+    (lines, reset)
+}
+
+fn still_loading(requested: usize, loaded: usize, running: Duration, quiet: Duration) -> bool {
+    if loaded == 0 {
+        return running < Duration::from_secs(45);
+    }
+    loaded < requested && quiet < Duration::from_secs(10)
+}
+
+fn watch(app: App, profile: String, console: PathBuf, requested: usize, meter: Metered) {
+    std::thread::spawn(move || {
+        let trial = meter.as_ref().and_then(|(_, without)| without.clone());
+        always_ends(&app, profile, trial, || {
+            follow(&app, console, requested, meter)
+        });
+    });
+}
+
+type Metered = Option<(PathBuf, Option<(String, String)>)>;
+
+fn always_ends(app: &App, profile: String, trial: Option<(String, String)>, follow: impl FnOnce()) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(follow)).is_ok() {
+        return;
+    }
+    let start = Instant::now();
+    let (code, seconds) = loop {
+        let mut g = lock(&app.state().session);
+        let Some(s) = g.as_mut() else {
+            break (None, start.elapsed().as_secs());
+        };
+        if let Some(code) = s.game.ended() {
+            let seconds = s.start.elapsed().as_secs();
+            *g = None;
+            break (code, seconds);
+        }
+        drop(g);
+        std::thread::sleep(Duration::from_secs(1));
+    };
+    window_on_play(app, false);
+    app.tell(Event::Session(Box::new(SessionState {
+        profile,
+        seconds,
+        requested: 0,
+        loaded: 0,
+        loading: false,
+        finished: true,
+        code,
+        recent_lines: Vec::new(),
+        integrity: None,
+        integrity_skipped: false,
+        diagnosis: None,
+    })));
+    if let Some((origin, mod_id)) = trial {
+        let ended = TrialPhase::Ended {
+            at: None,
+            baseline: None,
+        };
+        emit_trial(app, &origin, &mod_id, ended);
+    }
+}
+
+fn follow(app: &App, console: PathBuf, requested: usize, meter: Metered) {
+    let launch = std::time::SystemTime::now() - Duration::from_secs(2);
+    let (mut from, mut rest) = (0u64, Vec::new());
+    let mut loaded = 0usize;
+    let mut loading = true;
+    let mut last_loaded = Instant::now();
+    let mut recent_lines: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+    let mut back = 0u64;
+    let mut mods_loaded: Option<f64> = None;
+    let mut meter_seen: Option<SystemTime> = None;
+    let mut last_view: Option<pzmm_core::meter::MeterView> = None;
+    loop {
+        std::thread::sleep(Duration::from_millis(500));
+        back += 1;
+        let e = app.state();
+        let Some(profile) = lock(&e.session).as_ref().map(|s| s.profile.clone()) else {
+            return;
+        };
+        if let Some((c, without)) = meter.as_ref().filter(|_| back.is_multiple_of(10))
+            && let Some(view) = live_meter(app, &profile, c, &mut meter_seen)
+        {
+            if let Some(prev) = last_view
+                .take()
+                .filter(|p| view.elapsed_s + 1.0 < p.elapsed_s)
+                && let Err(e) = save_measurement(app, &profile, prev, None, mods_loaded, without)
+            {
+                logging::error(&format!("meter: {e}"));
+            }
+            last_view = Some(view);
+        }
+        let fresh = std::fs::metadata(&console)
+            .and_then(|m| m.modified())
+            .is_ok_and(|m| m >= launch);
+        if fresh {
+            let (lines, reset) = read_new(&console, &mut from, &mut rest);
+            if reset {
+                loaded = 0;
+                recent_lines.clear();
+            }
+            if !lines.is_empty() || reset {
+                let more = launch::read_console(&lines.join("\n")).loaded.len();
+                if more > 0 {
+                    loaded += more;
+                    last_loaded = Instant::now();
+                }
+                for l in &lines {
+                    recent_lines.push_back(l.clone());
+                    if recent_lines.len() > 20 {
+                        recent_lines.pop_front();
+                    }
+                }
+                app.tell(Event::Console(ConsoleLines {
+                    profile: profile.clone(),
+                    lines,
+                    reset,
+                }));
+            }
+        }
+        let mut g = lock(&e.session);
+        let Some(session) = g.as_mut() else { return };
+        let exit = session.game.ended();
+        if exit.is_none() && back % 2 == 1 {
+            continue;
+        }
+        let code_known = session.game.code_known();
+        let running = session.start.elapsed();
+        loading = loading && still_loading(requested, loaded, running, last_loaded.elapsed());
+        if !loading && mods_loaded.is_none() {
+            mods_loaded = Some(running.as_secs_f64());
+        }
+        let mut state = SessionState {
+            profile: session.profile.clone(),
+            seconds: running.as_secs(),
+            requested,
+            loaded,
+            loading,
+            finished: exit.is_some(),
+            code: exit.flatten(),
+            recent_lines: end_lines(
+                exit.filter(|_| code_known).map(|code| code == Some(0)),
+                session.stopped_by_user,
+                &recent_lines,
+            ),
+            integrity: None,
+            integrity_skipped: false,
+            diagnosis: None,
+        };
+        if !state.finished {
+            app.tell(Event::Session(Box::new(state)));
+            continue;
+        }
+        let ended = g.take();
+        drop(g);
+        let (lines, _) = read_new(&console, &mut from, &mut rest);
+        if !lines.is_empty() {
+            app.tell(Event::Console(ConsoleLines {
+                profile: profile.clone(),
+                lines,
+                reset: false,
+            }));
+        }
+        let zb_used = ended.as_ref().is_some_and(|s| s.zb);
+        let measure = ended
+            .as_ref()
+            .filter(|s| s.meter.is_some())
+            .map(|s| (s.profile.clone(), s.cache.clone(), s.without.clone()));
+        let (before, ended) = match ended {
+            Some(s) => (
+                s.before,
+                Some((
+                    s.profile,
+                    s.pid,
+                    s.cache,
+                    s.stopped_by_user,
+                    s.launched_at,
+                    s.meter.is_some(),
+                )),
+            ),
+            None => (None, None),
+        };
+        state.integrity_skipped = ended.is_some() && before.is_none();
+        if let Some((folders, before)) = before {
+            let after = pzmm_core::integrity::take_with_limits(&folders, &INTEGRITY_LIMITS);
+            let (diff, zb_own) = pzmm_core::integrity::without_zb_update(
+                pzmm_core::integrity::compare(&before, &after),
+                &before,
+                &after,
+            );
+            for (c, r) in &zb_own {
+                logging::info(&format!(
+                    "integrity: ZombieBuddy updated itself: {}/{r}",
+                    c.display()
+                ));
+            }
+            let all: Vec<(&str, String)> = diff
+                .added
+                .iter()
+                .map(|x| ("new", x))
+                .chain(diff.deleted.iter().map(|x| ("deleted", x)))
+                .chain(diff.changed.iter().map(|x| ("changed", x)))
+                .filter(|(_, (c, r))| !pzmm_core::integrity::declared(c, r, zb_used))
+                .map(|(word, (c, r))| (word, format!("{}/{r}", c.display())))
+                .collect();
+            for (word, path) in &all {
+                logging::info(&format!("integrity: {word}: {path}"));
+            }
+            state.integrity = Some(Integrity {
+                total: all.len(),
+                examples: all.into_iter().take(8).map(|(_, path)| path).collect(),
+            });
+        }
+        logging::info(&format!(
+            "session ended: code {:?}, {} s, {} changes outside the profile",
+            state.code,
+            state.seconds,
+            state.integrity.as_ref().map(|i| i.total).unwrap_or(0)
+        ));
+        if let Some((id, pid, cache, stopped, since, metered)) = ended {
+            let ended = Ended {
+                metered,
+                pid,
+                stopped,
+                since,
+                code: state.code,
+                code_known,
+            };
+            state.diagnosis = diagnose(app, &id, &cache, &ended)
+                .map_err(|e| logging::error(&format!("diagnosis: {e}")))
+                .ok();
+        }
+        let trial = measure.as_ref().and_then(|(_, _, without)| without.clone());
+        let since = unix_now().saturating_sub(state.seconds);
+        if let Some((id, cache, without)) = measure
+            && let Err(e) = finish_measurement(app, &id, &cache, &without, mods_loaded, since)
+        {
+            logging::error(&format!("meter: {e}"));
+        }
+        window_on_play(app, false);
+        app.tell(Event::Session(Box::new(state)));
+        if let Some((origin, mod_id)) = trial {
+            let dir = store().ok().map(|a| a.folder(&origin));
+            let phase = TrialPhase::Ended {
+                at: dir
+                    .as_deref()
+                    .and_then(|d| pzmm_core::measurements::newest_without(d, &mod_id, since)),
+                baseline: dir.as_deref().and_then(pzmm_core::measurements::baseline),
+            };
+            emit_trial(app, &origin, &mod_id, phase);
+        }
+        return;
+    }
+}
+
+fn uses_zb(usage: &str, has_java: bool, meter: Option<pzmm_core::meter::MeterKind>) -> bool {
+    if meter.is_some_and(|m| m.is_java()) {
+        return true;
+    }
+    match usage {
+        "si" => true,
+        "no" => false,
+        _ => has_java,
+    }
+}
+
+fn meter_unavailable(u: &pzmm_core::meter::Unavailable) -> String {
+    use pzmm_core::meter::Unavailable;
+    match u {
+        Unavailable::NoZombieBuddy => "el medidor Java necesita ZombieBuddy instalado".into(),
+        Unavailable::OtherChannel { installed } => {
+            format!("el medidor elegido no es para el ZombieBuddy instalado ({installed})")
+        }
+        Unavailable::PolicyDenyNew => {
+            "con la política deny-new ZombieBuddy rechaza el medidor sin firmar".into()
+        }
+    }
+}
+
+fn meter_options(zb_installed: Option<&str>, policy: &str) -> Vec<dto::MeterOption> {
+    use pzmm_core::meter::MeterKind;
+    [MeterKind::Lua, MeterKind::ZbStable, MeterKind::ZbBeta]
+        .into_iter()
+        .map(|kind| dto::MeterOption {
+            kind,
+            unavailable: pzmm_core::meter::availability(kind, zb_installed, policy).err(),
+        })
+        .collect()
+}
+
+const WITHOUT_FILE: &str = "sin-mod.json";
+
+fn read_without(profile_dir: &std::path::Path) -> Option<(String, String)> {
+    let t = std::fs::read_to_string(profile_dir.join(WITHOUT_FILE)).ok()?;
+    serde_json::from_str(&t).ok()
+}
+
+fn cut_trials(profiles: &std::path::Path) -> Vec<PathBuf> {
+    std::fs::read_dir(profiles)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.join(WITHOUT_FILE).is_file())
+        .collect()
+}
+
+fn meter_view(
+    app: &App,
+    id: &str,
+    cache: &std::path::Path,
+) -> R<Option<pzmm_core::meter::MeterView>> {
+    let pzmm_core::meter::ReadResult::Report(r) = pzmm_core::meter::read(cache) else {
+        return Ok(None);
+    };
+    let e = app.state();
+    let j = game(e)?;
+    let p = store()?.load(id).map_err(err)?;
+    let vis = profile_mods(e, id)?;
+    let mods: Vec<&ScannedMod> = vis.iter().collect();
+    Ok(Some(pzmm_core::meter::attribute(
+        &r,
+        &mods,
+        &p.mod_list().text(),
+        Some(&j.folder),
+        Some(cache),
+    )))
+}
+
+fn live_meter(
+    app: &App,
+    id: &str,
+    cache: &std::path::Path,
+    seen: &mut Option<SystemTime>,
+) -> Option<pzmm_core::meter::MeterView> {
+    let file = cache
+        .join("mod_storage")
+        .join(pzmm_core::meter::ID)
+        .join(pzmm_core::meter::OUT);
+    let modified = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
+    if *seen == Some(modified) {
+        return None;
+    }
+    let view = meter_view(app, id, cache).ok().flatten()?;
+    *seen = Some(modified);
+    app.tell(Event::Meter(Box::new(dto::MeterEvent {
+        profile: id.to_string(),
+        view: view.clone(),
+    })));
+    Some(view)
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn save_measurement(
+    app: &App,
+    id: &str,
+    view: pzmm_core::meter::MeterView,
+    jfr: Option<pzmm_core::jfr::JfrSummary>,
+    mods_loaded: Option<f64>,
+    without: &Option<(String, String)>,
+) -> R<()> {
+    if view.game_start_s.is_none() {
+        logging::info("meter: the game never started, nothing saved");
+        return Ok(());
+    }
+    let (owner, left_out) = match without {
+        Some((origin, m)) => (origin.clone(), Some(m.clone())),
+        None => (id.to_string(), None),
+    };
+    let m = pzmm_core::measurements::Measurement {
+        at: unix_now(),
+        view,
+        jfr,
+        mods_loaded_s: mods_loaded,
+        without: left_out,
+    };
+    pzmm_core::measurements::save(&store()?.folder(&owner), &m).map_err(err)?;
+    app.tell(Event::Measurement(owner.to_string()));
+    Ok(())
+}
+
+fn finish_measurement(
+    app: &App,
+    id: &str,
+    cache: &std::path::Path,
+    without: &Option<(String, String)>,
+    mods_loaded: Option<f64>,
+    since: u64,
+) -> R<()> {
+    struct Temporary(Option<PathBuf>);
+    impl Drop for Temporary {
+        fn drop(&mut self) {
+            if let Some(f) = self.0.take() {
+                let _ = trash::delete(f);
+            }
+        }
+    }
+    let _temporary = Temporary(
+        without
+            .as_ref()
+            .and_then(|_| store().ok().map(|a| a.folder(id))),
+    );
+    let e = app.state();
+    let j = game(e)?;
+    let jfr_file = cache.join(pzmm_core::meter::JFR);
+    let mut jfr = pzmm_core::jfr::print(&j.folder, &jfr_file)
+        .and_then(|t| pzmm_core::jfr::summarize_json(&t))
+        .inspect_err(|e| logging::error(&format!("meter: recording: {e}")))
+        .ok();
+    if let Some(s) = jfr.as_mut() {
+        let java: Vec<(String, String)> = profile_mods(e, id)?
+            .iter()
+            .filter_map(|m| {
+                let package = m.info.as_ref()?.java.as_ref()?.pkg.clone()?;
+                Some((m.id()?.to_string(), package))
+            })
+            .collect();
+        if !java.is_empty() {
+            match pzmm_core::jfr::java_mods(&j.folder, &jfr_file, &java) {
+                Ok((samples, mods)) => (s.samples, s.java_mods) = (samples, mods),
+                Err(e) => logging::error(&format!("meter: Java mods: {e}")),
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&jfr_file);
+    let view = meter_view(app, id, cache)?;
+    if view.as_ref().is_none_or(|v| v.game_start_s.is_none())
+        && let Some(s) = &jfr
+    {
+        let owner = without.as_ref().map_or(id, |(origin, _)| origin.as_str());
+        if pzmm_core::measurements::add_recording(&store()?.folder(owner), since, s).map_err(err)? {
+            app.tell(Event::Measurement(owner.to_string()));
+        }
+    }
+    let Some(view) = view else {
+        logging::info("meter: no report in this session");
+        return Ok(());
+    };
+    save_measurement(app, id, view, jfr, mods_loaded, without)
+}
+
+struct Ended {
+    pid: u32,
+    stopped: bool,
+    since: SystemTime,
+    code: Option<i32>,
+    code_known: bool,
+    metered: bool,
+}
+
+fn find_crash_report(cache: &std::path::Path, pid: u32, since: SystemTime) -> Option<PathBuf> {
+    let recent = |p: &std::path::Path| {
+        std::fs::metadata(p)
+            .and_then(|m| m.modified())
+            .ok()
+            .filter(|t| *t >= since)
+    };
+    let own = cache.join(format!("hs_err_pid{pid}.log"));
+    if recent(&own).is_some() {
+        return Some(own);
+    }
+    std::fs::read_dir(cache)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("hs_err_pid") && n.ends_with(".log"))
+        })
+        .filter_map(|p| recent(&p).map(|t| (t, p)))
+        .max_by_key(|(t, _)| *t)
+        .map(|(_, p)| p)
+}
+
+const DIAGNOSIS_FILE: &str = "pzmm-diagnosis.json";
+const LAST_GOOD_FILE: &str = "last-good.json";
+const NOISE_FILE: &str = "console-noise.json";
+const NOISE_MAX: usize = 500;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Noise {
+    pub game: String,
+    pub keys: Vec<String>,
+}
+
+fn read_noise(game: &str) -> Vec<String> {
+    app_data(NOISE_FILE)
+        .ok()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .and_then(|t| serde_json::from_str::<Noise>(&t).ok())
+        .filter(|n| n.game == game)
+        .map(|n| n.keys)
+        .unwrap_or_default()
+}
+
+fn learn_noise(issues: &[pzmm_core::console::Issue], game: &str) -> R<()> {
+    let mut keys = read_noise(game);
+    for i in issues {
+        if !keys.contains(&i.key) {
+            keys.push(i.key.clone());
+        }
+    }
+    let extra = keys.len().saturating_sub(NOISE_MAX);
+    keys.drain(..extra);
+    let f = app_data(NOISE_FILE)?;
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d).map_err(err)?;
+    }
+    let noise = Noise {
+        game: game.to_string(),
+        keys,
+    };
+    profiles::write_atomic(&f, &serde_json::to_string(&noise).map_err(err)?).map_err(err)
+}
+
+fn game_text(e: &AppState) -> String {
+    game(e)
+        .ok()
+        .and_then(|j| j.version.as_ref().map(|v| v.text()))
+        .unwrap_or_default()
+}
+
+fn console_sources<'a>(
+    vis: &'a [ScannedMod],
+    p: Option<&Profile>,
+) -> Vec<pzmm_core::console::ModSource<'a>> {
+    let to = |m: &'a ScannedMod| {
+        Some(pzmm_core::console::ModSource {
+            id: m.id()?.to_string(),
+            pkg: m
+                .info
+                .as_ref()
+                .and_then(|i| i.java.as_ref())
+                .and_then(|j| j.pkg.clone()),
+            scanned: m,
+        })
+    };
+    match p {
+        Some(p) => conflicts::profile_entries(p, vis)
+            .iter()
+            .filter(|x| x.enabled)
+            .filter_map(|x| x.found)
+            .filter_map(to)
+            .collect(),
+        None => vis.iter().filter_map(to).collect(),
+    }
+}
+
+fn issues_of(
+    app: &App,
+    id: Option<&str>,
+    text: &str,
+    budget: Duration,
+) -> R<Vec<pzmm_core::console::Issue>> {
+    let e = app.state();
+    let noise = read_noise(&game_text(e));
+    let mut v = pzmm_core::console::analyze(text, &known_mods(app, id)?);
+    for i in &mut v {
+        i.noise = noise.contains(&i.key);
+    }
+    let vis = match id {
+        Some(id) => profile_mods(e, id)?,
+        None => visible_mods(e, false)?,
+    };
+    let p = id.map(|id| store()?.load(id).map_err(err)).transpose()?;
+    pzmm_core::console::attribute(&mut v, &console_sources(&vis, p.as_ref()), budget);
+    Ok(v)
+}
+
+fn finish_attribution(app: &App, id: Option<String>, mut issues: Vec<pzmm_core::console::Issue>) {
+    use pzmm_core::console::Kind;
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    let pending = issues
+        .iter()
+        .any(|i| i.mod_id.is_none() && !i.from_game && i.kind == Kind::Require);
+    if !pending || lock(&app.state().session).is_some() {
+        return;
+    }
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let e = app.state();
+        if let Ok(vis) = match id.as_deref() {
+            Some(i) => profile_mods(e, i),
+            None => visible_mods(e, false),
+        } {
+            let p = id.and_then(|id| store().ok()?.load(&id).ok());
+            pzmm_core::console::attribute(
+                &mut issues,
+                &console_sources(&vis, p.as_ref()),
+                Duration::from_secs(120),
+            );
+        }
+        RUNNING.store(false, Ordering::SeqCst);
+    });
+}
+
+fn mtime(p: &std::path::Path) -> Option<u64> {
+    std::fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs())
+}
+
+fn mod_stamp(m: &ScannedMod, workshop: Option<&steam::WorkshopState>) -> Option<u64> {
+    let manifest = match (&m.source, workshop) {
+        (mods::Source::Workshop { id }, Some(w)) => {
+            w.items.get(id).and_then(|i| i.manifest.parse::<u64>().ok())
+        }
+        _ => None,
+    };
+    manifest.or_else(|| {
+        std::iter::once(m.path_info.clone())
+            .chain(m.roots().into_iter().map(|r| Some(r.join("media"))))
+            .flatten()
+            .filter_map(|p| mtime(&p))
+            .max()
+    })
+}
+
+fn mod_stamps(
+    resolved: &[conflicts::ProfileEntry],
+    workshop: Option<&steam::WorkshopState>,
+) -> std::collections::BTreeMap<String, u64> {
+    resolved
+        .iter()
+        .filter(|x| x.enabled)
+        .filter_map(|x| {
+            let t = mod_stamp(x.found?, workshop)?;
+            Some((pzmm_core::modinfo::normalize_id(&x.id), t))
+        })
+        .collect()
+}
+
+fn read_last_good(cache: &std::path::Path) -> Option<diagnosis::LastGood> {
+    std::fs::read_to_string(cache.join(LAST_GOOD_FILE))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+}
+
+fn should_snapshot(s: &pzmm_core::app_settings::AppSettings) -> bool {
+    s.integrity_check
+}
+
+fn session_console(path: &std::path::Path, since: SystemTime) -> R<String> {
+    let fresh = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t >= since);
+    if !fresh {
+        return Ok(String::new());
+    }
+    match std::fs::read(path) {
+        Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(err(format!("{}: {e}", path.display()))),
+    }
+}
+
+fn why_not_loaded(findings: &[conflicts::Finding], id: &str) -> Option<String> {
+    let about = |f: &&conflicts::Finding| {
+        f.mods
+            .iter()
+            .any(|m| pzmm_core::modinfo::normalize_id(m) == id)
+    };
+    findings
+        .iter()
+        .filter(about)
+        .find(|f| f.severity == conflicts::Severity::Blocks)
+        .or_else(|| findings.iter().find(about))
+        .and_then(|f| serde_json::to_value(&f.kind).ok())
+        .and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(str::to_string))
+}
+
+fn diagnose(app: &App, id: &str, cache: &std::path::Path, ended: &Ended) -> R<Diagnosis> {
+    let e = app.state();
+    let crash = find_crash_report(cache, ended.pid, ended.since)
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| diagnosis::parse_hs_err(&String::from_utf8_lossy(&b)));
+    let text = session_console(&cache.join("console.txt"), ended.since)?;
+    let report = launch::read_console(&text);
+    let p = store()?.load(id).map_err(err)?;
+    let requested: Vec<String> = p
+        .mods
+        .iter()
+        .filter(|m| m.enabled)
+        .map(|m| m.id.clone())
+        .collect();
+    let missing = diagnosis::not_loaded(&requested, &report);
+    let vis = profile_mods(e, id)?;
+    let j = game(e)?;
+    let media = game_media(e)?;
+    let resolved = entries_to_analyze(e, &p, &vis);
+    let findings = conflicts::analyze(&resolved, &vis, &context(&j, &p, &media));
+    let blocked: Vec<String> = resolved
+        .iter()
+        .filter(|x| x.enabled)
+        .map(|x| pzmm_core::modinfo::normalize_id(&x.id))
+        .filter(|id| {
+            findings.iter().any(|f| {
+                f.severity == conflicts::Severity::Blocks
+                    && f.mods
+                        .iter()
+                        .any(|m| pzmm_core::modinfo::normalize_id(m) == *id)
+            })
+        })
+        .collect();
+    let loaded_all = diagnosis::loaded_all(&requested, &report, &blocked);
+    let issues = issues_of(app, Some(id), &text, Duration::from_secs(1))?;
+    finish_attribution(app, Some(id.to_string()), issues.clone());
+    let packages: Vec<(String, String)> = resolved
+        .iter()
+        .filter(|x| x.enabled)
+        .filter_map(|x| x.found)
+        .filter_map(|m| {
+            let pkg = m.info.as_ref()?.java.as_ref()?.pkg.clone()?;
+            Some((m.id()?.to_string(), pkg))
+        })
+        .collect();
+    let zb_version = zb::jar_version(&j.folder.join("ZombieBuddy.jar")).unwrap_or_default();
+    let java_patches: Vec<(String, Vec<String>)> = resolved
+        .iter()
+        .filter(|x| x.enabled)
+        .filter_map(|x| x.found)
+        .filter_map(|m| {
+            let classes = zb::mod_patches(m, &zb_version)?
+                .into_iter()
+                .map(|p| p.class_name)
+                .collect();
+            Some((m.id()?.to_string(), classes))
+        })
+        .collect();
+    let end = if ended.code_known {
+        diagnosis::classify_end(ended.code, ended.stopped, crash.as_ref(), &text, loaded_all)
+    } else {
+        diagnosis::classify_end_unknown_code(ended.stopped, crash.as_ref(), &text, loaded_all)
+    };
+    let version = j.version.as_ref().map(|v| v.text()).unwrap_or_default();
+    let zb = zb::jar_version(&j.folder.join("ZombieBuddy.jar"));
+    let workshop = j
+        .library
+        .as_ref()
+        .and_then(|b| steam::read_workshop_state(b, PZ_APP_ID).ok());
+    let stamps = mod_stamps(&resolved, workshop.as_ref());
+    let good = read_last_good(cache);
+    let changed = diagnosis::changed_since(good.as_ref(), &stamps);
+    let game_changed = diagnosis::version_change(good.as_ref(), |g| g.game.clone(), Some(&version));
+    let zb_changed = diagnosis::version_change(good.as_ref(), |g| g.zb.clone(), zb.as_deref());
+    let prediction = (!report.loaded.is_empty()).then(|| {
+        let v = version_of(&j);
+        let order = conflicts::predicted_load(&resolved, &vis, v);
+        let predicted = conflicts::predicted_overrides(&resolved, &vis, v, &|r| media.contains(r));
+        let (loaded, overrides) = report.at_start();
+        let c = conflicts::check_prediction(&order, &predicted, loaded, overrides);
+        if !c.order_ok || c.overrides_missed + c.overrides_extra > 0 {
+            logging::info(&format!(
+                "prediction: order {}, {} not loaded, {} unexpected, {} overrides not predicted, {} predicted overrides that did not happen",
+                if c.order_ok { "same" } else { "different" },
+                c.not_loaded.len(),
+                c.unexpected.len(),
+                c.overrides_missed,
+                c.overrides_extra
+            ));
+            for x in c.examples.iter().take(20) {
+                logging::info(&format!("prediction: {x}"));
+            }
+        }
+        c
+    });
+    if end == diagnosis::EndKind::Normal {
+        let good = diagnosis::LastGood {
+            mods: stamps,
+            format: diagnosis::LAST_GOOD_FORMAT,
+            game: Some(version.clone()),
+            zb: zb.clone(),
+        };
+        let json = serde_json::to_string_pretty(&good).map_err(err)?;
+        profiles::write_atomic(&cache.join(LAST_GOOD_FILE), &json).map_err(err)?;
+    }
+    let searching = store()?.folder(id).join(BISECT_FILE).exists();
+    let vanilla = !searching
+        && resolved
+            .iter()
+            .filter(|x| x.enabled)
+            .all(|x| pzmm_core::modinfo::normalize_id(&x.id) == "ZombieBuddy");
+    if vanilla
+        && !text.is_empty()
+        && let Err(e) = learn_noise(&issues, &version)
+    {
+        logging::error(&format!("console noise: {e}"));
+    }
+    let signature = diagnosis::signature(end, crash.as_ref(), &issues, &missing);
+    let enabled: Vec<(String, Option<u64>)> = resolved
+        .iter()
+        .filter(|x| x.enabled)
+        .map(|x| {
+            let ws = x.found.and_then(|m| match m.source {
+                mods::Source::Workshop { id } => Some(id),
+                mods::Source::Local => None,
+            });
+            (x.id.clone(), ws)
+        })
+        .collect();
+    let user = pzmm_core::platform::home_dir()
+        .and_then(|h| h.file_name().map(|n| n.to_string_lossy().into_owned()));
+    let report = diagnosis::report_text(&diagnosis::ReportInput {
+        game_version: &version,
+        zb_version: zb.as_deref(),
+        profile_name: &p.name,
+        enabled: &enabled,
+        end,
+        code: ended.code,
+        crash: crash.as_ref(),
+        not_loaded: &missing,
+        issues: &issues,
+        user: user.as_deref(),
+        performance: ended
+            .metered
+            .then(|| meter_view(app, id, cache).ok().flatten())
+            .flatten()
+            .as_ref(),
+    });
+    let d = Diagnosis {
+        end,
+        code: ended.code,
+        suspects: diagnosis::suspects(
+            crash.as_ref(),
+            &issues,
+            &missing,
+            &changed,
+            &packages,
+            &java_patches,
+        ),
+        changed,
+        signature,
+        game_changed,
+        zb_changed,
+        prediction,
+        not_loaded: missing
+            .iter()
+            .map(|m| NotLoadedDto {
+                id: m.clone(),
+                reason: why_not_loaded(&findings, m),
+            })
+            .collect(),
+        crash,
+        errors: issues.iter().filter(|i| i.severity == "error").count(),
+        when: pzmm_core::system::now(),
+        report,
+    };
+    let json = serde_json::to_string_pretty(&d).map_err(err)?;
+    profiles::write_atomic(&cache.join(DIAGNOSIS_FILE), &json).map_err(err)?;
+    logging::info(&format!(
+        "diagnosis: {:?}, {} not loaded, {} suspects",
+        d.end,
+        d.not_loaded.len(),
+        d.suspects.len()
+    ));
+    Ok(d)
+}
+
+fn read_diagnosis(id: &str) -> R<Option<Diagnosis>> {
+    let f = store()?.cache(id).join(DIAGNOSIS_FILE);
+    match std::fs::read_to_string(&f) {
+        Ok(t) => Ok(serde_json::from_str(&t).ok()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(err(format!("{}: {e}", f.display()))),
+    }
+}
+
+pub fn session_last_diagnosis(id: String) -> R<Option<Diagnosis>> {
+    read_diagnosis(&id)
+}
+
+pub fn session_report(id: String) -> R<String> {
+    match read_diagnosis(&id)? {
+        Some(d) => saved_report(&d),
+        None => Err("no hay diagnóstico de la última partida".into()),
+    }
+}
+
+fn saved_report(d: &Diagnosis) -> R<String> {
+    if d.report.is_empty() {
+        return Err("no hay diagnóstico de la última partida".into());
+    }
+    Ok(d.report.clone())
+}
+
+const BISECT_FILE: &str = "bisect.json";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct BisectFile {
+    pub origin: String,
+    pub state: bisect::Bisect,
+    #[serde(default)]
+    pub round_started: u64,
+}
+
+fn prior_weights(d: Option<&Diagnosis>) -> std::collections::BTreeMap<String, f64> {
+    let mut w = std::collections::BTreeMap::new();
+    for s in d.map(|d| d.suspects.as_slice()).unwrap_or_default() {
+        let x = match &s.reason {
+            diagnosis::SuspectReason::CrashFrame(_) => 1000.0,
+            diagnosis::SuspectReason::PatchesCrashClass(_) => 200.0,
+            diagnosis::SuspectReason::LuaErrors(n) => 50.0 + 10.0 * (*n).min(20) as f64,
+            diagnosis::SuspectReason::Changed => 30.0,
+            diagnosis::SuspectReason::NotLoaded => 10.0,
+        };
+        let e = w
+            .entry(pzmm_core::modinfo::normalize_id(&s.id))
+            .or_insert(1.0);
+        *e = f64::max(*e, x);
+    }
+    w
+}
+
+fn apply_enabled(p: &mut Profile, set: &[String]) {
+    let on: std::collections::BTreeSet<&str> = set.iter().map(String::as_str).collect();
+    for m in &mut p.mods {
+        m.enabled = on.contains(pzmm_core::modinfo::normalize_id(&m.id).as_str());
+    }
+}
+
+fn requires_map(vis: &[ScannedMod]) -> bisect::Requires {
+    vis.iter()
+        .filter_map(|m| {
+            let id = m.id()?;
+            let info = m.info.as_ref()?;
+            Some((
+                pzmm_core::modinfo::normalize_id(id),
+                info.requires
+                    .iter()
+                    .map(|r| pzmm_core::modinfo::normalize_id(r))
+                    .collect(),
+            ))
+        })
+        .collect()
+}
+
+fn not_playing(running: Option<&str>, id: &str) -> R<()> {
+    if running == Some(id) {
+        return Err("la búsqueda está jugando una ronda: cierra el juego antes".into());
+    }
+    Ok(())
+}
+
+fn check_not_playing(app: &App, id: &str) -> R<()> {
+    let e = app.state();
+    let g = lock(&e.session);
+    let starting = starting_profile();
+    not_playing(
+        g.as_ref()
+            .map(|s| s.profile.as_str())
+            .or(starting.as_deref()),
+        id,
+    )
+}
+
+fn read_bisect(id: &str) -> R<BisectFile> {
+    let f = store()?.folder(id).join(BISECT_FILE);
+    let t =
+        std::fs::read_to_string(&f).map_err(|_| "este perfil no es una búsqueda".to_string())?;
+    let mut b: BisectFile = serde_json::from_str(&t).map_err(err)?;
+    bisect::refresh(&mut b.state);
+    Ok(b)
+}
+
+fn bisect_apply(app: &App, id: &str, f: &mut BisectFile) -> R<BisectView> {
+    let e = app.state();
+    let req = requires_map(&profile_mods(e, id)?);
+    let set = bisect::enabled_set(&f.state, &req);
+    f.round_started = pzmm_core::system::now();
+    let json = serde_json::to_string_pretty(f).map_err(err)?;
+    profiles::write_atomic(&store()?.folder(id).join(BISECT_FILE), &json).map_err(err)?;
+    modify(id, |p| {
+        apply_enabled(p, &set);
+        Ok(())
+    })?;
+    Ok(bisect_view(id, f))
+}
+
+fn bisect_view(id: &str, f: &BisectFile) -> BisectView {
+    let outcome = bisect::result(&f.state);
+    let suggestion = match (&outcome, read_diagnosis(id)) {
+        (None, Ok(Some(d))) if d.when >= f.round_started => {
+            bisect::suggest(f.state.target.as_deref(), d.end, d.signature.as_deref())
+        }
+        _ => None,
+    };
+    BisectView {
+        profile: id.to_string(),
+        origin: f.origin.clone(),
+        suspects: bisect::remaining(&f.state),
+        testing: f.state.testing.clone(),
+        round: f.state.rounds.len() as u32 + 1,
+        rounds_left: bisect::rounds_left(&f.state),
+        outcome,
+        mode: bisect::mode(&f.state),
+        flaky: f.state.flaky,
+        suggestion,
+    }
+}
+
+static BISECT_LOCK: Mutex<()> = Mutex::new(());
+
+pub fn bisect_start(app: App, id: String, name: String, flaky: bool) -> R<BisectView> {
+    let _g = BISECT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if find_open_bisect()?.is_some() {
+        return Err("ya hay una búsqueda abierta: termínala o cancélala antes".into());
+    }
+    let origin = store()?.load(&id).map_err(err)?;
+    let enabled: Vec<String> = origin
+        .mods
+        .iter()
+        .filter(|m| m.enabled)
+        .map(|m| m.id.clone())
+        .collect();
+    let e = app.state();
+    let req = requires_map(&profile_mods(e, &id)?);
+    let last = read_diagnosis(&id).ok().flatten();
+    let state = bisect::start_with(
+        &enabled,
+        &req,
+        &prior_weights(last.as_ref()),
+        flaky,
+        last.and_then(|d| d.signature),
+    );
+    let temp = duplicate_profile(&id, &name)?;
+    logging::info(&format!(
+        "culprit search: “{}” → “{}”, {} suspects{}",
+        origin.name,
+        temp.name,
+        state.suspects.len(),
+        if flaky { ", intermittent failure" } else { "" }
+    ));
+    let mut f = BisectFile {
+        origin: id,
+        state,
+        round_started: 0,
+    };
+    bisect_apply(&app, &temp.id, &mut f).inspect_err(|_| {
+        if let Ok(s) = store() {
+            let _ = trash::delete(s.folder(&temp.id));
+        }
+    })
+}
+
+pub fn bisect_answer(app: App, id: String, answer: bisect::Answer, round: u32) -> R<BisectView> {
+    check_not_playing(&app, &id)?;
+    let _g = BISECT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut f = read_bisect(&id)?;
+    if bisect::result(&f.state).is_some() || f.state.rounds.len() as u32 + 1 != round {
+        return Ok(bisect_view(&id, &f));
+    }
+    bisect::answer(&mut f.state, answer);
+    bisect_apply(&app, &id, &mut f)
+}
+
+pub fn bisect_undo(app: App, id: String, round: u32) -> R<BisectView> {
+    check_not_playing(&app, &id)?;
+    let _g = BISECT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut f = read_bisect(&id)?;
+    if f.state.rounds.len() as u32 + 1 != round {
+        return Ok(bisect_view(&id, &f));
+    }
+    bisect::undo(&mut f.state);
+    bisect_apply(&app, &id, &mut f)
+}
+
+pub fn bisect_cancel(app: App, id: String) -> R<()> {
+    check_not_playing(&app, &id)?;
+    read_bisect(&id)?;
+    trash::delete(store()?.folder(&id)).map_err(err)
+}
+
+fn find_open_bisect() -> R<Option<String>> {
+    Ok(store()?
+        .list()
+        .into_iter()
+        .map(|p| p.id)
+        .find(|id| read_bisect(id).is_ok()))
+}
+
+pub fn bisect_open() -> R<Option<BisectView>> {
+    match find_open_bisect()? {
+        Some(id) => Ok(Some(bisect_view(&id, &read_bisect(&id)?))),
+        None => Ok(None),
+    }
+}
+
+const CONSOLE_LINES: usize = 20_000;
+
+fn console_file_path(id: &str) -> R<PathBuf> {
+    Ok(store()?.cache(id).join("console.txt"))
+}
+
+type ConsoleCache = Option<(PathBuf, u64, Vec<u8>, String)>;
+static CONSOLE_TEXT: Mutex<ConsoleCache> = Mutex::new(None);
+
+fn read_console_profile(id: &str, playing: bool) -> R<String> {
+    use std::io::{Read, Seek};
+    let path = console_file_path(id)?;
+    let mut f = match std::fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(err(format!("{}: {e}", path.display()))),
+    };
+    let len = f.metadata().map_err(err)?.len();
+    let mut head = vec![0u8; 128.min(len as usize)];
+    f.read_exact(&mut head).map_err(err)?;
+    let mut c = lock(&CONSOLE_TEXT);
+    if let Some((p, read, h, text)) = c.as_mut()
+        && *p == path
+        && *read <= len
+        && *h == head
+    {
+        f.seek(std::io::SeekFrom::Start(*read)).map_err(err)?;
+        let mut more = Vec::new();
+        f.read_to_end(&mut more).map_err(err)?;
+        let upto = more.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        text.push_str(&String::from_utf8_lossy(&more[..upto]));
+        *read += upto as u64;
+        return Ok(text.clone());
+    }
+    f.seek(std::io::SeekFrom::Start(0)).map_err(err)?;
+    let mut all = Vec::new();
+    f.read_to_end(&mut all).map_err(err)?;
+    let text = String::from_utf8_lossy(&all).into_owned();
+    *c = playing.then(|| (path, all.len() as u64, head, text.clone()));
+    Ok(text)
+}
+
+fn known_mods(app: &App, id: Option<&str>) -> R<Vec<pzmm_core::console::KnownMod>> {
+    let e = app.state();
+    let vis = match id {
+        Some(id) => profile_mods(e, id)?,
+        None => visible_mods(e, false)?,
+    };
+    let to_known = |m: &ScannedMod| {
+        Some(pzmm_core::console::KnownMod {
+            id: m.id()?.to_string(),
+            name: m
+                .info
+                .as_ref()
+                .and_then(|i| i.name.clone())
+                .unwrap_or_default(),
+            folder: m
+                .folder
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        })
+    };
+    Ok(match id {
+        Some(id) => {
+            let p = store()?.load(id).map_err(err)?;
+            conflicts::profile_entries(&p, &vis)
+                .iter()
+                .filter_map(|x| x.found)
+                .filter_map(to_known)
+                .collect()
+        }
+        None => vis.iter().filter_map(to_known).collect(),
+    })
+}
+
+pub fn console_read(app: App, id: String) -> R<Vec<String>> {
+    let playing = lock(&app.state().session).is_some();
+    Ok(pzmm_core::console::last_lines(
+        &read_console_profile(&id, playing)?,
+        CONSOLE_LINES,
+    ))
+}
+
+pub fn console_issues(app: App, id: String) -> R<Vec<pzmm_core::console::Issue>> {
+    let playing = lock(&app.state().session).is_some();
+    let text = read_console_profile(&id, playing)?;
+    let budget = Duration::from_millis(if playing { 0 } else { 300 });
+    let v = issues_of(&app, Some(&id), &text, budget)?;
+    finish_attribution(&app, Some(id), v.clone());
+    Ok(v)
+}
+
+pub fn console_analyze(app: App, text: String) -> R<Vec<pzmm_core::console::Issue>> {
+    let v = issues_of(&app, None, &text, Duration::from_millis(300))?;
+    finish_attribution(&app, None, v.clone());
+    Ok(v)
+}
+
+pub fn console_path(id: String) -> R<String> {
+    Ok(console_file_path(&id)?.display().to_string())
+}
+
+pub fn session_stop(app: App) -> R<()> {
+    if let Some(p) = lock(&app.state().session).as_mut() {
+        p.stopped_by_user = true;
+        p.game.kill().map_err(err)?;
+    } else if starting_profile().is_some() {
+        CANCEL_START.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    Ok(())
+}
+
+pub fn zb_install(app: App, channel: String) -> R<String> {
+    let e = app.state();
+    lock(&e.counts).clear();
+    let j = game(e)?;
+    let b = j
+        .library
+        .as_ref()
+        .ok_or("no se sabe en qué biblioteca de Steam está el juego")?;
+    let id = if channel == "beta" {
+        zb::WORKSHOP_BETA
+    } else {
+        zb::WORKSHOP_STABLE
+    };
+    let copy = zb::workshop_copies(&steam::workshop_content_folder(b, PZ_APP_ID))
+        .into_iter()
+        .find(|c| c.workshop_id == id)
+        .ok_or("no estás suscrito a ZombieBuddy en el Workshop de ese canal")?;
+    let install =
+        zb::install(&j.folder, j.depot, &copy.libs, &backups_folder()?, true).map_err(err)?;
+    *lock(&e.game) = None;
+    Ok(install.after.unwrap_or_default())
+}
+
+pub fn zb_uninstall(app: App) -> R<String> {
+    let e = app.state();
+    lock(&e.counts).clear();
+    if lock(&e.session).is_some() {
+        return Err("cierra el juego antes de desinstalar ZombieBuddy".into());
+    }
+    let j = game(e)?;
+    let copy = zb::uninstall(
+        &j.folder,
+        j.depot,
+        &backups_folder()?,
+        steam::steam_folder().as_deref(),
+        true,
+        true,
+    )
+    .map_err(err)?;
+    *lock(&e.game) = None;
+    Ok(copy
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default())
+}
+
+pub fn backups_list() -> R<Vec<Backup>> {
+    let dir = backups_folder()?;
+    let mut v: Vec<Backup> = std::fs::read_dir(&dir)
+        .map(|it| it.flatten().filter_map(|e| Backup::of(&e.path())).collect())
+        .unwrap_or_default();
+    v.sort_by_key(|c| std::cmp::Reverse(c.created));
+    Ok(v)
+}
+
+pub fn backup_restore(app: App, name: String) -> R<usize> {
+    if !pzmm_core::platform::game_processes().is_empty() {
+        return Err("cierra el juego antes de restaurar".into());
+    }
+    if name.contains(['/', '\\']) || name.contains("..") {
+        return Err("nombre de copia no válido".into());
+    }
+    let e = app.state();
+    let j = game(e)?;
+    let copy = backups_folder()?.join(&name);
+    zb::check_restore(&copy, &j.folder, j.depot, steam::steam_folder().as_deref()).map_err(err)?;
+    let n = backups::restore(&copy, &j.folder, None).map_err(err)?;
+    *lock(&e.game) = None;
+    lock(&e.counts).clear();
+    Ok(n)
+}
+
+pub fn profile_touch(id: String) -> R<()> {
+    modify(&id, |p| {
+        p.last_use = Some(pzmm_core::system::now());
+        Ok(())
+    })
+}
+
+pub fn logs_folder() -> R<String> {
+    let d = logging::folder().ok_or(NO_DATA_FOLDER)?;
+    std::fs::create_dir_all(&d).map_err(err)?;
+    Ok(d.display().to_string())
+}
+
+pub fn profile_duplicate(id: String, name: String) -> R<ProfileSummary> {
+    Ok(ProfileSummary::of(&duplicate_profile(&id, &name)?))
+}
+
+fn duplicate_profile(id: &str, name: &str) -> R<Profile> {
+    let a = store()?;
+    let origin = a.load(id).map_err(err)?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("el perfil necesita un nombre".into());
+    }
+    let p = origin.copied_as(a.create(name).map_err(err)?);
+    let copy = || -> R<()> {
+        a.save(&p).map_err(err)?;
+        let (of, a_) = (a.cache(&origin.id), a.cache(&p.id));
+        let _ = std::fs::copy(of.join("options.ini"), a_.join("options.ini"));
+        for sub in ["Server", "Sandbox Presets"] {
+            copy_folder(&of.join(sub), &a_.join(sub)).map_err(err)?;
+        }
+        copy_own_mods(&of, &a_).map_err(err)
+    };
+    if let Err(e) = copy() {
+        let _ = trash::delete(a.folder(&p.id));
+        return Err(e);
+    }
+    logging::info(&format!(
+        "profile duplicated: “{}” → “{}”",
+        origin.name, p.name
+    ));
+    Ok(p)
+}
+
+fn copy_own_mods(of: &std::path::Path, a: &std::path::Path) -> std::io::Result<()> {
+    copy_folder(&of.join("Workshop"), &a.join("Workshop"))?;
+    for e in std::fs::read_dir(of.join("mods"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let path = e.path();
+        if path.is_dir() && !pzmm_core::links::is_link(&path) {
+            copy_folder(&path, &a.join("mods").join(e.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_folder(of: &std::path::Path, a: &std::path::Path) -> std::io::Result<()> {
+    if of.is_dir() {
+        pzmm_core::trial::copy_with(of, a, &mut |_| true)?;
+    }
+    Ok(())
+}
+
+fn workshop_of_key(key: &str) -> Option<u64> {
+    key.strip_prefix("ws:")?.split('/').next()?.parse().ok()
+}
+
+pub fn profile_share(id: String) -> R<String> {
+    let p = store()?.load(&id).map_err(err)?;
+    let c = SharedProfile {
+        format: SHARED_FORMAT.into(),
+        version: 1,
+        name: p.name.clone(),
+        mods: p
+            .mods
+            .iter()
+            .map(|m| SharedMod {
+                id: m.id.clone(),
+                key: m.key.clone(),
+                workshop_id: workshop_of_key(&m.key),
+                enabled: m.enabled,
+                pinned: m.pinned,
+                section: m.section.clone(),
+            })
+            .collect(),
+        maps: p.maps.clone(),
+        sections: p.sections.clone(),
+        server_excluded_maps: p.server_excluded_maps.clone(),
+        launch: profiles::LaunchSettings {
+            xmx: p.launch.xmx.clone(),
+            modfolders: p.launch.modfolders.clone(),
+            ..Default::default()
+        },
+        zombiebuddy: Default::default(),
+    };
+    let dir = pzmm_core::platform::downloads_dir().ok_or("no se encuentra la carpeta Descargas")?;
+    let base: String = p
+        .name
+        .chars()
+        .map(|ch| if r#"\/:*?"<>|"#.contains(ch) { '_' } else { ch })
+        .collect();
+    let mut path = dir.join(format!("{}.pzprofile", base.trim()));
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{} ({n}).pzprofile", base.trim()));
+        n += 1;
+    }
+    let text = serde_json::to_string_pretty(&c).map_err(err)?;
+    std::fs::write(&path, text).map_err(err)?;
+    logging::info(&format!(
+        "profile shared: “{}” → {}",
+        p.name,
+        path.display()
+    ));
+    Ok(path.display().to_string())
+}
+
+fn save_new(a: &ProfileStore, p: &Profile) -> R<()> {
+    a.save(p).map_err(|e| {
+        let _ = trash::delete(a.folder(&p.id));
+        err(e)
+    })
+}
+
+pub fn profile_import(app: App, text: String) -> R<Imported> {
+    let c: SharedProfile = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("no es un perfil de PZ Mod Manager: {e}"))?;
+    if c.format != SHARED_FORMAT {
+        return Err("no es un perfil de PZ Mod Manager".into());
+    }
+    if c.version > 1 {
+        return Err("el perfil es de una versión más nueva de PZ Mod Manager".into());
+    }
+    let e = app.state();
+    let vis = visible_mods(e, false)?;
+    let a = store()?;
+    let name = if c.name.trim().is_empty() {
+        "Perfil importado"
+    } else {
+        c.name.trim()
+    };
+    let mut p = a.create(name).map_err(err)?;
+    let mut missing: Vec<u64> = Vec::new();
+    let norm = pzmm_core::modinfo::normalize_id;
+    for m in &c.mods {
+        if !profiles::is_valid_id(&m.id) || p.mods.iter().any(|x| norm(&x.id) == norm(&m.id)) {
+            continue;
+        }
+        let local = vis
+            .iter()
+            .find(|v| v.key == m.key)
+            .or_else(|| vis.iter().find(|v| v.id().map(norm) == Some(norm(&m.id))));
+        if local.is_none()
+            && let Some(w) = m.workshop_id.or_else(|| workshop_of_key(&m.key))
+            && !missing.contains(&w)
+        {
+            missing.push(w);
+        }
+        p.mods.push(ModEntry {
+            key: local
+                .map(|v| v.key.clone())
+                .unwrap_or_else(|| m.key.clone()),
+            id: m.id.clone(),
+            enabled: m.enabled,
+            pinned: m.pinned,
+            section: m.section.clone(),
+        });
+    }
+    p.sections = c.sections.clone();
+    p.sanitize_sections();
+    p.maps = c
+        .maps
+        .into_iter()
+        .filter(|m| profiles::is_valid_map(m))
+        .collect();
+    p.server_excluded_maps = c
+        .server_excluded_maps
+        .into_iter()
+        .filter(|m| profiles::is_valid_map(m))
+        .collect();
+    let (launch, ignored) = c.launch.from_foreign();
+    p.launch = launch;
+    save_new(&a, &p)?;
+    logging::info(&format!(
+        "profile imported: “{}” ({} mods, {} not downloaded)",
+        p.name,
+        p.mods.len(),
+        missing.len()
+    ));
+    if !ignored.is_empty() {
+        logging::info(&format!(
+            "profile imported: launch arguments dropped: {}",
+            ignored.join(" ")
+        ));
+    }
+    Ok(Imported {
+        profile: ProfileSummary::of(&p),
+        missing,
+        ignored,
+    })
+}
+
+pub fn mod_trash(app: App, key: String) -> R<()> {
+    let e = app.state();
+    let vis = visible_mods(e, false)?;
+    let m = vis
+        .iter()
+        .find(|m| m.key == key)
+        .ok_or("mod no encontrado")?;
+    if !matches!(m.source, mods::Source::Local) {
+        return Err("los mods del Workshop se quitan anulando la suscripción".into());
+    }
+    let base = user_mods_folder(game(e).ok().as_ref()).ok_or("no se encuentra la carpeta mods")?;
+    if m.folder.parent() != Some(base.as_path()) {
+        return Err("el mod no está en la carpeta mods del usuario".into());
+    }
+    let md = std::fs::symlink_metadata(&m.folder).map_err(err)?;
+    if md.file_type().is_symlink() || !md.is_dir() {
+        return Err("no es una carpeta normal (¿un enlace?): ábrela y quítala a mano".into());
+    }
+    trash::delete(&m.folder).map_err(err)?;
+    logging::info(&format!(
+        "local mod to the Recycle Bin: {}",
+        m.folder.display()
+    ));
+    forget_mods(e);
+    Ok(())
+}
+
+pub fn profile_count(app: App, id: String) -> R<Count> {
+    let e = app.state();
+    let j = game(e)?;
+    let vis = profile_mods(e, &id)?;
+    let p = store()?.load(&id).map_err(err)?;
+    let signature = signature_count(&p, &vis);
+    if let Some((f, r)) = lock(&e.counts).get(&id)
+        && *f == signature
+    {
+        return Ok(r.clone());
+    }
+    let start = Instant::now();
+    let resolved = entries_to_analyze(e, &p, &vis);
+    let media = game_media(e)?;
+    let ctx = context(&j, &p, &media);
+    let active = resolved.iter().filter(|x| x.enabled).count();
+    logging::info(&format!("count of {id}: {active} enabled"));
+    let r = Count::of(&p, &conflicts::analyze(&resolved, &vis, &ctx));
+    logging::info(&format!("count of {id}: done in {:?}", start.elapsed()));
+    keep_analysis(&app, vis.clone());
+    e.counts
+        .lock()
+        .map_err(err)?
+        .insert(id, (signature, r.clone()));
+    Ok(r)
+}

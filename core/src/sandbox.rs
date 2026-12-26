@@ -1033,7 +1033,7 @@ pub fn write_ini(
 
 pub const PROFILE_PREFIX: [&str; 3] = ["Mods", "WorkshopItems", "Map"];
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct UiOption {
     pub name: String,
     pub title: String,
@@ -1043,13 +1043,13 @@ pub struct UiOption {
     pub from_mod: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct UiGroup {
     pub title: Option<String>,
     pub options: Vec<UiOption>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct UiPage {
     pub id: String,
     pub title: String,
@@ -1057,7 +1057,7 @@ pub struct UiPage {
     pub groups: Vec<UiGroup>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct Schema {
     pub server: Vec<UiPage>,
     pub sandbox: Vec<UiPage>,

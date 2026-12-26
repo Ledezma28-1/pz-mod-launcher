@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::lotpack::{self, Coverage};
 use crate::mods::ScannedMod;
@@ -58,7 +58,7 @@ pub fn read_spawns(text: &str) -> Vec<(i32, i32)> {
         .collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TownZone {
     pub x: i32,
     pub y: i32,
@@ -460,7 +460,7 @@ pub fn overlap(a: &MapEntry, b: &MapEntry, cell: Cell) -> Option<u32> {
     Some(coverage_of(a, cell)?.overlap(&*coverage_of(b, cell)?))
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state")]
 pub enum CellState {
     Free,
@@ -469,7 +469,7 @@ pub enum CellState {
     SameMod,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CellInfo {
     pub cell: Cell,
     pub maps: Vec<String>,
@@ -477,7 +477,7 @@ pub struct CellInfo {
     pub urban: bool,
     #[serde(flatten)]
     pub state: CellState,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clash: Vec<[u16; 3]>,
 }
 
