@@ -33,7 +33,7 @@ gh attestation verify PZ.Mod.Manager_<versión>_x64-setup.exe --repo Ledezma28-1
 
 | | |
 |---|---|
-| ![Inicio: perfiles y mods destacados de la semana](screenshots/home.png) | ![Conflictos agrupados por tema, con un arreglo para cada uno](screenshots/conflicts.png) |
+| ![Inicio: perfiles y mods destacados de la semana](screenshots/home.png) | ![Conflictos agrupados por tema, con el arreglo del seleccionado](screenshots/conflicts.png) |
 | Inicio: tus perfiles y los mods destacados de la semana | Conflictos, agrupados por tema |
 | ![Errores de la consola del juego agrupados por mod](screenshots/console.png) | ![Biblioteca de mods instalados, lista para añadirlos a un perfil](screenshots/library.png) |
 | Errores de la consola del juego, agrupados por mod | Biblioteca: todos los mods instalados, listos para añadir a un perfil |

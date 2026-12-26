@@ -33,7 +33,7 @@ gh attestation verify PZ.Mod.Manager_<version>_x64-setup.exe --repo Ledezma28-1/
 
 | | |
 |---|---|
-| ![Home: profiles and this week's featured Workshop mods](screenshots/home.png) | ![Conflicts grouped by topic, with a fix for each](screenshots/conflicts.png) |
+| ![Home: profiles and this week's featured Workshop mods](screenshots/home.png) | ![Conflicts grouped by topic, with the fix for the selected one](screenshots/conflicts.png) |
 | Home: your profiles and this week's featured mods | Conflicts, grouped by topic |
 | ![Game console errors grouped by mod](screenshots/console.png) | ![Library of installed mods, ready to add to a profile](screenshots/library.png) |
 | Game console errors, grouped by mod | Library: every installed mod, ready to add to a profile |
