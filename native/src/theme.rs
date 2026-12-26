@@ -2,50 +2,21 @@ use std::collections::HashMap;
 
 use slint::{Color, ComponentHandle};
 
-use crate::texts::CSS;
+use crate::palettes::RULES;
 use crate::{App as Window, Colors, Theme};
 
 pub const PALETTES: [&str; 5] = ["launcher", "knox", "military", "blackout", "contrast"];
 
-fn tokens(palette: &str, dark: bool) -> HashMap<&'static str, Color> {
-    let mut found = HashMap::new();
-    let applies = [
-        ":root {".to_string(),
-        ":root[data-mode='dark'] {".to_string(),
-        format!(":root[data-palette='{palette}'] {{"),
-        format!(":root[data-palette='{palette}'][data-mode='dark'] {{"),
-    ];
-    for (i, selector) in applies.iter().enumerate() {
-        if i % 2 == 1 && !dark {
-            continue;
-        }
-        let Some(start) = CSS.find(&format!("\n{selector}")) else {
-            continue;
-        };
-        let rule = &CSS[start + selector.len()..];
-        for line in rule[..rule.find("\n}").unwrap()].lines() {
-            let Some((name, value)) = line
-                .trim()
-                .strip_prefix("--")
-                .and_then(|l| l.split_once(": "))
-            else {
-                continue;
-            };
-            if let Some(c) = hex(value.trim_end_matches(';')) {
-                found.insert(name, c);
-            }
-        }
-    }
-    found
-}
-
-fn hex(s: &str) -> Option<Color> {
-    let n = u32::from_str_radix(s.strip_prefix('#').filter(|h| h.len() == 6)?, 16).ok()?;
-    Some(Color::from_argb_encoded(0xff00_0000 | n))
+fn tokens(palette: &str, dark: bool) -> HashMap<&'static str, u32> {
+    RULES
+        .iter()
+        .filter(|r| (r.palette == "launcher" || r.palette == palette) && (dark || !r.dark))
+        .flat_map(|r| r.colors.iter().copied())
+        .collect()
 }
 
 macro_rules! colors {
-    ($t:ident: $($field:ident $name:literal),* $(,)?) => { Colors { $($field: $t[$name],)* } };
+    ($t:ident: $($field:ident $name:literal),* $(,)?) => { Colors { $($field: Color::from_argb_encoded(0xff00_0000 | $t[$name]),)* } };
 }
 
 pub fn colors(palette: &str, dark: bool) -> Colors {

@@ -26,7 +26,6 @@ fn main() {
         writeln!(code, "(&[{}], {en:?}),", pieces(&message).join(", ")).unwrap();
     }
     code.push_str("];\n");
-    writeln!(code, "pub static CSS: &str = {:?};", read("colors.css")).unwrap();
     println!("cargo:rerun-if-env-changed=PZMM_TEST_CONF");
     let conf = std::env::var("PZMM_TEST_CONF")
         .ok()

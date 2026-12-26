@@ -15,7 +15,10 @@ pub fn steam_folder() -> Option<PathBuf> {
 
 fn read_vdf(path: &Path) -> CoreResult<Value> {
     let text = fs::read_to_string(path).map_err(Error::io(path))?;
-    vdf::read(&text).map_err(|e| Error::Vdf(format!("{}: {e}", path.display())))
+    vdf::read(&text).map_err(|e| match e {
+        Error::Vdf(why) => Error::Vdf(format!("{}: {why}", path.display())),
+        e => e,
+    })
 }
 
 pub fn libraries(steam: &Path) -> Vec<PathBuf> {

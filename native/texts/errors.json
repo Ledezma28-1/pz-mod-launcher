@@ -1,4 +1,6 @@
 [
+  ["^ruta demasiado larga para un enlace: (.+)$","path too long for a link: $1"],
+  ["^escape al final$","the file ends in an unfinished escape"],
   ["^el servidor no responde \\((.+)\\)$","the server isn’t responding ($1)"],
   ["^descarga cortada \\((.+)\\)$","the download was cut off ($1)"],
   ["^descarga cortada$","the download was cut off"],
@@ -148,6 +150,7 @@
   ["^sin mod\\.info$","no mod.info"],
   ["^ninguna carpeta de versión vale para (.+) y common no tiene mod\\.info$","no version folder fits $1 and common has no mod.info"],
   ["^error de Lua$","Lua error"],
+  ["^formato VDF no válido en (.+): (.+)$","Invalid VDF format in $1: $2"],
   ["^formato VDF no válido en (.+)$","Invalid VDF format in $1"],
   ["^JSON no válido en (.+?): (.+)$","Invalid JSON in $1: $2"],
   ["^no se pudo leer el archivo comprimido (.+?): (.+)$","Couldn’t read the zip file $1: $2"],

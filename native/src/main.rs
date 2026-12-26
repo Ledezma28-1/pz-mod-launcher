@@ -31,6 +31,7 @@ mod meter;
 mod names;
 mod notices;
 mod order;
+mod palettes;
 mod profile;
 mod profile_settings;
 mod sandbox;
