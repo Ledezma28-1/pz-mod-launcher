@@ -125,8 +125,11 @@ fn verify(bytes: &[u8], signature: &str, key: &str, version: &str) -> Result<(),
     let signature = Signature::decode(&text(signature)?).map_err(wrong)?;
     key.verify(bytes, &signature, true).map_err(wrong)?;
     match signed_version(signature.trusted_comment()) {
-        Some(v) if v != version => Err(format!("signature: it is of {v}, not of {version}")),
-        _ => Ok(()),
+        Some(v) if v == version => Ok(()),
+        v => Err(format!(
+            "signature: it is of {}, not of {version}",
+            v.unwrap_or("no version")
+        )),
     }
 }
 

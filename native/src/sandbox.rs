@@ -301,7 +301,12 @@ fn values(s: &Rc<State>, origin: String, then: impl FnOnce(&Rc<State>) + Send + 
             let ok = r.is_ok();
             EDITOR.with_borrow_mut(|e| e.loading = false);
             match r {
-                Err(m) => s.fail(&m),
+                Err(m) => {
+                    if EDITOR.with_borrow(|e| e.sandbox.is_empty()) {
+                        s.ui.global::<Sand>().set_name("".into());
+                    }
+                    s.fail(&m);
+                }
                 Ok(v) => {
                     let name = EDITOR.with_borrow_mut(|e| e.take(&origin, v));
                     if let Some(n) = name {

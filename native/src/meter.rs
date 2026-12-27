@@ -515,12 +515,18 @@ impl Report<'_> {
                 ]);
                 for x in &m.spikes {
                     let lua = x.lua_ms.map_or("·".into(), |v| format!("{} ms", p.n(v, 0)));
+                    let costs: Vec<_> = x.costs.iter().map(|c| self.cost(c)).collect();
+                    let all: Vec<_> = costs
+                        .iter()
+                        .map(|c| format!("{} {}", c.name, c.ms))
+                        .collect();
                     t.row(vec![
                         num(clock(x.at_s)),
                         num(format!("{} ms", p.n(x.ms, 0))),
                         num(lua),
                         Cell {
-                            costs: list(x.costs.iter().map(|c| self.cost(c)).collect()),
+                            costs: list(costs),
+                            tip: all.join("\n").into(),
                             ..text(match (x.costs.is_empty(), x.lua_ms) {
                                 (false, _) => String::new(),
                                 (_, None) => "·".into(),
@@ -673,7 +679,12 @@ impl Report<'_> {
         }
         out.push(t.block());
         if let Some(j) = self.last.and_then(|h| h.jfr.as_ref()) {
-            let most = |ms: f64| p.s.fill("perf.sys.gc_max", &[("m", &p.n(ms, 0))]);
+            let most = |ms: f64| {
+                p.s.fill(
+                    "perf.sys.gc_max",
+                    &[("m", &p.n(ms, usize::from(ms < 10.0)))],
+                )
+            };
             let stalls = if j.stall_count == 0 {
                 "0".into()
             } else {

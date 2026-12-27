@@ -125,11 +125,27 @@ impl Value {
         }
     }
     pub fn as_string(&self) -> String {
-        self.as_text()
+        let text = self.as_text().replace('\r', "");
+        let mut lines = text.split('\n');
+        let mut out = lines.next().unwrap_or_default().to_string();
+        for l in lines {
+            out.push_str(" <LINE>");
+            if !l.is_empty() {
+                out.push(' ');
+                out.push_str(l);
+            }
+        }
+        out
     }
     pub fn as_lua(&self) -> String {
         match self {
-            Value::Text(s) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")),
+            Value::Text(s) => format!(
+                "\"{}\"",
+                s.replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+                    .replace('\n', "\\n")
+                    .replace('\r', "\\r")
+            ),
             v => v.as_text(),
         }
     }
@@ -547,6 +563,8 @@ pub fn server_options(jar: &Path) -> CoreResult<Vec<SandboxOption>> {
     Ok(l.options)
 }
 
+const MAX_VALUES: i64 = 1000;
+
 pub fn mod_options(text: &str, mod_id: &str) -> Vec<SandboxOption> {
     let without_comments: String = {
         let mut s = String::with_capacity(text.len());
@@ -605,9 +623,9 @@ pub fn mod_options(text: &str, mod_id: &str) -> Vec<SandboxOption> {
                 _ => None,
             },
             Some("enum") => match (i64_("numValues"), i64_("default")) {
-                (Some(n), Some(d)) if n > 0 && d > 0 => Some(Kind::List {
+                (Some(n), Some(d)) if (1..=MAX_VALUES).contains(&n) && d > 0 => Some(Kind::List {
                     values: n as u32,
-                    default_value: d as u32,
+                    default_value: d.min(n) as u32,
                 }),
                 _ => None,
             },
@@ -864,6 +882,11 @@ fn without_comment(line: &str) -> &str {
 }
 
 pub fn read_lua(text: &str) -> BTreeMap<String, Value> {
+    read_whole_lua(text).0
+}
+
+pub fn read_whole_lua(text: &str) -> (BTreeMap<String, Value>, bool) {
+    let mut whole = false;
     let mut out = BTreeMap::new();
     let mut table: Vec<String> = Vec::new();
     let mut inside = false;
@@ -880,6 +903,7 @@ pub fn read_lua(text: &str) -> BTreeMap<String, Value> {
         }
         if l.starts_with('}') {
             if table.pop().is_none() {
+                whole = true;
                 break;
             }
             continue;
@@ -902,12 +926,25 @@ pub fn read_lua(text: &str) -> BTreeMap<String, Value> {
         };
         out.insert(name, value_lua(v));
     }
-    out
+    (out, whole)
 }
 
 fn value_lua(v: &str) -> Value {
     if let Some(s) = v.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        return Value::Text(s.replace("\\\"", "\"").replace("\\\\", "\\"));
+        let mut out = String::with_capacity(s.len());
+        let mut chars = s.chars();
+        while let Some(c) = chars.next() {
+            out.push(match c {
+                '\\' => match chars.next() {
+                    Some('n') => '\n',
+                    Some('r') => '\r',
+                    Some(x) => x,
+                    None => c,
+                },
+                c => c,
+            });
+        }
+        return Value::Text(out);
     }
     match v {
         "true" => Value::Boolean(true),
@@ -940,6 +977,45 @@ pub fn read_ini(text: &str) -> BTreeMap<String, Value> {
         out.insert(k.to_string(), Value::Text(v.to_string()));
     }
     out
+}
+
+pub fn without_passwords(ini: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(ini.len());
+    for line in ini.split_inclusive(|b| *b == b'\n') {
+        let equals = line.iter().position(|b| *b == b'=');
+        match equals.filter(|i| is_secret(&line[..*i])) {
+            Some(i) => {
+                out.extend(&line[..=i]);
+                out.extend(line[i..].iter().filter(|b| matches!(b, b'\r' | b'\n')));
+            }
+            None => out.extend(line),
+        }
+    }
+    out
+}
+
+fn is_secret(option: &[u8]) -> bool {
+    let o = String::from_utf8_lossy(option).to_lowercase();
+    !o.trim_start().starts_with('#') && (o.contains("password") || o.contains("token"))
+}
+
+pub fn clean_server_copies(cache: &Path) {
+    for e in std::fs::read_dir(cache.join("Server"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let path = e.path();
+        if !path.to_string_lossy().to_lowercase().ends_with(".ini.bak") {
+            continue;
+        }
+        if let Ok(old) = std::fs::read(&path) {
+            let new = without_passwords(&old);
+            if new != old {
+                let _ = std::fs::write(&path, new);
+            }
+        }
+    }
 }
 
 fn comment(prefix: &str, text: &str, indent: &str) -> String {

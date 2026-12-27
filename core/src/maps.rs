@@ -263,7 +263,10 @@ pub fn read_pyramid(zip_path: &Path) -> CoreResult<Option<Pyramid>> {
     let mut text = String::new();
     match z.by_name("pyramid.txt") {
         Ok(mut f) => {
-            f.read_to_string(&mut text).map_err(Error::io(zip_path))?;
+            f.by_ref()
+                .take(64 << 10)
+                .read_to_string(&mut text)
+                .map_err(Error::io(zip_path))?;
         }
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
         Err(e) => return Err(zip_err(e)),
@@ -292,6 +295,8 @@ type OpenZip = (PathBuf, zip::ZipArchive<fs::File>);
 
 static ZIPS: LazyLock<Mutex<Vec<OpenZip>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
+const MAX_TILE: u64 = 16 << 20;
+
 pub fn read_tile(zip_path: &Path, level: u8, x: u32, y: u32) -> Option<Vec<u8>> {
     let mut zips = ZIPS.lock().unwrap_or_else(|e| e.into_inner());
     let at = match zips.iter().position(|(p, _)| p == zip_path) {
@@ -305,13 +310,13 @@ pub fn read_tile(zip_path: &Path, level: u8, x: u32, y: u32) -> Option<Vec<u8>> 
             zips.len() - 1
         }
     };
-    let mut entry = zips[at]
+    let entry = zips[at]
         .1
         .by_name(&format!("{level}/tile{x}x{y}.png"))
         .ok()?;
     let mut out = Vec::new();
-    entry.read_to_end(&mut out).ok()?;
-    Some(out)
+    entry.take(MAX_TILE + 1).read_to_end(&mut out).ok()?;
+    (out.len() as u64 <= MAX_TILE).then_some(out)
 }
 
 #[derive(Debug, Clone)]

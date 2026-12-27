@@ -137,6 +137,10 @@ fn folder() -> Option<PathBuf> {
 }
 
 pub fn read(url: &str) -> Option<Vec<u8>> {
+    #[cfg(feature = "demo")]
+    if let Some(path) = url.strip_prefix("demo:") {
+        return std::fs::read(path).ok();
+    }
     let mut h = DefaultHasher::new();
     url.hash(&mut h);
     let path = folder()?.join(format!("{:016x}", h.finish()));

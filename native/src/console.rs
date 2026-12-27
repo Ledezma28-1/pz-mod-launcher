@@ -521,7 +521,11 @@ fn issue(s: &State, e: &Issue, open: bool, here: bool, at: i32, l: &str) -> Issu
         .into(),
         lines: s
             .fill(
-                "console.lines",
+                if e.first == e.last {
+                    "console.line"
+                } else {
+                    "console.lines"
+                },
                 &[("a", &e.first.to_string()), ("b", &e.last.to_string())],
             )
             .into(),

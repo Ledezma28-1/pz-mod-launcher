@@ -39,7 +39,7 @@ body:
     attributes:
       label: Log
       description: |
-        Help → If something goes wrong → Open the logs folder, and drag that day's file here.
+        Help → Asking for help → Open the logs folder, and drag that day's file here.
         It contains your folder paths, but no keys or passwords.
   - type: textarea
     id: crash

@@ -1,8 +1,9 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use pzmm_app::{
-    Event, ModDetails, OrderProposal, ProfileView, R, SaveCopy, SaveCopyPhase, ServerItems,
+    Event, ModDetails, OrderProposal, ProfileView, R, Row, SaveCopy, SaveCopyPhase, ServerItems,
     SessionState, Trial, TrialPhase, ViewProgress, WindowAction,
 };
 use pzmm_core::conflicts::Fix;
@@ -28,6 +29,7 @@ pub type Undo = Box<dyn FnOnce(&Source) -> R<()> + Send>;
 pub struct Open {
     pub id: Option<String>,
     pub view: Option<Rc<ProfileView>>,
+    names: HashMap<String, String>,
     pub selection: Option<String>,
     pub marked: HashSet<String>,
     pub game_list: Option<GameListChange>,
@@ -71,6 +73,17 @@ pub struct Did {
 impl State {
     pub fn view(&self) -> Option<Rc<ProfileView>> {
         self.open.borrow().view.clone()
+    }
+
+    pub fn mod_name<'a>(&self, id: &'a str) -> Cow<'a, str> {
+        match self.open.borrow().names.get(id) {
+            Some(n) => n.clone().into(),
+            None => id.into(),
+        }
+    }
+
+    pub fn named(&self, text: &str) -> String {
+        quotes(text, &self.open.borrow().names)
     }
 
     pub fn taken(&self) -> bool {
@@ -206,6 +219,38 @@ pub fn load(s: &Rc<State>) {
     );
 }
 
+fn names_of(rows: &[Row]) -> HashMap<String, String> {
+    let mut times: HashMap<&str, usize> = HashMap::new();
+    for r in rows {
+        *times.entry(&r.name).or_default() += 1;
+    }
+    rows.iter()
+        .filter(|r| r.name != r.id && times[r.name.as_str()] == 1)
+        .map(|r| (r.id.clone(), r.name.clone()))
+        .collect()
+}
+
+fn quotes(text: &str, names: &HashMap<String, String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(['«', '“']) {
+        let (before, quoted) = rest.split_at(i);
+        out.push_str(before);
+        let open = quoted.chars().next().unwrap_or_default();
+        let inside = &quoted[open.len_utf8()..];
+        out.push(open);
+        rest = inside;
+        if let Some(end) = inside.find(['»', '”'])
+            && let Some(name) = names.get(&inside[..end])
+        {
+            out.push_str(name);
+            rest = &inside[end..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn receive_view(s: &Rc<State>, v: ProfileView, turn: u64) {
     {
         let mut o = s.open.borrow_mut();
@@ -220,6 +265,7 @@ fn receive_view(s: &Rc<State>, v: ProfileView, turn: u64) {
             p.total = v.rows.len();
             p.sections.clone_from(&v.sections);
         }
+        o.names = names_of(&v.rows);
         o.view = Some(Rc::new(v));
     }
     s.ui.global::<Profile>().set_ready(true);
@@ -608,6 +654,10 @@ pub fn assign(s: &Rc<State>, mods: Vec<String>, section: Option<String>, first: 
 }
 
 pub fn play(s: &Rc<State>) {
+    profile_settings::save_first(s, start);
+}
+
+fn start(s: &Rc<State>) {
     let Some(id) = s.open.borrow().id.clone() else {
         return;
     };
@@ -630,6 +680,10 @@ pub fn play(s: &Rc<State>) {
 }
 
 pub fn try_without(s: &Rc<State>, mod_id: String) {
+    profile_settings::save_first(s, move |s| try_copy(s, mod_id));
+}
+
+fn try_copy(s: &Rc<State>, mod_id: String) {
     let Some(v) = s.view().filter(|_| s.open.borrow().trial.is_none()) else {
         return;
     };

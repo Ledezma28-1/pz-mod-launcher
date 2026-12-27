@@ -179,6 +179,10 @@ fn guarded(stack: &[Frame], name: &[String]) -> bool {
     })
 }
 
+const MAX_CONDITION: usize = 1000;
+
+const MAX_DEPTH: usize = 1000;
+
 pub fn definitions(src: &str) -> Vec<Def> {
     let t = tokens(src);
     let mut locals: BTreeSet<String> = BTreeSet::new();
@@ -196,7 +200,7 @@ pub fn definitions(src: &str) -> Vec<Def> {
     };
     let at = |i: usize, k: usize| i.checked_sub(k).and_then(|p| t.get(p));
     let mut i = 0;
-    while i < t.len() {
+    while i < t.len() && stack.len() < MAX_DEPTH {
         let level = stack.last().map_or(0, |f| f.brackets);
         let statement = brackets == level;
         let top = stack.is_empty() && statement;
@@ -299,6 +303,7 @@ pub fn definitions(src: &str) -> Vec<Def> {
                 let server = n == "if"
                     && t[i + 1..]
                         .iter()
+                        .take(MAX_CONDITION)
                         .take_while(|(x, _)| !matches!(x, Tok::Name(y) if y == "then"))
                         .any(|(x, _)| matches!(x, Tok::Name(y) if y == "isServer"));
                 let missing = (n == "if" && is(t.get(i + 1), "not"))

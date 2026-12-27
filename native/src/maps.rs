@@ -351,7 +351,7 @@ pub fn show(s: &Rc<State>) {
         ui.set_base_in(d.server_line.iter().any(|f| f == BASE));
         ui.set_base_alone(d.server_line.iter().all(|f| f == BASE));
         ui.set_line(format!("Map={}", d.server_line.join(";")).into());
-        ui.set_demo(if s.is_demo() {
+        ui.set_demo(if s.is_demo() && d.vanilla.is_none() {
             s.t("maps.demo").into()
         } else {
             Default::default()
@@ -679,7 +679,7 @@ fn draw(s: &Rc<State>) {
             (wx1 - wx0 + 1.0) * CELL * v.scale,
             (wy1 - wy0 + 1.0) * CELL * v.scale,
         );
-        let pictures = layers.game && !s.is_demo();
+        let pictures = layers.game;
         let mut tiles = Vec::new();
         if pictures {
             for p in d.vanilla.iter().chain(
@@ -1060,8 +1060,7 @@ type Wanted = (String, Box<dyn FnOnce(&Rc<State>, Image) + Send>);
 
 fn picture(s: &Rc<State>, path: String, then: impl FnOnce(&Rc<State>, Image) + Send + 'static) {
     static WORKERS: OnceLock<mpsc::Sender<Wanted>> = OnceLock::new();
-    let Some(app) = s.source.app() else { return };
-    let app = app.clone();
+    let app = s.source.app().cloned();
     let tx = WORKERS.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Wanted>();
         let rx = Arc::new(Mutex::new(rx));
@@ -1071,9 +1070,15 @@ fn picture(s: &Rc<State>, path: String, then: impl FnOnce(&Rc<State>, Image) + S
                 loop {
                     let next = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
                     let Ok((path, then)) = next else { return };
-                    let pixels: Option<SharedPixelBuffer<Rgba8Pixel>> = app
-                        .map_picture(&path)
-                        .and_then(|b| Image::load_from_data(&b, None).ok()?.to_rgba8());
+                    let bytes = match &app {
+                        Some(app) => app.map_picture(&path),
+                        #[cfg(feature = "demo")]
+                        None => crate::demo::map_picture(&path),
+                        #[cfg(not(feature = "demo"))]
+                        None => None,
+                    };
+                    let pixels: Option<SharedPixelBuffer<Rgba8Pixel>> =
+                        bytes.and_then(|b| Image::load_from_data(&b, None).ok()?.to_rgba8());
                     if let Some(p) = pixels {
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(s) = state() {

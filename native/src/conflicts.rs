@@ -206,8 +206,8 @@ fn buttons(s: &State, fixes: &[Fix], l: &str, acts: &mut Vec<Act>) -> slint::Mod
                 String::new()
             };
             FixButton {
-                text: words::fix(f, l).into(),
-                tip: words::fix_help(f, l).unwrap_or_default().into(),
+                text: s.named(&words::fix(f, l)).into(),
+                tip: s.named(&words::fix_help(f, l).unwrap_or_default()).into(),
                 ask: ask.into(),
                 act: acts.len() as i32 - 1,
             }
@@ -228,14 +228,14 @@ fn entry(
     let all = |f: fn(&Finding, &str) -> String, by: &str| {
         e.findings
             .iter()
-            .map(|h| f(h, l))
+            .map(|h| s.named(&f(h, l)))
             .collect::<Vec<_>>()
             .join(by)
     };
     ConflictRow {
         kind: 1,
         severity: if icon { rank(e.severity) } else { 0 },
-        name: e.mod_id.as_str().into(),
+        name: s.mod_name(&e.mod_id).as_ref().into(),
         text: all(words::why, " · ").into(),
         tip: all(words::finding, "\n").into(),
         target: e.mod_id.as_str().into(),
@@ -273,13 +273,13 @@ fn cluster(
     rows.push(ConflictRow {
         kind: 2,
         severity: if icon { rank(c.severity) } else { 0 },
-        title: words::cluster_title(c, l).into(),
+        title: s.named(&words::cluster_title(c, l)).into(),
         text: if open {
             Default::default()
         } else {
             c.entries
                 .iter()
-                .map(|e| e.mod_id.as_str())
+                .map(|e| s.mod_name(&e.mod_id))
                 .collect::<Vec<_>>()
                 .join(" · ")
                 .into()
@@ -347,7 +347,7 @@ fn finding(
     let named = many(h) || h.mods.iter().all(|m| text.contains(&quote(m)));
     let line = |kind: i32, text: String| ConflictLine {
         kind,
-        text: text.into(),
+        text: s.named(&text).into(),
         tip: Default::default(),
     };
     let more =
@@ -387,7 +387,14 @@ fn finding(
                 ));
             }
         }
-        Kind::JavaLinkBroken { missing, total, .. } => lines.push(line(2, more(missing, *total))),
+        Kind::JavaLinkBroken { missing, total, .. } => {
+            let class = if l == "en" { "(class)" } else { "(clase)" };
+            let named: Vec<String> = missing
+                .iter()
+                .map(|m| m.replace("(clase)", class))
+                .collect();
+            lines.push(line(2, more(&named, *total)));
+        }
         Kind::JavaPatchOverlap { methods, .. } => lines.push(ConflictLine {
             tip: methods.join("\n").into(),
             ..line(2, methods.join(" · "))
@@ -414,11 +421,11 @@ fn finding(
                     acts.push(Act::Fix(f.clone()));
                 }
                 keeps.push(Keep {
-                    name: m.as_str().into(),
+                    name: s.mod_name(m).as_ref().into(),
                     declares: if others.is_empty() {
                         Default::default()
                     } else {
-                        s.fill("conflict.declares_many", &[("b", &others.join(", "))])
+                        s.named(&s.fill("conflict.declares_many", &[("b", &others.join(", "))]))
                             .into()
                     },
                     act: if keep.is_some() {
@@ -428,6 +435,7 @@ fn finding(
                     },
                     tip: keep
                         .and_then(|f| words::fix_help(f, l))
+                        .map(|t| s.named(&t))
                         .unwrap_or_default()
                         .into(),
                 });
@@ -441,9 +449,14 @@ fn finding(
         who: if named || h.mods.is_empty() {
             Default::default()
         } else {
-            h.mods.join(" · ").into()
+            h.mods
+                .iter()
+                .map(|m| s.mod_name(m))
+                .collect::<Vec<_>>()
+                .join(" · ")
+                .into()
         },
-        text: text.into(),
+        text: s.named(&text).into(),
         target: h.mods.first().map_or("", String::as_str).into(),
         selected: h.mods.iter().any(|m| m == selected),
         lines: list(lines),

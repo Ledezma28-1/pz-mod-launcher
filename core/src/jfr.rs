@@ -16,7 +16,6 @@ pub struct JfrSummary {
     pub gc_pause_ms_total: f64,
     pub gc_pause_ms_max: f64,
     pub cpu_process: Vec<(f64, f64)>,
-    pub cpu_machine: Vec<(f64, f64)>,
     pub stall_count: u64,
     pub stall_game_count: u64,
     pub stall_ms_max: f64,
@@ -101,7 +100,6 @@ struct Values {
     event_thread: Option<EventThread>,
     jvm_user: Option<f64>,
     jvm_system: Option<f64>,
-    machine_total: Option<f64>,
 }
 
 #[derive(Default, Deserialize)]
@@ -157,7 +155,6 @@ pub fn summarize_json(text: &str) -> CoreResult<JfrSummary> {
                 let f = |x: Option<f64>| x.unwrap_or(0.0);
                 let process = f(values.jvm_user) + f(values.jvm_system);
                 s.cpu_process.push((at(values), process));
-                s.cpu_machine.push((at(values), f(values.machine_total)));
             }
             _ => {}
         }

@@ -354,13 +354,31 @@ pub fn anonymize(text: &str, user: Option<&str>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < text.len() {
-        let name_at = (b[i].is_ascii_alphabetic() && b.get(i + 1) == Some(&b':'))
-            .then(|| i + 2 + seps(i + 2))
-            .filter(|&u| u > i + 2 && lower[u..].starts_with("users"))
-            .map(|u| u + 5 + seps(u + 5))
+        let drive = b[i].is_ascii_alphabetic() && b.get(i + 1) == Some(&b':');
+        let starts = drive
+            || i == 0
+            || !(b[i - 1].is_ascii_alphanumeric() || b"._-/\\)".contains(&b[i - 1]));
+        let from = if drive { i + 2 } else { i };
+        let root = from + seps(from);
+        let name_at = (starts && root > from)
+            .then(|| {
+                let word = if drive && lower[root..].starts_with("users") {
+                    5
+                } else if lower[root..].starts_with("home") {
+                    4
+                } else if lower[root..].starts_with("var/home")
+                    || lower[root..].starts_with("var\\home")
+                {
+                    8
+                } else {
+                    return None;
+                };
+                Some(root + word + seps(root + word))
+            })
+            .flatten()
             .filter(|&n| b[n - 1] == b'\\' || b[n - 1] == b'/');
         if let Some(name_start) = name_at {
-            let ends_name = |c: char| c == '\\' || c == '/' || c == '"' || c == '\'';
+            let ends_name = |c: char| "\\/\"'):,".contains(c);
             let name_end = match &user {
                 Some(u)
                     if lower[name_start..].starts_with(u.as_str())

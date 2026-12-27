@@ -88,10 +88,10 @@ export component Line inherits Rectangle {
 }
 
 export component Ring inherits Rectangle {
-    in property <length> out: 3px; in property <length> radius: 4px + out;
+    in property <length> out: 3px; in property <length> radius: 4px + out; in property <color> tone: Theme.c.accent;
     Rectangle {
         x: -root.out; y: -root.out; width: root.width + 2 * root.out; height: root.height + 2 * root.out;
-        border-width: 2px; border-color: Theme.c.accent; border-radius: root.radius;
+        border-width: 2px; border-color: root.tone; border-radius: root.radius;
     }
 }
 
@@ -163,7 +163,7 @@ export component Btn inherits Press {
         if root.after.width > 0 : Mid { Icon { source: root.after; tint: root.ink; size: root.after-size; } }
         if root.mono != "" : Mid { Ink { text: root.mono; size: 11.5px; weight: root.weight; mono: true; tone: root.ink; } }
     }
-    if root.ring : Ring { }
+    if root.ring : Ring { tone: root.frame ? Theme.c.shell_accent : Theme.c.accent; }
 }
 
 export component Link inherits Press {
@@ -187,16 +187,13 @@ export component Under inherits Press {
 
 export component SideBar inherits Rectangle {
     in property <length> content; in-out property <length> left;
-    property <length> room: self.width - 24px; property <length> thumb: max(18px, room * (self.width / max(content, 1px))); property <length> far: max(content - self.width, 1px);
-    property <color> mark: Theme.dark ? #9f9f9f : #8b8b8b;
-    height: 10px; background: Theme.dark ? #2c2c2c : #fcfcfc;
+    property <length> room: self.width; property <length> thumb: max(18px, room * (self.width / max(content, 1px))); property <length> far: max(content - self.width, 1px);
+    height: 10px;
     function to(at: length) { root.left = max(-root.far, min(0px, at)); }
-    Path { x: 2px; y: 2px; width: 6px; height: 6px; viewbox-width: 6; viewbox-height: 6; fill: root.mark; commands: "M 0.6 3 L 4.6 0.1 L 5.3 0.4 L 5.3 5.6 L 4.6 5.9 Z"; }
-    Path { x: root.width - 8px; y: 2px; width: 6px; height: 6px; viewbox-width: 6; viewbox-height: 6; fill: root.mark; commands: "M 5.4 3 L 1.4 0.1 L 0.7 0.4 L 0.7 5.6 L 1.4 5.9 Z"; }
-    bar := Rectangle { x: 12px + (root.room - root.thumb) * (-root.left / root.far); y: 2px; width: root.thumb; height: 6px; border-radius: 3px; background: root.mark; }
-    TouchArea { property <length> from;
-        pointer-event(e) => { if (e.kind == PointerEventKind.down) { if (self.mouse-x < 12px) { to(root.left + 40px); } else if (self.mouse-x > root.width - 12px) { to(root.left - 40px); } else if (self.mouse-x < bar.x || self.mouse-x > bar.x + bar.width) { to(root.left + (self.mouse-x < bar.x ? 0.875 : -0.875) * root.width); } self.from = root.left; } }
-        moved => { if (self.pressed && self.pressed-x >= 12px && self.pressed-x <= root.width - 12px) { to(self.from - (self.mouse-x - self.pressed-x) * (root.far / (root.room - root.thumb))); } } }
+    bar := Rectangle { x: (root.room - root.thumb) * (-root.left / root.far); y: 2px; width: root.thumb; height: 6px; border-radius: 3px; background: ta.has-hover || ta.pressed ? Theme.c.ink_3 : Theme.c.line_strong; }
+    ta := TouchArea { property <length> from;
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { if (self.mouse-x < bar.x || self.mouse-x > bar.x + bar.width) { to(root.left + (self.mouse-x < bar.x ? 0.875 : -0.875) * root.width); } self.from = root.left; } }
+        moved => { if (self.pressed) { to(self.from - (self.mouse-x - self.pressed-x) * (root.far / (root.room - root.thumb))); } } }
 }
 
 export component Box inherits Rectangle {
@@ -461,7 +458,7 @@ component Words inherits FlexboxLayout {
     in property <Rich> rich; in property <color> tone; in property <color> dim; in property <length> size; in property <length> gap; in property <length> base; in property <length> lh;
     cross-axis-alignment: start; cross-axis-line-alignment: start;
     for w in root.rich.words : Rectangle {
-        property <bool> mono: w.style == 2 || w.style == 4 || w.style == 6; property <length> lead: w.style == 6 ? 6px : 0px;
+        property <bool> mono: w.style == 2 || w.style == 6; property <length> lead: w.style == 6 ? 6px : 0px;
         property <length> most: root.width - root.gap; property <bool> long: lead + t.natural > most + 0.1px;
         width: long ? most : lead + t.natural + (w.space == 1 ? root.gap : w.space == 2 ? 6.74px : 0px); height: w.style == 6 ? root.lh : t.y + t.height;
         t := Ink { free: true; x: lead; y: mono ? root.base - self.base : 0px;

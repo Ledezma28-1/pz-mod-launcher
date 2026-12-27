@@ -45,6 +45,26 @@ pub fn relative(base: &Path, path: &Path) -> Option<String> {
     )
 }
 
+pub fn inside(root: &Path, base: &Path, rel: &str) -> Option<PathBuf> {
+    if rel.contains(':') {
+        return None;
+    }
+    let mut out = base.to_path_buf();
+    for part in rel.split(['/', '\\']) {
+        match part.trim() {
+            "" | "." => {}
+            ".." => {
+                out.pop();
+                if !out.starts_with(root) {
+                    return None;
+                }
+            }
+            _ => out.push(part),
+        }
+    }
+    Some(out)
+}
+
 pub fn on_disk(base: &Path, rel: &str) -> PathBuf {
     let plain = base.join(rel);
     if cfg!(windows) || plain.exists() {

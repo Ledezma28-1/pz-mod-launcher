@@ -4,7 +4,7 @@ import { Profile } from "profile.slint";
 
 export struct ProfileDraft { name: string, xmx: string, extra: string, zb: int, policy: int, meter: int, memory: bool, probe: bool }
 export global ProfileForm {
-    in-out property <ProfileDraft> draft; in property <[string]> meters; in property <bool> java-meter; in property <bool> saved; in property <string> delete-ask; in-out property <length> top;
+    in-out property <ProfileDraft> draft; in property <ProfileDraft> stored; in property <[string]> meters; in property <bool> java-meter; in property <bool> saved; in property <string> delete-ask; in-out property <length> top;
     callback save(); callback pick-meter(int); callback duplicate(); callback delete();
 }
 
@@ -39,6 +39,7 @@ export component ProfileSettingsTab inherits Rectangle {
             VerticalLayout { padding-top: 6px; Rectangle { height: 28px;
                 save := Btn { x: 0; width: self.preferred-width; primary: true; text: Tr.t("settings.save"); enabled: !Profile.taken; clicked => { ProfileForm.save(); } }
                 if ProfileForm.saved : T { x: save.width + 10px; y: (28px - self.height) / 2; width: self.natural; text: Tr.t("settings.saved"); size: 12.5px; tone: Theme.c.ok; }
+                if !ProfileForm.saved && ProfileForm.draft != ProfileForm.stored : T { x: save.width + 10px; y: (28px - self.height) / 2; width: self.natural; text: Tr.t("settings.unsaved"); size: 12.5px; tone: Theme.c.ink_2; }
                 Btn { x: root.w - question.width - 10px - self.width; width: self.preferred-width; subtle: true; text: Tr.t("profile.duplicate"); clicked => { ProfileForm.duplicate(); } }
                 question := Ask { x: root.w - self.width; width: gone.preferred-width; height: 28px; text: ProfileForm.delete-ask; yes: Tr.t("profile.delete"); accepted => { ProfileForm.delete(); }
                     gone := Btn { width: self.preferred-width; subtle: true; danger: true; text: Tr.t("profile.delete"); clicked => { question.ask(); } } } } } } }

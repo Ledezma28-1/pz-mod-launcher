@@ -90,7 +90,7 @@ component Blocks inherits Notice {
         Icon { x: 10px; y: (root.top - 15px) / 2; size: 15px; source: @image-url("icons/chevron-right-2.svg"); tint: Theme.c.danger; turn: 90deg * root.shown; }
         Icon { x: 32px; y: (root.top - 15px) / 2; size: 15px; source: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; }
         title := Ink { x: 54px; y: 7px; width: self.natural; text: Notices.blocks-title + (root.open ? "" : ":"); weight: 600; tone: Theme.c.danger; }
-        if !root.open : T { x: 54px + title.natural + 7px; y: (root.top - self.height) / 2; width: min(self.natural, parent.width - self.x - 10px); text: Notices.names; size: 11.5px; mono: true; }
+        if !root.open : T { x: 54px + title.natural + 7px; y: (root.top - self.height) / 2; width: min(self.natural, parent.width - self.x - 10px); text: Notices.names; size: 12.5px; }
         if head.hover && !root.open : Hint { tip: Notices.names; clicked => { Notices.toggle-blocks(); } }
         if head.ring : Ring { } }
     see := Press { x: root.width - Theme.hair - 10px - self.width; y: Theme.hair + (root.top - 22.125px) / 2; width: all.natural; height: 22.125px; name: all.text; clicked => { Profile.tab = Tab.conflicts; }

@@ -14,7 +14,7 @@ export global Details {
     in property <[Fact]> facts; in property <bool> java; in property <[Fact]> java-facts; in property <bool> workshop; in property <string> uninstall-ask;
     in property <string> try-ask; in property <bool> try-blocked; in-out property <int> tries;
     callback toggle(); callback pin(); callback show-patches(); callback open-folder(); callback open-steam(); callback remove(); callback uninstall(); callback ask-try(); callback try-without();
-    in property <int> mods-java; in property <int> mods-map; in property <int> mods-vehicle; in property <int> mods-local; in property <int> mods-missing; in property <string> zb; in property <string> infos-text; in property <string> blocks-word; in property <string> warnings-word;
+    in property <int> mods-java; in property <int> mods-map; in property <int> mods-vehicle; in property <int> mods-local; in property <int> mods-missing; in property <string> zb; in property <string> infos-text;
     in-out property <length> room;
     callback resized();
     in property <int> last; in property <string> last-text; in property <string> last-when;
@@ -112,15 +112,6 @@ component Mod inherits VerticalLayout {
 }
 
 
-component Figure inherits Press {
-    in property <string> n; in property <string> what; in property <image> icon; in property <color> tint;
-    name: n + " " + what; width: max(number.natural, 20px + word.natural); height: 26.4px + 2px + 18.125px; horizontal-stretch: 0; clicked => { Profile.tab = Tab.conflicts; }
-    number := Ink { free: true; x: 0; y: 0; width: self.natural; text: root.n; num: true; size: 24px; weight: 600; lh: 26.4px; tone: root.tint; }
-    Icon { x: 0; y: 28.4px + 2.06px; source: root.icon; tint: root.tint; } word := Ink { free: true; x: 20px; y: 28.4px; width: self.natural; text: root.what; size: 12.5px; tone: Theme.c.ink_2; }
-    if root.hover : Rectangle { x: 20px; y: word.y + word.base + 2px; width: word.natural; height: 1px; background: Theme.c.ink_2; }
-    if root.ring : Ring { }
-}
-
 component Amount inherits HorizontalLayout {
     in property <string> what; in property <string> n; in property <bool> mono; in property <bool> bad;
     height: 18.125px; T { horizontal-stretch: 1; text: root.what; size: 12.5px; tone: Theme.c.ink_3; } T { text: root.n; num: !root.mono; mono: root.mono; size: root.mono ? 11.5px : 12.5px; tone: root.bad ? Theme.c.danger : Theme.c.ink; }
@@ -134,12 +125,9 @@ component Glance inherits VerticalLayout {
 
 component Summary inherits VerticalLayout {
     alignment: start;
-    Glance { title: Tr.t("profile.tab.conflicts");
+    if Profile.infos > 0 || Profile.blocks + Profile.warnings == 0 : Glance { title: Tr.t("profile.tab.conflicts");
         if Profile.blocks + Profile.warnings + Profile.infos == 0 : Left { spacing: 6px; Mid { Icon { source: @image-url("icons/check-2.svg"); tint: Theme.c.ok; } } T { text: Tr.t("summary.clean"); size: 12.5px; tone: Theme.c.ok; } }
-        if Profile.blocks + Profile.warnings > 0 : Left { spacing: 28px;
-            if Profile.blocks > 0 : Figure { n: Profile.blocks; what: Details.blocks-word; icon: @image-url("icons/circle-x-2.svg"); tint: Theme.c.danger; }
-            if Profile.warnings > 0 : Figure { n: Profile.warnings; what: Details.warnings-word; icon: @image-url("icons/triangle-alert-2.svg"); tint: Theme.c.warn; } }
-        if Profile.infos > 0 : VerticalLayout { padding-top: 6px; Left { Link { pad: 2px; lined: true; icon: @image-url("icons/info-2.svg"); text: Details.infos-text; tone: Theme.c.accent; clicked => { Profile.tab = Tab.conflicts; } } } } }
+        if Profile.infos > 0 : VerticalLayout { Left { Link { pad: 2px; lined: true; icon: @image-url("icons/info-2.svg"); text: Details.infos-text; tone: Theme.c.accent; clicked => { Profile.tab = Tab.conflicts; } } } } }
     Glance { title: Tr.t("summary.mods");
         VerticalLayout { spacing: 4px;
             Amount { what: Tr.t("summary.java"); n: Details.mods-java; } Amount { what: Tr.t("summary.maps"); n: Details.mods-map; } Amount { what: Tr.t("summary.vehicles"); n: Details.mods-vehicle; } Amount { what: Tr.t("summary.local"); n: Details.mods-local; }

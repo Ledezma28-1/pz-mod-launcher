@@ -19,12 +19,11 @@ pub const PLAIN: i32 = 0;
 pub const STRONG: i32 = 1;
 pub const MONO: i32 = 2;
 pub const DIM: i32 = 3;
-pub const MONO_SOFT: i32 = 4;
 
 pub fn flow(parts: &[(&str, i32)]) -> Rich {
     let mut words: Vec<Word> = Vec::new();
     for (text, style) in parts {
-        let mono = matches!(*style, MONO | MONO_SOFT | 6);
+        let mono = matches!(*style, MONO | 6);
         let from = words.len();
         words.extend(text.split_whitespace().map(|w| Word {
             text: w.into(),
@@ -237,7 +236,11 @@ fn blocks(s: &State, v: &ProfileView) {
         .collect();
     let lines = groups::clusters(&blocking);
     ui.set_blocks_title(s.count("profile.block", v.counts.blocks).into());
-    ui.set_names(groups::names(&lines).join(", ").into());
+    let names: Vec<_> = groups::names(&lines)
+        .iter()
+        .map(|m| s.mod_name(m).into_owned())
+        .collect();
+    ui.set_names(names.join(", ").into());
     let l = s.language();
     let mut fixes = Vec::new();
     let rows = lines.iter().map(|c| {
@@ -258,12 +261,15 @@ fn block_line(s: &State, c: &Cluster, l: &str) -> (BlockLine, LineFix) {
         let names = c
             .entries
             .iter()
-            .map(|x| x.mod_id.as_str())
+            .map(|x| s.mod_name(&x.mod_id))
             .collect::<Vec<_>>()
             .join(" · ");
         let many = c.disable.len() > 1;
         let row = BlockLine {
-            words: flow(&[(&words::cluster_title(c, l), STRONG), (&names, MONO_SOFT)]),
+            words: flow(&[
+                (&s.named(&words::cluster_title(c, l)), STRONG),
+                (&names, DIM),
+            ]),
             to_conflicts: true,
             fix: if many {
                 s.count("conflict.disable_n", c.disable.len()).into()
@@ -285,16 +291,19 @@ fn block_line(s: &State, c: &Cluster, l: &str) -> (BlockLine, LineFix) {
     let all = |f: fn(&pzmm_core::conflicts::Finding, &str) -> String, by: &str| {
         e.findings
             .iter()
-            .map(|h| f(h, l))
+            .map(|h| s.named(&f(h, l)))
             .collect::<Vec<_>>()
             .join(by)
     };
     let words = if !c.key.is_empty() {
-        flow(&[(&e.mod_id, MONO), (&all(words::why, " · "), PLAIN)])
+        flow(&[
+            (&s.mod_name(&e.mod_id), STRONG),
+            (&all(words::why, " · "), PLAIN),
+        ])
     } else if matches!(h.kind, Kind::Incompatible { .. }) && h.mods.len() > 2 {
         flow(&[(&s.count("conflict.incompat_many", h.mods.len()), PLAIN)])
     } else {
-        flow(&[(&words::finding(h, l), PLAIN)])
+        flow(&[(&s.named(&words::finding(h, l)), PLAIN)])
     };
     let choosing = e.fixes.len() > 2 && e.fixes.iter().all(|f| matches!(f, Fix::Keep(..)));
     let fix = e.fixes.first().filter(|_| !choosing).cloned();
@@ -304,12 +313,13 @@ fn block_line(s: &State, c: &Cluster, l: &str) -> (BlockLine, LineFix) {
         select: h.mods.first().map_or("", String::as_str).into(),
         fix: fix
             .as_ref()
-            .map(|f| words::fix(f, l))
+            .map(|f| s.named(&words::fix(f, l)))
             .unwrap_or_default()
             .into(),
         fix_tip: fix
             .as_ref()
             .and_then(|f| words::fix_help(f, l))
+            .map(|t| s.named(&t))
             .unwrap_or_default()
             .into(),
         to_conflicts: false,

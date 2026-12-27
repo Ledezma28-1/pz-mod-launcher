@@ -404,6 +404,12 @@ pub fn lua(f: &LuaFn, wins: Option<&str>, l: &str) -> String {
 pub fn finding(h: &Finding, l: &str) -> String {
     let en = l == "en";
     let m = h.mods.join(", ");
+    let ms = h
+        .mods
+        .iter()
+        .map(|m| quoted(m, en))
+        .collect::<Vec<_>>()
+        .join(", ");
     match &h.kind {
         Kind::MissingDependency {
             requires: r,
@@ -465,8 +471,8 @@ pub fn finding(h: &Finding, l: &str) -> String {
             };
             say!(
                 en,
-                "Load order cycle between {m}{why}",
-                "Ciclo de orden entre {m}{why}"
+                "Load order cycle between {ms}{why}",
+                "Ciclo de orden entre {ms}{why}"
             )
         }
         Kind::DuplicatedId {
@@ -529,8 +535,8 @@ pub fn finding(h: &Finding, l: &str) -> String {
             let n = h.mods.len();
             say!(
                 en,
-                "{n} mods that must not go together: {m}. The game loads them all anyway; choose which one to keep.",
-                "{n} mods que no deben ir juntos: {m}. El juego los carga todos igualmente; elige con cuál quedarte."
+                "{n} mods that must not go together: {ms}. The game loads them all anyway; choose which one to keep.",
+                "{n} mods que no deben ir juntos: {ms}. El juego los carga todos igualmente; elige con cuál quedarte."
             )
         }
         Kind::Incompatible { declared } => {
@@ -574,7 +580,7 @@ pub fn finding(h: &Finding, l: &str) -> String {
             "“{m}” has no folder for game {game}.",
             "«{m}» no tiene carpeta para el juego {game}."
         ),
-        Kind::OverriddenFiles { pairs } => overridden(h, pairs, &m, en),
+        Kind::OverriddenFiles { pairs } => overridden(h, pairs, &ms, en),
         Kind::OverridesGame {
             total, behavior, ..
         } => {
@@ -599,8 +605,8 @@ pub fn finding(h: &Finding, l: &str) -> String {
         }
         Kind::TiledefRepeated { num } => say!(
             en,
-            "{m} use the same tiledef number {num}.",
-            "{m} usan el mismo número de tiledef {num}."
+            "{ms} use the same tiledef number {num}.",
+            "{ms} usan el mismo número de tiledef {num}."
         ),
         Kind::JavaLinkBroken { total, game, .. } => {
             let n = if en {
@@ -615,7 +621,7 @@ pub fn finding(h: &Finding, l: &str) -> String {
             )
         }
         Kind::LuaGlobalReplaced { .. } => lua_replaced(h, en),
-        Kind::ScriptRedefined { .. } => script_redefined(h, &m, en),
+        Kind::ScriptRedefined { .. } => script_redefined(h, &ms, en),
         Kind::MapCellsShared {
             maps: (a, b),
             cells,
@@ -695,8 +701,8 @@ pub fn finding(h: &Finding, l: &str) -> String {
         ),
         Kind::ZbRepeatedPackage { pkg, load } => say!(
             en,
-            "{m} use the Java package {pkg}. ZombieBuddy only loads “{load}”.",
-            "{m} usan el paquete Java {pkg}. ZombieBuddy solo carga «{load}»."
+            "{ms} use the Java package {pkg}. ZombieBuddy only loads “{load}”.",
+            "{ms} usan el paquete Java {pkg}. ZombieBuddy solo carga «{load}»."
         ),
         Kind::ZbIncompatibleGame { zb, game, .. } => say!(
             en,
@@ -729,16 +735,16 @@ pub fn finding(h: &Finding, l: &str) -> String {
             let x = methods.join(", ");
             say!(
                 en,
-                "{m} patch the same game methods ({x}). They usually chain; if the game crashes there, they are the first suspects.",
-                "{m} parchean los mismos métodos del juego ({x}). Suelen encadenarse; si el juego falla ahí, son los primeros sospechosos."
+                "{ms} patch the same game methods ({x}). They usually chain; if the game crashes there, they are the first suspects.",
+                "{ms} parchean los mismos métodos del juego ({x}). Suelen encadenarse; si el juego falla ahí, son los primeros sospechosos."
             )
         }
         Kind::JavaPatchOverlap { replaced, .. } => {
             let x = replaced.join(", ");
             say!(
                 en,
-                "{m} both replace the same game method ({x}). ZombieBuddy allows one replacement per method, so one of them won’t work.",
-                "{m} sustituyen el mismo método del juego ({x}). ZombieBuddy solo admite una sustitución por método: uno de los dos no funcionará."
+                "{ms} both replace the same game method ({x}). ZombieBuddy allows one replacement per method, so one of them won’t work.",
+                "{ms} sustituyen el mismo método del juego ({x}). ZombieBuddy solo admite una sustitución por método: uno de los dos no funcionará."
             )
         }
         Kind::SectionOrder { needs, .. } => {
@@ -784,7 +790,7 @@ pub fn finding(h: &Finding, l: &str) -> String {
     }
 }
 
-fn overridden(h: &Finding, pairs: &[Pair], m: &str, en: bool) -> String {
+fn overridden(h: &Finding, pairs: &[Pair], ms: &str, en: bool) -> String {
     let real: usize = pairs.iter().map(|p| p.total).sum();
     let lost: usize = pairs.iter().map(|p| p.total_lost).sum();
     if h.severity == Severity::Warning && lost > 0 {
@@ -803,15 +809,15 @@ fn overridden(h: &Finding, pairs: &[Pair], m: &str, en: bool) -> String {
         };
         return say!(
             en,
-            "{m} bring script files with the same name: the game reads only the last one, and {n} never defined. Changing the order doesn’t fix it.",
-            "{m} traen archivos de script con el mismo nombre: el juego solo lee el del último y {n} a existir. Cambiar el orden no lo arregla."
+            "{ms} bring script files with the same name: the game reads only the last one, and {n} never defined. Changing the order doesn’t fix it.",
+            "{ms} traen archivos de script con el mismo nombre: el juego solo lee el del último y {n} a existir. Cambiar el orden no lo arregla."
         );
     }
     if h.severity == Severity::Warning {
         return say!(
             en,
-            "{m} have different files in the same paths ({real}); the one that loads later wins.",
-            "{m} tienen archivos distintos en las mismas rutas ({real}); gana el que carga después."
+            "{ms} have different files in the same paths ({real}); the one that loads later wins.",
+            "{ms} tienen archivos distintos en las mismas rutas ({real}); gana el que carga después."
         );
     }
     let any = |f: &dyn Fn(&Pair) -> bool| pairs.iter().any(f);
@@ -844,8 +850,8 @@ fn overridden(h: &Finding, pairs: &[Pair], m: &str, en: bool) -> String {
     let list = reasons.join(", ");
     say!(
         en,
-        "{m} share file paths, but there’s nothing to choose ({list}).",
-        "{m} comparten rutas de archivo, pero no hay nada que elegir ({list})."
+        "{ms} share file paths, but there’s nothing to choose ({list}).",
+        "{ms} comparten rutas de archivo, pero no hay nada que elegir ({list})."
     )
 }
 
@@ -916,7 +922,7 @@ fn lua_replaced(h: &Finding, en: bool) -> String {
     }
 }
 
-fn script_redefined(h: &Finding, m: &str, en: bool) -> String {
+fn script_redefined(h: &Finding, ms: &str, en: bool) -> String {
     let Kind::ScriptRedefined {
         wins,
         objects,
@@ -945,8 +951,8 @@ fn script_redefined(h: &Finding, m: &str, en: bool) -> String {
         };
         return say!(
             en,
-            "{m} define {n}: it doesn’t matter which one wins.",
-            "{m} definen {n}: da igual cuál mande."
+            "{ms} define {n}: it doesn’t matter which one wins.",
+            "{ms} definen {n}: da igual cuál mande."
         );
     }
     let same = match (*identical, en) {
@@ -980,7 +986,7 @@ fn script_redefined(h: &Finding, m: &str, en: bool) -> String {
     };
     say!(
         en,
-        "{m} define {n} with the same name and different content ({list}). “{wins}”’s properties win because its file comes later by name; the mod order doesn’t change it.{props}{same}{why}",
-        "{m} definen {n} con el mismo nombre y distinto contenido ({list}). Mandan las propiedades de «{wins}» porque su archivo va después por nombre; el orden de mods no lo cambia.{props}{same}{why}"
+        "{ms} define {n} with the same name and different content ({list}). “{wins}”’s properties win because its file comes later by name; the mod order doesn’t change it.{props}{same}{why}",
+        "{ms} definen {n} con el mismo nombre y distinto contenido ({list}). Mandan las propiedades de «{wins}» porque su archivo va después por nombre; el orden de mods no lo cambia.{props}{same}{why}"
     )
 }

@@ -123,13 +123,14 @@ component StatusBar inherits Rectangle {
     height: max(26px, Shell.notice.error ? message.height + 9px : 0px);
     Line { x: 0; y: 0; width: root.width; }
     property <length> mid: Theme.hair + (root.height - Theme.hair) / 2;
-    console := Press { x: 8px; y: mid - 10px; width: 35px + 2 * Theme.hair + label.natural + (Log.problems > 0 ? 6px + pill.width : 0px); height: 20px; name: label.text; tip: Tr.t("console.panel_help"); accessible-checkable: true; accessible-checked: Log.panel; clicked => { Log.toggle-panel(); }
+    property <bool> panel: !(Shell.screen == Screen.profile && Profile.tab == Tab.console);
+    console := Press { visible: root.panel; tab: root.panel; enabled: root.panel; x: 8px; y: mid - 10px; width: 35px + 2 * Theme.hair + label.natural + (Log.problems > 0 ? 6px + pill.width : 0px); height: 20px; name: label.text; tip: Tr.t("console.panel_help"); accessible-checkable: true; accessible-checked: Log.panel; clicked => { Log.toggle-panel(); }
         Rectangle { border-radius: 4px; background: Log.panel ? Theme.c.surface_3 : transparent; }
         pill := Rectangle { visible: Log.problems > 0; x: 33px + Theme.hair + label.natural; y: 2.5px; width: 10px + number.natural; height: 15px; Plate { at: parent.absolute-position; w: parent.width; h: 15px; border-radius: 7.5px; background: Theme.c.danger_soft; } number := Ink { x: 5px; width: self.natural; text: Log.problems; num: true; size: 11.5px; weight: 600; lh: 15px; tone: Theme.c.danger; } }
         Icon { x: 8px + Theme.hair; y: 3.5px; source: @image-url("icons/square-terminal-1_75.svg"); size: 13px; }
         label := Ink { x: 27px + Theme.hair; y: (parent.height - self.height) / 2; width: self.natural; text: Tr.t("console.console"); size: 11.5px; weight: 500; }
         if console.ring : Ring { } }
-    copying := HorizontalLayout { x: console.x + console.width + 12px; y: mid - 10px; width: Shell.copying.text != "" ? self.preferred-width : 0px; height: 20px; spacing: 6px; visible: Shell.copying.text != "";
+    copying := HorizontalLayout { x: root.panel ? console.x + console.width + 12px : 12px; y: mid - 10px; width: Shell.copying.text != "" ? self.preferred-width : 0px; height: 20px; spacing: 6px; visible: Shell.copying.text != "";
         Mid { T { text: Shell.copying.text; size: 11.5px; tone: Theme.c.ink_2; } } Mid { Ink { text: Shell.copying.percent; num: true; size: 11.5px; tone: Theme.c.ink_2; } }
         if Shell.copying.text != "" : Small { text: Tr.t("common.cancel"); clicked => { Shell.cancel-copy(); } } }
     property <length> from: copying.x + copying.width + (Shell.copying.text != "" ? 12px : 0px);

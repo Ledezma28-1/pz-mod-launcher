@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use pzmm_app::R;
@@ -12,7 +12,7 @@ use crate::state::{self, State};
 use crate::*;
 
 pub struct Demo {
-    answers: HashMap<String, Value>,
+    answers: RwLock<HashMap<String, Value>>,
     pub now: i64,
 }
 
@@ -25,21 +25,20 @@ impl Demo {
             .remove("now")
             .and_then(|v| v.as_i64())
             .expect("the demo's time");
-        let same = |k: String| match k.split_once(' ') {
-            Some((command, args)) => {
-                format!("{command} {}", serde_json::from_str::<Value>(args).unwrap())
-            }
-            None => k,
-        };
         Demo {
-            answers: all.into_iter().map(|(k, v)| (same(k), v)).collect(),
+            answers: RwLock::new(all.into_iter().map(|(k, v)| (same(&k), v)).collect()),
             now,
         }
     }
 
     pub fn answer<T: DeserializeOwned>(&self, command: &str, args: Value) -> R<T> {
         let key = format!("{command} {args}");
-        match self.answers.get(&key) {
+        let known = self.answers.read().unwrap().get(&key).cloned();
+        if let Some(then) = known.as_ref().and_then(|v| v["then"].as_object()) {
+            let then = then.iter().map(|(k, v)| (same(k), v.clone()));
+            self.answers.write().unwrap().extend(then);
+        }
+        match known {
             Some(v) if v.get("never").is_some() => loop {
                 std::thread::park();
             },
@@ -47,14 +46,28 @@ impl Demo {
                 Some(e) => Err(e.as_str().unwrap_or_default().into()),
                 None => serde_json::from_value(v["ok"].clone()).map_err(|e| format!("{key}: {e}")),
             },
-            None if self.answers.contains_key(command) => {
-                serde_json::from_value(self.answers[command].clone())
-                    .map_err(|e| format!("{command}: {e}"))
-            }
-            None => serde_json::from_value(Value::Null)
-                .map_err(|_| format!("la demo no hace esto ({command})")),
+            None => match self.answers.read().unwrap().get(command) {
+                Some(v) => serde_json::from_value(v.clone()).map_err(|e| format!("{command}: {e}")),
+                None => serde_json::from_value(Value::Null)
+                    .map_err(|_| format!("la demo no hace esto ({command})")),
+            },
         }
     }
+}
+
+fn same(key: &str) -> String {
+    match key.split_once(' ') {
+        Some((command, args)) => {
+            format!("{command} {}", serde_json::from_str::<Value>(args).unwrap())
+        }
+        None => key.into(),
+    }
+}
+
+pub fn map_picture(path: &str) -> Option<Vec<u8>> {
+    let (_, tile) = pzmm_app::maps_view::tile_request(path)?;
+    let (level, x, y) = tile?;
+    pzmm_core::maps::read_tile(arg("--gamemap")?.as_ref(), level, x, y)
 }
 
 pub fn arg(name: &str) -> Option<String> {

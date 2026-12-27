@@ -23,7 +23,7 @@ component Count inherits Press {
     Icon { x: 0; y: (root.height - 14px) / 2; source: root.icon; tint: root.tone; }
     label := Ink { x: 19px; y: 0; width: self.natural; text: root.text; num: true; size: 12.5px; weight: 500; tone: root.tone; }
     if root.hover : Rectangle { x: 19px; y: label.base + 3px; width: label.natural; height: 1px; background: root.tone; }
-    if root.ring : Ring { }
+    if root.ring : Ring { tone: Theme.c.shell_accent; }
 }
 
 component TabButton inherits Rectangle {
@@ -39,7 +39,7 @@ component TabButton inherits Rectangle {
         number := Ink { x: 6px; width: self.natural; text: root.badge; num: true; size: 11.5px; weight: 500; lh: 17px; tone: root.red ? Theme.c.shell_danger : Theme.c.shell_ink_2; } }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.picked(); }
         changed has-hover => { if (root.tip != "") { if (self.has-hover) { Tips.over(root.tip, root.absolute-position.x + self.mouse-x, root.absolute-position.y + self.mouse-y); } else { Tips.out(root.tip); } } } }
-    if root.ring : Ring { radius: 0px; }
+    if root.ring : Ring { radius: 0px; tone: Theme.c.shell_accent; }
 }
 
 component Tabs inherits Rectangle {
@@ -103,7 +103,7 @@ export component Header inherits Rectangle {
     actions := HorizontalLayout { x: root.width - 16px - self.width; y: 12px; width: self.preferred-width; height: Profile.run == Run.idle ? 40px : 32px; spacing: 8px;
         if Profile.narrow && Profile.has-panel : Mid { Btn { frame: true; icon: @image-url("icons/panel-right-1_75.svg"); icon-size: 15px; text: Tr.t("detail.title"); clicked => { Profile.show-detail = !Profile.show-detail; } } }
         Mid { Btn { frame: true; icon: @image-url("icons/arrow-up-down-1_75.svg"); icon-size: 15px; text: Tr.t("profile.sort"); enabled: !Profile.taken && Profile.rows > 0; clicked => { Profile.sort(); } } }
-        if Profile.run == Run.idle : Btn { primary: true; height: 40px; pad: 20px; size: 15px; weight: 600; icon: @image-url("icons/play-2.svg"); icon-size: 16px; text: Tr.t("profile.play"); clicked => { Profile.play(); } }
+        if Profile.run == Run.idle : Btn { primary: true; frame: true; height: 40px; pad: 20px; size: 15px; weight: 600; icon: @image-url("icons/play-2.svg"); icon-size: 16px; text: Tr.t("profile.play"); clicked => { Profile.play(); } }
         if Profile.run != Run.idle : Running { }
         if Profile.run == Run.copying : Mid { Btn { frame: true; text: Tr.t("common.cancel"); clicked => { Profile.cancel-trial(); } } }
         if Profile.run == Run.starting || Profile.run == Run.playing : Mid { Stop { } } }

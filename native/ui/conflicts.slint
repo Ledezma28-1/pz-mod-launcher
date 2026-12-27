@@ -79,7 +79,7 @@ component KeepRow inherits Rectangle {
     in property <Keep> k; in property <bool> lit;
     height: 30px;
     ta := TouchArea {
-        name := T { x: 0; y: (30px - self.height) / 2; width: self.natural; text: root.k.name; size: 12.5px; mono: true; }
+        name := T { x: 0; y: (30px - self.height) / 2; width: self.natural; text: root.k.name; size: 12.5px; weight: 500; }
         if root.k.declares != "" : T { x: name.natural + 10px; y: (30px - self.height) / 2; width: root.width - self.x - (keep.visible ? keep.width + 10px : 0px); text: root.k.declares; size: 12.5px; tone: Theme.c.ink_3; }
         keep := Btn { visible: root.k.act >= 0 && (ta.has-hover || root.lit || self.ring); x: root.width - self.width; y: 3px; width: self.preferred-width; height: 24px; text: Tr.t("conflict.keep_this"); tip: root.k.tip; enabled: !Profile.taken; clicked => { Conflicts.act(root.k.act); } } }
 }
@@ -117,7 +117,7 @@ component Row inherits Rectangle {
             accessible-expandable: root.r.kind == 2; accessible-expanded: root.r.open;
             changed focused => { root.inside += self.focused ? 1 : -1; }
             clicked => { if (root.r.kind == 2) { Conflicts.unfold(root.r.target); } else { Conflicts.choose(root.r.target); } }
-            name := Ink { visible: root.r.kind == 1; x: 0; y: why.base - self.base; width: root.r.kind == 1 ? min(self.natural, line.width) : 0px; text: root.r.name; size: 12.5px; mono: true; }
+            name := Ink { visible: root.r.kind == 1; x: 0; y: why.base - self.base; width: root.r.kind == 1 ? min(self.natural, line.width) : 0px; text: root.r.name; size: 12.5px; weight: 500; }
             why := Ink { visible: root.r.kind == 1; x: root.r.kind == 1 ? name.natural + 10px : 0px; y: 0; width: max(10px, line.width - self.x); text: root.r.kind == 1 ? root.r.text : ""; wrap: true; under: line.hover; tone: Theme.c.ink_2; }
             if root.r.kind == 2 : Icon { x: 0; y: (18.85px - 14px) / 2; source: @image-url("icons/chevron-right-2.svg"); tint: Theme.c.ink_3; turn: root.r.open ? 90deg : 0deg; animate turn { duration: Theme.dur; easing: cubic-bezier(0.16, 1, 0.3, 1); } }
             title := Ink { visible: root.r.kind == 2; x: 24px; y: 0; width: self.natural; text: root.r.title; weight: 600; }

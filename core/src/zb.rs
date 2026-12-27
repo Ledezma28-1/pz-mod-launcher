@@ -45,12 +45,12 @@ pub fn in_range(zb: &str, min: Option<&str>, max: Option<&str>) -> bool {
     if zb.is_empty() || zb == "unknown" {
         return true;
     }
-    let empty = |s: &&str| !s.trim().is_empty();
+    let given = |s: &&str| !s.trim().is_empty();
     !(min
-        .filter(empty)
+        .filter(given)
         .is_some_and(|m| compare(zb, m) == Ordering::Less)
         || max
-            .filter(empty)
+            .filter(given)
             .is_some_and(|m| compare(zb, m) == Ordering::Greater))
 }
 
@@ -102,16 +102,19 @@ pub fn pick_jar(info: &ModInfo, zb_version: &str) -> Option<JarChoice> {
 
 pub fn jar_path(m: &ScannedMod, jar: &str) -> Option<PathBuf> {
     let base = m.path_info.as_ref()?.parent()?.to_path_buf();
-    let mut candidates = vec![base.join(jar)];
+    let mut candidates = vec![base];
     if let Layout::B42 {
         folder_version: Some(v),
         ..
     } = &m.layout
     {
-        candidates.push(m.folder.join(v).join(jar));
-        candidates.push(m.folder.join("common").join(jar));
+        candidates.push(m.folder.join(v));
+        candidates.push(m.folder.join("common"));
     }
-    candidates.into_iter().find(|p| p.is_file())
+    candidates
+        .iter()
+        .filter_map(|base| crate::paths::inside(&m.folder, base, jar))
+        .find(|p| p.is_file())
 }
 
 pub fn jar_version(jar: &Path) -> Option<String> {

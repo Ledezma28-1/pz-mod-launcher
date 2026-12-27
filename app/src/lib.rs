@@ -1048,12 +1048,19 @@ pub fn profile_settings(id: String, settings: ProfileSettings) -> R<()> {
         if !xmx.is_empty() && !profiles::is_valid_xmx(xmx) {
             return Err("memoria no válida: usa un tamaño como 8g o 3072m".into());
         }
-        p.launch.xmx = xmx.to_string();
-        p.launch.game_extra = settings
+        let extra: Vec<String> = settings
             .game_extra
             .split_whitespace()
             .map(str::to_string)
             .collect();
+        if let Some(a) = extra
+            .iter()
+            .find(|a| pzmm_core::launch::is_dangerous_arg(a))
+        {
+            return Err(format!("opción de arranque no permitida: {a}"));
+        }
+        p.launch.xmx = xmx.to_string();
+        p.launch.game_extra = extra;
         p.zombiebuddy.policy = settings.policy;
         p.zombiebuddy.usage = settings.use_zb;
         p.launch.probe = settings.probe;
@@ -2130,7 +2137,7 @@ fn meter_unavailable(u: &pzmm_core::meter::Unavailable) -> String {
             format!("el medidor elegido no es para el ZombieBuddy instalado ({installed})")
         }
         Unavailable::PolicyDenyNew => {
-            "con la política deny-new ZombieBuddy rechaza el medidor sin firmar".into()
+            "con «Cargar solo los ya aprobados», ZombieBuddy rechaza el medidor sin firmar".into()
         }
     }
 }

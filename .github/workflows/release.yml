@@ -53,6 +53,8 @@ jobs:
         run: |
           $exe = Get-ChildItem native/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          # GitHub puts dots for the spaces of a file's name
+          $published = $exe.Name -replace ' ', '.'
           "EXE=$($exe.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           "SIG=$($exe.FullName).sig" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           # the notes of this version in English and Spanish, written by hand (release-notes/X.Y.Z.md)
@@ -76,7 +78,7 @@ jobs:
 
           Built by GitHub Actions from the tagged commit ($env:GITHUB_SHA).
 
-          SHA-256 of ``$($exe.Name)``:
+          SHA-256 of ``$published``:
 
           ``````
           $hash
@@ -85,7 +87,7 @@ jobs:
           Check that this file was built here from this repository:
 
           ``````
-          gh attestation verify "$($exe.Name)" --repo $env:GITHUB_REPOSITORY
+          gh attestation verify "$published" --repo $env:GITHUB_REPOSITORY
           ``````
           "@ | Out-File notes.md -Encoding utf8
 
@@ -188,8 +190,9 @@ jobs:
             echo 'SHA-256:'
             echo
             echo '```'
-            (cd "$(dirname "$APPIMAGE")" && sha256sum "$(basename "$APPIMAGE")")
-            (cd "$(dirname "$DEB")" && sha256sum "$(basename "$DEB")")
+            # GitHub puts dots for the spaces of a file's name
+            (cd "$(dirname "$APPIMAGE")" && sha256sum "$(basename "$APPIMAGE")" | sed 's/ /./3g')
+            (cd "$(dirname "$DEB")" && sha256sum "$(basename "$DEB")" | sed 's/ /./3g')
             echo '```'
           } > notes-linux.md
           gh release edit "$TAG" --notes-file notes-linux.md

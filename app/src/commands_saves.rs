@@ -211,6 +211,11 @@ pub(crate) fn watch_saves(app: &App) {
     if let Ok(r) = root() {
         save_copies::clean_leftovers(&r);
     }
+    if let Ok(a) = store() {
+        a.list()
+            .iter()
+            .for_each(|p| pzmm_core::sandbox::clean_server_copies(&a.cache(&p.id)));
+    }
     let mut cleaned = false;
     loop {
         std::thread::sleep(WATCH);

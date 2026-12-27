@@ -5,7 +5,7 @@ import { Shell } from "shell.slint";
 
 export struct LibraryRow {
     name: string, id: string, can: bool, author: string, source: string, usual: bool, kind: string, java: bool, version: string, added: string, added-tip: string,
-    error: string, pending: bool, inside: bool, workshop: bool, chosen: bool, ask: string,
+    error: string, pending: bool, inside: string, workshop: bool, chosen: bool, ask: string,
 }
 export struct WaitingItem { id: string, title: string }
 
@@ -106,11 +106,11 @@ component Shelf inherits Rectangle {
                 changed shown => { if (shown) { Tips.over(tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(m.added-tip); } }
                 pointer-event(e) => { if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && self.has-hover && self.mouse-y >= 0px && self.mouse-y < self.height) { Keyed.on = false; root.at = k; root.part = 0; keys.focus(); if (m.can) { Library.mark(k, e.modifiers.shift); } } }
                 Box { x: 11.5px; y: (32px - Theme.hair - 14px) / 2; on: m.chosen; opacity: m.can ? 1 : 0.5; pace: 0ms; if root.ring && root.at == k && root.part == 0 : Ring { } }
-                property <length> tag-w: m.inside ? tag.natural + 10px + 2 * Theme.hair + 8px : 0px; property <length> id-w: m.id != "" ? id.natural + 8px : 0px; property <length> error-w: m.error != "" ? 17px + 8px + why.natural : 0px;
-                name := T { x: 36px; y: (tall - (m.inside ? 1px : 0px) - self.height) / 2 + (m.inside ? 0.5px : 0px); width: max(0px, min(self.natural, root.name-w - 12px - tag-w - id-w - error-w)); text: m.name; }
+                property <length> tag-w: m.inside != "" ? tag.natural + 10px + 2 * Theme.hair + 8px : 0px; property <length> id-w: m.id != "" ? id.natural + 8px : 0px; property <length> error-w: m.error != "" ? 17px + 8px + why.natural : 0px;
+                name := T { x: 36px; y: (tall - (m.inside != "" ? 1px : 0px) - self.height) / 2 + (m.inside != "" ? 0.5px : 0px); width: max(0px, min(self.natural, root.name-w - 12px - tag-w - id-w - error-w)); text: m.name; }
                 id := T { visible: m.id != ""; x: name.x + name.width + 8px; y: name.y + name.base - self.base; width: min(self.natural, max(0px, 36px + root.name-w - 12px - self.x)); text: m.id; size: 11.5px; mono: true; tone: Theme.c.ink_3; }
-                if m.inside : Rectangle { x: name.x + name.width + id-w + 8px; y: name.y + name.base - tag.base - Theme.hair; width: tag.natural + 10px + 2 * Theme.hair; height: 16px + 2 * Theme.hair; Plate { at: parent.absolute-position; w: parent.width; h: parent.height; border-width: Theme.hair; border-radius: 4px; border-color: Theme.c.line_strong; } }
-                tag := T { visible: m.inside; x: name.x + name.width + id-w + 8px + 5px + Theme.hair; y: name.y + name.base - self.base; width: self.natural; text: Tr.t("lib.in_profile"); size: 11.5px; weight: 600; lh: 16px; tone: Theme.c.ink_2; }
+                if m.inside != "" : Rectangle { x: name.x + name.width + id-w + 8px; y: name.y + name.base - tag.base - Theme.hair; width: tag.natural + 10px + 2 * Theme.hair; height: 16px + 2 * Theme.hair; Plate { at: parent.absolute-position; w: parent.width; h: parent.height; border-width: Theme.hair; border-radius: 4px; border-color: Theme.c.line_strong; } }
+                tag := T { visible: m.inside != ""; x: name.x + name.width + id-w + 8px + 5px + Theme.hair; y: name.y + name.base - self.base; width: self.natural; text: m.inside; size: 11.5px; weight: 600; lh: 16px; tone: Theme.c.ink_2; }
                 if m.error != "" : Icon { x: name.x + name.width + id-w + tag-w + 8px; y: (tall - 12px) / 2; size: 12px; source: @image-url("icons/triangle-alert-2.svg"); tint: Theme.c.warn; }
                 why := T { visible: m.error != ""; x: name.x + name.width + id-w + tag-w + 25px; y: name.y + name.base - self.base; width: min(self.natural, max(0px, 36px + root.name-w - 12px - self.x)); text: m.error; size: 11.5px; tone: Theme.c.warn; }
                 if !root.narrow : T { x: root.x-author; y: (tall - self.height) / 2; width: 160px; text: m.author; size: 12.5px; tone: Theme.c.ink_2; }

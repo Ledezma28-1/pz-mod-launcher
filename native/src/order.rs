@@ -231,7 +231,9 @@ fn mod_row(
         (
             severity(Some(sev)),
             cause,
-            worst.map(|h| words::finding(h, l)).unwrap_or_default(),
+            worst
+                .map(|h| s.named(&words::finding(h, l)))
+                .unwrap_or_default(),
         )
     } else {
         (0, String::new(), String::new())

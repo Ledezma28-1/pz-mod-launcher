@@ -426,10 +426,6 @@ impl Class {
         })
     }
 
-    pub fn this_class(&self) -> Option<String> {
-        self.class_name(u16_at(&self.bytes, self.end_constants + 2).ok()?)
-    }
-
     pub fn annotations(&self) -> CoreResult<Vec<Annotation>> {
         let b = &self.bytes;
         let attribute_length = |i: usize| -> CoreResult<usize> {
@@ -609,6 +605,8 @@ const MAX_DEPTH: u8 = 32;
 
 const MAX_ENTRY: u64 = 64 << 20;
 
+const MAX_CLASSES: usize = 256 << 20;
+
 fn read_limited(e: &mut impl Read, declared: u64, jar: &Path) -> CoreResult<Vec<u8>> {
     let mut v = Vec::with_capacity(declared.min(1 << 20) as usize);
     e.take(MAX_ENTRY + 1)
@@ -662,6 +660,7 @@ pub fn read_classes(jar: &Path, prefix: &str) -> CoreResult<Vec<(String, Vec<u8>
         source,
     })?;
     let mut out = Vec::new();
+    let mut total = 0;
     for k in 0..z.len() {
         let mut e = z.by_index(k).map_err(|source| Error::Zip {
             path: jar.to_path_buf(),
@@ -674,7 +673,16 @@ pub fn read_classes(jar: &Path, prefix: &str) -> CoreResult<Vec<(String, Vec<u8>
             continue;
         }
         let size = e.size();
-        out.push((name, read_limited(&mut e, size, jar)?));
+        let bytes = read_limited(&mut e, size, jar)?;
+        total += bytes.len();
+        if total > MAX_CLASSES {
+            return Err(Error::Class(format!(
+                "{}: sus clases pasan de {} MB",
+                jar.display(),
+                MAX_CLASSES >> 20
+            )));
+        }
+        out.push((name, bytes));
     }
     Ok(out)
 }

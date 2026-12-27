@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use pzmm_app::LibraryMod;
@@ -120,14 +120,13 @@ pub fn show(s: &Rc<State>) {
         ui.get_sort(),
     );
     let pending = ui.get_only_pending();
-    let inside: HashSet<String> = s
+    let inside: HashMap<String, bool> = s
         .view()
         .iter()
         .flat_map(|v| {
             v.rows
                 .iter()
-                .filter(|r| r.enabled)
-                .map(|r| r.key.clone())
+                .map(|r| (r.key.clone(), r.enabled))
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -227,7 +226,13 @@ pub fn show(s: &Rc<State>) {
     });
 }
 
-fn row(s: &State, m: &LibraryMod, inside: &HashSet<String>, chosen: bool, l: &str) -> LibraryRow {
+fn row(
+    s: &State,
+    m: &LibraryMod,
+    inside: &HashMap<String, bool>,
+    chosen: bool,
+    l: &str,
+) -> LibraryRow {
     LibraryRow {
         name: m.name.as_str().into(),
         id: m
@@ -262,7 +267,12 @@ fn row(s: &State, m: &LibraryMod, inside: &HashSet<String>, chosen: bool, l: &st
             .unwrap_or_default()
             .into(),
         pending: m.pending,
-        inside: inside.contains(&m.key),
+        inside: match inside.get(&m.key) {
+            Some(true) => s.t("lib.in_profile"),
+            Some(false) => s.t("lib.in_profile_off"),
+            None => String::new(),
+        }
+        .into(),
         workshop: m.workshop_id.is_some(),
         chosen,
         ask: s

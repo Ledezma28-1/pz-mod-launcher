@@ -121,11 +121,20 @@ pub fn sandbox_values(app: App, id: String, language: String, origin: String) ->
         Some(("server", n)) => {
             let n = valid(n)?;
             let srv = cache.join("Server");
-            let lua = read(srv.join(format!("{n}_SandboxVars.lua"))).unwrap_or_default();
-            (
-                sb::read_lua(&lua),
-                sb::read_ini(&read(srv.join(format!("{n}.ini")))?),
-            )
+            let file = srv.join(format!("{n}_SandboxVars.lua"));
+            let lua = if file.exists() {
+                read(file.clone())?
+            } else {
+                String::new()
+            };
+            let (vars, whole) = sb::read_whole_lua(&lua);
+            if !whole && !lua.trim().is_empty() {
+                return Err(format!(
+                    "{}: no se pueden leer sus opciones de sandbox",
+                    file.display()
+                ));
+            }
+            (vars, sb::read_ini(&read(srv.join(format!("{n}.ini")))?))
         }
         _ => return Err("origen desconocido".into()),
     };
@@ -229,7 +238,13 @@ pub fn sandbox_save(
         if path.is_file() {
             let mut bak = path.clone().into_os_string();
             bak.push(".bak");
-            std::fs::copy(&path, PathBuf::from(bak)).map_err(err)?;
+            let bak = PathBuf::from(bak);
+            if path.extension().is_some_and(|x| x == "ini") {
+                let old = std::fs::read(&path).map_err(err)?;
+                std::fs::write(&bak, sb::without_passwords(&old)).map_err(err)?;
+            } else {
+                std::fs::copy(&path, bak).map_err(err)?;
+            }
         }
         profiles::write_atomic(&path, &text).map_err(err)?;
         written.push(path.display().to_string());

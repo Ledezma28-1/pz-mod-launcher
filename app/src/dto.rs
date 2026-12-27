@@ -570,7 +570,7 @@ impl ModDetails {
             m.roots()
                 .iter()
                 .rev()
-                .map(|r| r.join(p))
+                .filter_map(|r| pzmm_core::paths::inside(&m.folder, r, p))
                 .find(|r| r.is_file())
                 .and_then(|r| image_in_base64(&r))
         });
@@ -855,7 +855,6 @@ pub struct ExportMap {
 pub struct Export {
     pub mods: Vec<ExportRow>,
     pub maps: Vec<ExportMap>,
-    pub saved_maps: bool,
     pub lost_maps: Vec<String>,
     pub default_txt: String,
 }
@@ -912,7 +911,6 @@ impl Export {
         Export {
             mods,
             maps,
-            saved_maps: p.maps.iter().any(|m| m != pzmm_core::profiles::BASE_MAP),
             lost_maps: p
                 .maps
                 .iter()

@@ -206,14 +206,6 @@ fn agent_arg(mut a: String, o: &ZbOptions) -> String {
     a
 }
 
-/// (ZombieBuddy's `-agentlib:zbNative --` form). Steam asks the user to pick the launch option and
-/// accept the options first. The safe-mode option breaks it: Steam puts `-safemode` in front, among
-/// the Java options, and the game ends at once.
-/// - The Windows game under Proton: the app (a Linux program) cannot start its Java. Paths go as
-///   Wine sees them (`Z:/home/…`).
-/// - The native game of a Flatpak Steam: from outside the sandbox Steam drops the game's
-///   connection, so it has to run inside, and the profile's folder has to be one the sandbox
-///   can write in.
 fn steam_line(
     game: &Game,
     profile: &Profile,

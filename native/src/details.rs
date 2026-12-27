@@ -140,6 +140,7 @@ fn findings(s: &State, v: &ProfileView, r: &Row) {
             } else {
                 words::finding(h, &l)
             };
+            let text = s.named(&text);
             let (severity, name) = match h.severity {
                 Severity::Blocks => (4, "blocks"),
                 Severity::Warning => (3, "warning"),
@@ -415,8 +416,6 @@ fn summary(s: &Rc<State>, v: &ProfileView) {
         .and_then(|e| e.zb.in_game.clone());
     ui.set_zb(zb.unwrap_or_default().into());
     ui.set_infos_text(s.count("summary.infos", v.counts.info).into());
-    ui.set_blocks_word(s.count("summary.blocks", v.counts.blocks).into());
-    ui.set_warnings_word(s.count("summary.warnings_word", v.counts.warning).into());
 
     let wanted = (
         v.id.clone(),
