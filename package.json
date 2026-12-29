@@ -1,7 +1,7 @@
 {
   "name": "pz-mod-manager",
   "private": true,
-  "version": "0.9.1",
+  "version": "0.9.2",
   "devDependencies": {
     "@tauri-apps/cli": "2.12.4"
   }
