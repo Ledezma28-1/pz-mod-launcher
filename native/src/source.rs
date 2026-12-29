@@ -2,11 +2,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use pzmm_app::maps_view::MapsView;
 use pzmm_app::{
-    Backup, BisectView, Count, Diagnosis, Environment, Export, Featured, FoldersInfo, Imported,
-    LibraryMod, MaintenanceInfo, MeterRead, ModDetails, OrderProposal, PlaceView, ProbeReport,
-    ProfileSettings, ProfileSummary, ProfileView, R, RestoreInfo, SandboxSchema, SandboxTexts,
-    SandboxValues, ServerItems, ServerPreview, SteamProfileView, TrialInfo, Unreadable,
-    WorkshopCollection, WorkshopDetails, WorkshopPage,
+    AddedItems, Backup, BisectView, Count, Diagnosis, Environment, Export, Featured, FoldersInfo,
+    Imported, LibraryMod, MaintenanceInfo, MeterRead, ModDetails, OrderProposal, PlaceView,
+    ProbeReport, ProfileSettings, ProfileSummary, ProfileView, R, RestoreInfo, SandboxSchema,
+    SandboxTexts, SandboxValues, ServerItems, ServerPreview, SteamProfileView, TrialInfo,
+    Unreadable, WaitingItem, WorkshopCollection, WorkshopDetails, WorkshopPage,
 };
 use pzmm_core::app_settings::AppSettings;
 use pzmm_core::bisect::Answer;
@@ -126,6 +126,7 @@ from! {
     put_back(id: String, removed: Vec<(usize, ModEntry)>) -> () = profile_put_back, |app| pzmm_app::profile_put_back(id, removed);
     move_mod(id: String, from: usize, to: usize, section: Option<String>) -> Layout = profile_move, |app| pzmm_app::profile_move(id, from, to, section);
     restore_layout(id: String, layout: Layout) -> () = profile_restore_layout, |app| pzmm_app::profile_restore_layout(id, layout);
+    add_items(id: String, items: Vec<WaitingItem>, outdated: bool) -> AddedItems = profile_add_items, |app| pzmm_app::profile_add_items(app, id, items, outdated);
     section_create(id: String, name: String, at_mod: Option<String>) -> Layout = section_create, |app| pzmm_app::section_create(id, name, at_mod);
     section_rename(id: String, old: String, new: String) -> Layout = section_rename, |app| pzmm_app::section_rename(id, old, new);
     section_move(id: String, name: String, to: usize) -> Layout = section_move, |app| pzmm_app::section_move(id, name, to);

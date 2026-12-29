@@ -538,24 +538,25 @@ pub fn propose(s: &Rc<State>, section: Option<String>) {
 
 pub fn fix(s: &Rc<State>, fix: Fix) {
     let Some(v) = s.view() else { return };
-    let done = |key: &str, d: &str| Some(s.fill(&format!("conflict.done.{key}"), &[("d", d)]));
+    let done = |key: &str, d: &str| s.fill(&format!("conflict.done.{key}"), &[("d", d)]);
+    let named = |key: &str, d: &str| s.named(&done(key, d));
     match fix {
         Fix::Enable(m) => {
             let listed = v.rows.iter().any(|r| normalize_id(&r.id) == m);
-            one(s, done("Enable", &m), m, true, listed);
+            one(s, Some(named("Enable", &m)), m, true, listed);
         }
-        Fix::Disable(m) => one(s, done("Disable", &m), m, false, true),
+        Fix::Disable(m) => one(s, Some(named("Disable", &m)), m, false, true),
         Fix::OpenWorkshop(id) => workshop::go(s, Some(id), false),
         Fix::UpdateZb => s.ui.global::<Shell>().set_screen(Screen::Zb),
         Fix::Win(m, rivals) => edit(
             s,
-            done("Win", &m).unwrap_or_default(),
+            named("Win", &m),
             move |x, id| x.win(id, m, rivals),
             |_, _| (),
         ),
         Fix::Accept(pairs) => edit(
             s,
-            done("Accept", "").unwrap_or_default(),
+            done("Accept", ""),
             move |x, id| x.accept(id, pairs),
             |_, _| (),
         ),
@@ -563,6 +564,7 @@ pub fn fix(s: &Rc<State>, fix: Fix) {
         Fix::Keep(m, others) => {
             let names: Vec<_> = others.iter().map(|x| format!("«{x}»")).collect();
             let success = s.fill("conflict.done.Keep", &[("d", &m), ("r", &names.join(", "))]);
+            let success = s.named(&success);
             let rivals = v
                 .rows
                 .iter()
@@ -575,7 +577,7 @@ pub fn fix(s: &Rc<State>, fix: Fix) {
             assign(s, vec![m], Some(section).filter(|x| !x.is_empty()), true)
         }
         Fix::UseId(old, now) => {
-            let success = done("UseId", &now);
+            let success = Some(done("UseId", &now));
             run(
                 s,
                 success,
@@ -623,7 +625,11 @@ fn remove_copy(s: &Rc<State>, key: String) {
             }
             Ok(Did::default())
         },
-        |_, _| (),
+        move |s, done| {
+            if let Some(id) = item.filter(|_| done) {
+                subscribe::forget(s, id);
+            }
+        },
     );
 }
 
@@ -727,7 +733,7 @@ pub fn receive(s: &Rc<State>, event: Event) {
             load(s);
             library::load(s);
             home::follow(s);
-            subscribe::add_downloaded(s);
+            subscribe::add_downloaded(s, None);
         }
         Event::ViewProgress(p) => progress(s, &p),
         Event::Session(x) => session(s, *x),

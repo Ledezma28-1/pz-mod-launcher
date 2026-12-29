@@ -3,8 +3,8 @@ import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Press, Ring, Tips, Win, Meas
 import { Empty } from "profile.slint";
 import { Profile } from "profile.slint";
 
-export struct Cost { name: string, mono: bool, ms: string }
-export struct Cell { text: string, mono: int, num: bool, faint: string, tip: string, bar: float, radio: int, act: int, costs: [Cost] }
+export struct Cost { name: string, ms: string }
+export struct Cell { text: string, mono: bool, num: bool, faint: string, tip: string, bar: float, radio: int, act: int, costs: [Cost] }
 export struct TableRow { cells: [Cell], id: string, chosen: bool, dim: bool }
 export struct Col { title: string, align: int, wide: int, probes: [Cell] }
 export struct Figure { label: string, value: string }
@@ -64,13 +64,13 @@ component Warned inherits Rectangle {
 
 component CellText inherits Rectangle {
     in property <Cell> c; in property <int> align; in property <length> left; in property <color> tone;
-    property <length> small: c.mono > 0 ? 11.96px : 13px;
-    if c.text != "" : words := Ink { free: true; x: root.align == 1 ? root.width - 10px - self.width : root.align == 2 ? (root.width - self.width) / 2 : root.left; y: root.c.mono == 1 ? 19.575px - self.base : (30px - self.height) / 2; width: min(self.natural, root.width - 10px - root.left - (root.c.faint != "" ? few.natural + 8px : 0px)); text: root.c.text; size: root.small; mono: root.c.mono > 0; num: root.c.num; tone: root.tone; }
-    few := Ink { free: true; visible: root.c.faint != "" && root.c.text != ""; x: root.left + (root.c.mono > 0 ? wide.natural : plain.natural) + 8px; y: 19.575px - self.base; width: self.natural; text: root.c.faint; size: 11.5px; tone: Theme.c.ink_3; }
-    Measure { wide := Ink { text: root.c.faint != "" ? root.c.text : ""; size: 11.96px; mono: true; } plain := Ink { text: root.c.faint != "" ? root.c.text : ""; } }
+    property <length> small: c.mono ? 11.96px : 13px;
+    if c.text != "" : words := Ink { free: true; x: root.align == 1 ? root.width - 10px - self.width : root.align == 2 ? (root.width - self.width) / 2 : root.left; y: (30px - self.height) / 2; width: min(self.natural, root.width - 10px - root.left - (root.c.faint != "" ? few.natural + 8px : 0px)); text: root.c.text; size: root.small; mono: root.c.mono; num: root.c.num; tone: root.tone; }
+    few := Ink { free: true; visible: root.c.faint != "" && root.c.text != ""; x: root.left + plain.natural + 8px; y: 19.575px - self.base; width: self.natural; text: root.c.faint; size: 11.5px; tone: Theme.c.ink_3; }
+    Measure { plain := Ink { text: root.c.faint != "" ? root.c.text : ""; } }
     if c.costs.length > 0 : costs := HorizontalLayout { property <length> room: root.width - root.left - 24px; x: root.left; y: 0; width: self.preferred-width; height: 30px;
         for k[i] in root.c.costs : item := HorizontalLayout { property <bool> fits: i == 0 || costs.width <= costs.room + 14px || item.x + item.width <= costs.room; Rectangle { width: 0px; Ink { x: 0; free: true; visible: !item.fits && item.x <= costs.room; y: 19.575px - self.base; width: self.natural; text: " …"; tone: root.tone; } } if i > 0 : Rectangle { width: dot.natural; dot := Ink { free: true; visible: item.fits; y: 19.575px - self.base; width: self.natural; text: " · "; tone: root.tone; } }
-            Rectangle { width: who.natural; who := Ink { free: true; visible: item.fits; y: 19.575px - self.base; width: self.natural; text: k.name; mono: k.mono; size: k.mono ? 11.96px : 13px; tone: root.tone; } } Rectangle { width: ms.natural; ms := Ink { free: true; visible: item.fits; y: 19.575px - self.base; width: self.natural; text: " " + k.ms; num: true; tone: root.tone; } } } }
+            Rectangle { width: who.natural; who := Ink { free: true; visible: item.fits; y: 19.575px - self.base; width: self.natural; text: k.name; size: 13px; tone: root.tone; } } Rectangle { width: ms.natural; ms := Ink { free: true; visible: item.fits; y: 19.575px - self.base; width: self.natural; text: " " + k.ms; num: true; tone: root.tone; } } } }
     if c.radio > 0 : Radio { x: (root.width - 13px) / 2; y: 8.5px; on: root.c.radio == 2; accessible-role: radio-button; accessible-label: root.c.tip; accessible-checkable: true; accessible-checked: root.c.radio == 2; accessible-action-default => { Perf.act(root.c.act); } }
     if c.radio > 0 : TouchArea { clicked => { Perf.act(root.c.act); } }
     if c.tip != "" && c.radio == 0 : TouchArea { changed has-hover => { if (self.has-hover) { Tips.over(root.c.tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } else { Tips.out(root.c.tip); } } clicked => { root.pressed(); } }
@@ -99,7 +99,7 @@ component Grid inherits Rectangle {
                 min-width: c.wide == 0 ? fit : c.wide == 1 ? 110px : c.wide == 2 ? 150px : c.wide == 3 ? 60px : 110px; preferred-width: self.min-width; horizontal-stretch: c.wide == 1 ? (root.b.bars ? (root.width * 0.4 - 110px) / 1px : 1) : c.wide == 3 ? (root.width * 0.6 - 60px) / 1px : 0;
                 function tell() { root.xs[i] = self.x; root.ws[i] = self.width; } changed x => { tell(); } changed width => { tell(); } init => { tell(); }
                 title := Ink { free: true; x: c.align == 1 ? parent.width - 10px - self.width : c.align == 2 ? (parent.width - self.width) / 2 : i == 0 && root.b.bars ? 16px : 10px; y: (27.5px - self.height) / 2; width: min(self.natural, parent.width - 20px); text: c.title; size: 11.5px; weight: 600; tone: Theme.c.ink_2; }
-                probes := VerticalLayout { visible: false; x: 0; y: 0; width: self.preferred-width; height: 0px; for p in c.probes : Ink { text: p.text; size: p.mono > 0 ? 11.96px : 13px; mono: p.mono > 0; num: p.num; } } } }
+                probes := VerticalLayout { visible: false; x: 0; y: 0; width: self.preferred-width; height: 0px; for p in c.probes : Ink { text: p.text; size: p.mono ? 11.96px : 13px; mono: p.mono; num: p.num; } } } }
         Rectangle { x: 0; y: 27.5px; width: parent.width; height: Theme.hair; Plate { at: parent.absolute-position; w: parent.width; h: Theme.hair; background: Theme.c.line; } } }
 }
 

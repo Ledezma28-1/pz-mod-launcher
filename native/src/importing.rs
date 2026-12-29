@@ -137,9 +137,9 @@ fn shared(_: &Rc<State>, text: String) {
                     None,
                 );
             } else {
-                let (ids, to) = (r.missing.clone(), id.clone());
+                let ids = r.missing.clone();
                 let act: Action = Box::new(move |s| {
-                    subscribe::subscribe(s, ids.clone(), Some(to.clone()), |_, _| (), |_, _| ())
+                    subscribe::subscribe(s, ids.clone(), None, |_, _| (), |_, _| ())
                 });
                 s.tell(
                     ignored + &s.count("share.missing_many", r.missing.len()),

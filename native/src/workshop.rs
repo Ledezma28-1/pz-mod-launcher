@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use pzmm_app::{WorkshopCollection, WorkshopDetails, WorkshopItem};
+use pzmm_app::{R, WorkshopCollection, WorkshopDetails, WorkshopItem};
 use pzmm_core::steamworks::{LocalState, Order, Query};
 use slint::{ComponentHandle, Model, SharedString, StyledText};
 
@@ -11,9 +11,10 @@ use crate::bbcode::{self, Block, What};
 use crate::order::{list, renew};
 use crate::state::{State, attempt, job, open_outside, state};
 use crate::steam::{self, Card, Page, STEAM};
+use crate::subscribe::{self, To};
 use crate::{
     BbBlock, BbCell, BbLine, BbPiece, BbRow, Screen, Shell, Theme, Ws, WsCard, WsChild, WsItem,
-    WsReq, images, names, subscribe, texts, when,
+    WsReq, images, names, shell, texts, when,
 };
 
 const BY_PAGE: u32 = 50;
@@ -78,6 +79,7 @@ struct Desk {
     states: HashMap<u64, LocalState>,
     working: HashSet<u64>,
     target: Option<String>,
+    into_new: bool,
     seen: HashSet<usize>,
     follows: Vec<(Vec<u64>, u32)>,
 }
@@ -101,6 +103,7 @@ impl Desk {
             states: HashMap::new(),
             working: HashSet::new(),
             target: None,
+            into_new: true,
             seen: HashSet::new(),
             follows: Vec::new(),
         }
@@ -116,6 +119,33 @@ impl Desk {
 
     fn state<'a>(&'a self, i: &'a WorkshopItem) -> &'a LocalState {
         self.states.get(&i.id).unwrap_or(&i.state)
+    }
+
+    fn subscribed(&self, id: u64) -> bool {
+        if let Some(x) = self.states.get(&id) {
+            return x.subscribed;
+        }
+        let card = self.card.iter().flat_map(|c| {
+            let needs = c.requirements.iter().map(|r| &r.item);
+            needs.chain([&c.card.item])
+        });
+        let col = self.collection.iter().flat_map(|c| &c.items);
+        card.chain(col)
+            .find(|i| i.id == id)
+            .is_some_and(|i| i.state.subscribed)
+    }
+
+    fn needs(&self) -> Vec<u64> {
+        let all = self.card.iter().flat_map(|c| &c.requirements);
+        let mods = all.filter(|r| !r.item.collection);
+        mods.map(|r| r.item.id).collect()
+    }
+
+    fn picked(&self) -> Vec<u64> {
+        let all = self.collection.iter().flat_map(|c| &c.items);
+        all.map(|h| h.id)
+            .filter(|id| self.chosen.contains(id))
+            .collect()
     }
 }
 
@@ -286,16 +316,13 @@ fn open(s: &Rc<State>, id: u64, collection: bool, force: bool) {
         d.error_card = None;
         if saved || !force {
             d.seen.clear();
+            d.into_new = true;
+            s.ui.global::<Ws>().set_with_needs(true);
             (d.card, d.collection) = (card.clone(), col.clone());
             (d.waiting, d.loading_card) = (false, !saved);
         }
         if let Some(c) = &col {
-            d.chosen = c
-                .items
-                .iter()
-                .filter(|h| !d.state(h).subscribed)
-                .map(|h| h.id)
-                .collect();
+            d.chosen = c.items.iter().map(|h| h.id).collect();
         }
     });
     show(s);
@@ -350,12 +377,7 @@ fn ask(_: &Rc<State>, id: u64, collection: bool) {
                             for h in &c.items {
                                 d.states.insert(h.id, h.state.clone());
                             }
-                            d.chosen = c
-                                .items
-                                .iter()
-                                .filter(|h| !h.state.subscribed)
-                                .map(|h| h.id)
-                                .collect();
+                            d.chosen = c.items.iter().map(|h| h.id).collect();
                             (d.collection, d.card, d.loading_card) = (Some(c), None, false);
                         });
                         show(s);
@@ -515,14 +537,14 @@ fn follow(ids: Vec<u64>) {
     });
 }
 
-fn subscribe_to(s: &Rc<State>, ids: Vec<u64>, profile: Option<String>) {
+fn subscribe_to(s: &Rc<State>, ids: Vec<u64>, to: Option<To>) {
     DESK.with_borrow_mut(|d| d.working.extend(&ids));
     show(s);
     let all = ids.clone();
     subscribe::subscribe(
         s,
         ids,
-        profile,
+        to,
         |s, id| {
             DESK.with_borrow_mut(|d| {
                 if let Some(x) = d.states.get_mut(&id) {
@@ -544,6 +566,53 @@ fn subscribe_to(s: &Rc<State>, ids: Vec<u64>, profile: Option<String>) {
     );
 }
 
+fn bring(s: &Rc<State>, ids: Vec<u64>, to: To) {
+    let (have, fresh): (Vec<_>, Vec<_>) =
+        DESK.with_borrow(|d| ids.into_iter().partition(|id| d.subscribed(*id)));
+    subscribe::wait(s, &have, &to);
+    if fresh.is_empty() {
+        subscribe::add_downloaded(s, Some((to.profile, have)));
+    } else {
+        subscribe_to(s, fresh, Some(to));
+    }
+}
+
+fn bring_to_new(s: &Rc<State>, ids: Vec<u64>, name: String) {
+    DESK.with_borrow_mut(|d| d.working.extend(&ids));
+    show(s);
+    let from = DESK.with_borrow(|d| d.open());
+    let asked = ids.clone();
+    job(
+        move |x| {
+            let states = x.workshop_states(asked)?;
+            Ok((states, x.create(name, false)?))
+        },
+        move |s, r: R<_>| {
+            DESK.with_borrow_mut(|d| {
+                d.working.retain(|i| !ids.contains(i));
+                if let Ok((states, p)) = &r {
+                    d.states.extend(states.iter().map(|x| (x.id, x.clone())));
+                    if d.open() == from {
+                        (d.target, d.into_new) = (Some(p.id.clone()), false);
+                    }
+                }
+            });
+            match r {
+                Ok((_, p)) => {
+                    shell::load_profiles(s, None);
+                    let to = To {
+                        profile: p.id,
+                        main: None,
+                    };
+                    bring(s, ids, to);
+                }
+                Err(e) => s.fail(&e),
+            }
+            show(s);
+        },
+    );
+}
+
 fn unsubscribe(s: &Rc<State>, id: u64) {
     DESK.with_borrow_mut(|d| d.working.insert(id));
     show(s);
@@ -556,6 +625,7 @@ fn unsubscribe(s: &Rc<State>, id: u64) {
             };
             match r {
                 Ok(()) => {
+                    subscribe::forget(s, id);
                     s.notify(s.t("ws.unsubscribed_ok"));
                     refresh(s, vec![id], end);
                 }
@@ -738,7 +808,7 @@ pub fn show(s: &Rc<State>) {
         let pages = total.div_ceil(BY_PAGE).clamp(1, 1000);
         ui.set_page_text(
             s.fill(
-                "ws.page",
+                if total == 1 { "ws.page_one" } else { "ws.page" },
                 &[
                     ("p", &t.page.to_string()),
                     ("n", &pages.to_string()),
@@ -769,15 +839,21 @@ pub fn show(s: &Rc<State>) {
 fn card(s: &Rc<State>, d: &Desk, l: &str) {
     let ui = s.ui.global::<Ws>();
     let profiles = s.profiles.borrow();
+    let new = d.collection.is_some().then(|| s.t("ws.new_profile"));
+    let names = profiles.iter().map(|p| p.name.as_str().into());
     renew(
         ui.get_profiles(),
-        profiles.iter().map(|p| p.name.as_str().into()).collect(),
+        new.iter().map(|t| t.into()).chain(names).collect(),
         |m| ui.set_profiles(m),
     );
     let target = profiles
         .iter()
         .position(|p| Some(&p.id) == d.target.as_ref());
-    ui.set_target(target.map_or(-1, |i| i as i32));
+    ui.set_target(match (&new, target) {
+        (Some(_), Some(i)) if !d.into_new => i as i32 + 1,
+        (Some(_), _) => 0,
+        (None, target) => target.map_or(-1, |i| i as i32),
+    });
     ui.set_card_error(
         d.error_card
             .as_deref()
@@ -855,9 +931,11 @@ fn card(s: &Rc<State>, d: &Desk, l: &str) {
         ui.set_fresh(if fresh.is_empty() {
             Default::default()
         } else {
-            s.count("ws.subscribe_n", fresh.len()).into()
+            s.count("ws.only_subscribe_n", fresh.len()).into()
         });
-        ui.set_fresh_taken(fresh.iter().any(|i| d.working.contains(i)));
+        let picked = d.picked();
+        ui.set_picked(!picked.is_empty());
+        ui.set_taken(picked.iter().any(|i| d.working.contains(i)));
     } else if let Some(k) = &d.card {
         let st = d.state(i);
         c.sub = format!(
@@ -877,9 +955,38 @@ fn card(s: &Rc<State>, d: &Desk, l: &str) {
                 .unwrap_or_default()
         )
         .into();
-        c.working = d.working.contains(&i.id);
+        let needs = d.needs();
+        c.working = [i.id].iter().chain(&needs).any(|i| d.working.contains(i));
         c.subscribed = st.subscribed;
-        c.installed = st.installed;
+        let lacking = || {
+            let all = k.requirements.iter().map(|r| &r.item);
+            all.filter(|i| !d.state(i).subscribed)
+        };
+        ui.set_lacking(lacking().next().is_some());
+        let offered = !needs.is_empty() && !d.waiting && (target.is_some() || !st.subscribed);
+        ui.set_brings(if offered {
+            s.count("ws.brings", needs.len()).into()
+        } else {
+            Default::default()
+        });
+        ui.set_brings_new(
+            match lacking().count() {
+                0 => s.count("ws.brings_have", needs.len()),
+                n => {
+                    let size = if lacking().all(|i| i.size > 0) {
+                        let bytes = lacking().map(|i| i.size as u64).sum();
+                        format!(" ({})", texts::size(bytes, l))
+                    } else {
+                        String::new()
+                    };
+                    let title = lacking().next().map_or("", |i| &i.title);
+                    s.count("ws.brings_new", n)
+                        .replace("{s}", &size)
+                        .replace("{m}", title)
+                }
+            }
+            .into(),
+        );
         c.progress = downloading(s, st).unwrap_or_default().into();
         renew(
             ui.get_card_tags(),
@@ -940,12 +1047,9 @@ fn card(s: &Rc<State>, d: &Desk, l: &str) {
 }
 
 fn fresh(d: &Desk) -> Vec<u64> {
-    d.collection
-        .iter()
-        .flat_map(|c| &c.items)
-        .filter(|h| d.chosen.contains(&h.id) && !d.state(h).subscribed)
-        .map(|h| h.id)
-        .collect()
+    let mut ids = d.picked();
+    ids.retain(|id| !d.subscribed(*id));
+    ids
 }
 
 fn letter(s: &State) -> i32 {
@@ -1238,9 +1342,30 @@ pub fn connect(s: &Rc<State>) {
         }
     );
     on!(ui, on_subscribe, |s, add| {
-        let (id, target) = DESK.with_borrow(|d| (d.open(), d.target.clone()));
-        if let Some(id) = id {
-            subscribe_to(&s, vec![id], target.filter(|_| add));
+        let (id, target, needs) = DESK.with_borrow(|d| (d.open(), d.target.clone(), d.needs()));
+        let Some(id) = id else { return };
+        let with_needs = s.ui.global::<Ws>().get_with_needs();
+        let ids = if with_needs {
+            [vec![id], needs].concat()
+        } else {
+            vec![id]
+        };
+        match target.filter(|_| add) {
+            Some(profile) => {
+                if !with_needs {
+                    subscribe::leave_needs(&s, id, &profile);
+                }
+                let to = To {
+                    profile,
+                    main: with_needs.then_some(id),
+                };
+                bring(&s, ids, to);
+            }
+            None => {
+                let mut fresh = ids;
+                fresh.retain(|i| *i == id || DESK.with_borrow(|d| !d.subscribed(*i)));
+                subscribe_to(&s, fresh, None);
+            }
         }
     });
     on!(
@@ -1250,21 +1375,15 @@ pub fn connect(s: &Rc<State>) {
             unsubscribe(&s, id);
         }
     );
-    on!(ui, on_add_to_profile, |s| {
-        let (id, target) = DESK.with_borrow(|d| (d.open(), d.target.clone()));
-        let name = s
-            .profiles
-            .borrow()
-            .iter()
-            .find(|p| Some(&p.id) == target.as_ref())
-            .map(|p| p.name.clone());
-        if let (Some(id), Some(p), Some(name)) = (id, target, name) {
-            subscribe::add_to(&s, id, p, name);
-        }
-    });
     on!(ui, on_pick_target, |s, i| {
-        let id = s.profiles.borrow().get(i as usize).map(|p| p.id.clone());
-        DESK.with_borrow_mut(|d| d.target = id);
+        DESK.with_borrow_mut(|d| {
+            let new = usize::from(d.collection.is_some());
+            d.into_new = (i as usize) < new;
+            if !d.into_new {
+                let all = s.profiles.borrow();
+                d.target = all.get(i as usize - new).map(|p| p.id.clone());
+            }
+        });
         show(&s);
     });
     on!(ui, on_open_req, |s, i| {
@@ -1319,9 +1438,26 @@ pub fn connect(s: &Rc<State>) {
         });
         show(&s);
     });
-    on!(ui, on_subscribe_chosen, |s| {
-        let ids = DESK.with_borrow(fresh);
-        subscribe_to(&s, ids, None);
+    on!(ui, on_subscribe_chosen, |s, add| {
+        if !add {
+            return subscribe_to(&s, DESK.with_borrow(fresh), None);
+        }
+        let (ids, to, title) = DESK.with_borrow(|d| {
+            let title = d.collection.iter().map(|c| &c.collection.item.title);
+            let to = d.target.clone().filter(|_| !d.into_new);
+            (d.picked(), to, title.cloned().collect::<String>())
+        });
+        match to {
+            Some(profile) => bring(
+                &s,
+                ids,
+                To {
+                    profile,
+                    main: None,
+                },
+            ),
+            None => bring_to_new(&s, ids, title),
+        }
     });
     on!(ui, on_resize_letter, |s, by| {
         s.remember(

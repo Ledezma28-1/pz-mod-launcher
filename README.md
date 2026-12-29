@@ -49,7 +49,7 @@ The GIFs and screenshots use sample data.
 - Conflict detection: missing requirements, mods for another game version or for Build 41, incompatible mods, duplicate IDs, requirement cycles, files one mod overrides in another, Lua functions that mods overwrite in each other, and Java patches on the same methods.
 - A map of each profile: the game map with every map mod on top, the cells where two map mods fill the same squares, and a preview of installed map mods before you enable them.
 - ZombieBuddy: install, update and uninstall it, with a backup of whatever changes in the game folder.
-- The Workshop inside the app: search mods and collections, subscribe, and add them to a profile.
+- The Workshop inside the app: search mods and collections, subscribe, and add them to a profile. A mod can also bring its requirements.
 - A live view of the game console, a summary of why a session failed, and a search that splits the mod list in halves to find the mod that breaks it.
 - An editor for server and sandbox options, and the `Mods=`, `WorkshopItems=` and `Map=` lines ready to paste into an `.ini`.
 - Sharing a profile as a `.pzprofile` file and importing it on another PC.

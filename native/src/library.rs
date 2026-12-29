@@ -8,7 +8,9 @@ use slint::ComponentHandle;
 use crate::order::list;
 use crate::profile;
 use crate::state::{State, attempt, job, open_outside};
-use crate::{Library, LibraryRow, WaitingItem, names, steam::STEAM, texts, when, workshop};
+use crate::{
+    Library, LibraryRow, WaitingItem, names, steam::STEAM, subscribe, texts, when, workshop,
+};
 
 const SORTS: [&str; 3] = ["name", "newest", "oldest"];
 const KINDS: [&str; 5] = ["", "java", "lua", "map", "vehicle"];
@@ -385,6 +387,9 @@ fn uninstall(_: &Rc<State>, k: i32) {
             }
         },
         move |s, ()| {
+            if let Some(id) = ws {
+                subscribe::forget(s, id);
+            }
             s.notify(s.t(if ws.is_some() {
                 "ws.unsubscribed_ok"
             } else {

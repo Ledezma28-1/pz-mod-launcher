@@ -49,7 +49,7 @@ Los GIF y las capturas usan datos de ejemplo y están en inglés.
 - Detección de conflictos: requisitos que faltan, mods de otra versión del juego o de Build 41, mods incompatibles, IDs repetidos, ciclos de requisitos, archivos que un mod pisa a otro, funciones Lua que se anulan entre mods y parches Java que tocan los mismos métodos.
 - Mapa de cada perfil: el mapa del juego con los mods de mapas encima, las celdas donde dos mods de mapas ocupan las mismas casillas y una vista previa de los mapas instalados antes de activarlos.
 - ZombieBuddy: lo instala, lo actualiza y lo desinstala, con copia de seguridad de lo que cambia en la carpeta del juego.
-- Workshop dentro de la app: buscar mods y colecciones, suscribirse y añadirlos a un perfil.
+- Workshop dentro de la app: buscar mods y colecciones, suscribirse y añadirlos a un perfil. Un mod puede traer también sus requisitos.
 - Consola del juego en vivo, resumen de por qué falló una partida y búsqueda por mitades del mod que la rompe.
 - Editor de opciones de servidor y de sandbox, y las líneas `Mods=`, `WorkshopItems=` y `Map=` listas para copiar en un `.ini`.
 - Compartir un perfil en un archivo `.pzprofile` e importarlo en otro PC.

@@ -469,6 +469,18 @@ impl LibraryMod {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WaitingItem {
+    pub id: u64,
+    pub needed_by: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AddedItems {
+    pub items: Vec<u64>,
+    pub names: Vec<String>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct CandidateDto {
     pub jar: String,

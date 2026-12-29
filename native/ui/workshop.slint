@@ -3,7 +3,7 @@ import { T, Ink, Icon, Mid, Left, Plate, Line, Btn, Press, Ring, Check, Box, Fie
 import { Search } from "order.slint";
 
 export struct WsItem { id: string, title: string, author: string, summary: string, collection: bool, chosen: bool, standing: int, words: string, people: string, rating: string, builds: string, date: string, initials: string, url: string, pic: image, pictured: bool }
-export struct WsCard { id: string, title: string, sub: string, people: string, missing: string, progress: string, url: string, pic: image, pictured: bool, working: bool, subscribed: bool, installed: bool, written: bool }
+export struct WsCard { id: string, title: string, sub: string, people: string, missing: string, progress: string, url: string, pic: image, pictured: bool, working: bool, subscribed: bool, written: bool }
 export struct WsReq { title: string, done: bool }
 export struct WsChild { title: string, on: bool, done: bool, url: string, pic: image, pictured: bool }
 export struct BbLine { text: styled-text, empty: bool, size: float, height: float, code: int, mono: bool, soft: bool, spoiler: int, covered: bool, from: int, to: int }
@@ -16,9 +16,9 @@ export global Ws {
     in property <bool> collections; in-out property <string> text; in property <int> order; in property <bool> searched; in property <[string]> tags; in property <[string]> all-tags; in property <[bool]> tags-on; in-out property <string> link; in property <bool> grid; in-out property <int> menus;
     in property <int> state; in property <string> error; in property <string> nothing; in property <bool> loading; in property <[WsItem]> items; in property <string> page-text; in property <bool> before; in property <bool> after; in-out property <length> top;
     in-out property <float> wide: 380; in property <int> letter: 13; in property <int> card-state; in property <string> card-error; in property <WsCard> card; in property <[string]> card-tags; in-out property <length> card-top; in property <[string]> profiles; in property <int> target;
-    in property <int> reqs-state; in property <[WsReq]> reqs; in property <[WsChild]> children; in property <string> fresh; in property <bool> fresh-taken; in property <[BbBlock]> text-blocks; in property <int> text-of;
+    in property <int> reqs-state; in property <[WsReq]> reqs; in property <[WsChild]> children; in property <string> fresh; in property <bool> picked; in property <bool> taken; in property <string> brings; in property <string> brings-new; in-out property <bool> with-needs: true; in property <bool> lacking; in property <[BbBlock]> text-blocks; in property <int> text-of;
     callback entered(); callback gone(); callback reload(); callback open-item(int); callback subscribe-item(int); callback written(); callback search(); callback pick-order(int); callback toggle-tag(string); callback clear-tags(); callback turn(int); callback set-grid-view(bool); callback pick-tab(bool); callback open-link(); callback open-steam(bool); callback open-url(string);
-    callback subscribe(bool); callback unsubscribe(); callback add-to-profile(); callback pick-target(int); callback open-req(int); callback subscribe-reqs(); callback choose-child(int); callback choose-all(bool); callback subscribe-chosen(); callback resize-letter(int); callback widen(float); callback reveal(int);
+    callback subscribe(bool); callback unsubscribe(); callback pick-target(int); callback open-req(int); callback subscribe-reqs(); callback choose-child(int); callback choose-all(bool); callback subscribe-chosen(bool); callback resize-letter(int); callback widen(float); callback reveal(int);
     callback near(int, bool); callback near-child(int); callback near-picture(int);
 }
 
@@ -190,9 +190,9 @@ component Written inherits VerticalLayout {
     for b[k] in Ws.text-blocks : Piece { b: b; k: k; room: root.room; }
 }
 component Joined inherits Rectangle {
-    in property <string> text; in property <bool> primary; in property <image> icon; callback clicked(); property <bool> many: Ws.profiles.length > 1; property <length> beside: many ? min(180px, pick.preferred-width - 1px) : 0px;
+    in property <string> text; in property <bool> primary; in property <bool> enabled: true; in property <image> icon; callback clicked(); property <bool> many: Ws.profiles.length > 1; property <length> beside: many ? min(180px, pick.preferred-width - 1px) : 0px;
     width: act.preferred-width + beside; height: 28px; horizontal-stretch: 0; vertical-stretch: 0;
-    act := Btn { x: 0; width: self.preferred-width; primary: root.primary; icon: root.icon; text: root.text; clicked => { root.clicked(); } }
+    act := Btn { x: 0; width: self.preferred-width; primary: root.primary; enabled: root.enabled; icon: root.icon; text: root.text; clicked => { root.clicked(); } }
     Rectangle { visible: root.many; x: act.width; width: root.beside; clip: true; pick := Select { x: -1px; width: parent.width + 1px; name: Tr.t("ws.profile_target"); options: Ws.profiles; current: Ws.target; enabled: root.many; picked(i) => { Ws.pick-target(i); } } }
 }
 
@@ -220,10 +220,12 @@ component Details inherits TouchArea {
                 Rectangle { height: 14px + acts.preferred-height; vertical-stretch: 0; acts := FlexboxLayout { x: 0; y: 14px; width: list.w; height: self.preferred-height; spacing: 8px; cross-axis-line-alignment: start;
                     if Ws.card.working : Act { primary: true; enabled: false; text: Tr.t("ws.working"); }
                     if !Ws.card.working && Ws.card.subscribed : Act { danger: true; text: Tr.t("ws.unsubscribe"); clicked => { Ws.unsubscribe(); } }
-                    if !Ws.card.working && Ws.card.subscribed && Ws.card.installed && Ws.target >= 0 : Joined { icon: @image-url("icons/plus-2.svg"); text: Ws.profiles.length > 1 ? Tr.t("ws.add_a") : Tr.t("ws.add_a_p").replace-all("{p}", Ws.profiles[Ws.target]); clicked => { Ws.add-to-profile(); } }
-                    if !Ws.card.working && !Ws.card.subscribed && Ws.target >= 0 : Joined { primary: true; text: Ws.profiles.length > 1 ? Tr.t("ws.subscribe_add_a") : Tr.t("ws.subscribe_add").replace-all("{p}", Ws.profiles[Ws.target]); clicked => { Ws.subscribe(true); } }
-                    if !Ws.card.working && !Ws.card.subscribed : Act { subtle: Ws.target >= 0; primary: Ws.target < 0; text: Ws.target >= 0 ? Tr.t("ws.only_subscribe") : Tr.t("ws.subscribe"); clicked => { Ws.subscribe(false); } }
+                    if !Ws.card.working && Ws.card.subscribed && Ws.target >= 0 : Joined { enabled: Ws.reqs-state != 0; icon: @image-url("icons/plus-2.svg"); text: Ws.profiles.length > 1 ? Tr.t("ws.add_a") : Tr.t("ws.add_a_p").replace-all("{p}", Ws.profiles[Ws.target]); clicked => { Ws.subscribe(true); } }
+                    if !Ws.card.working && !Ws.card.subscribed && Ws.target >= 0 : Joined { primary: true; enabled: Ws.reqs-state != 0; text: Ws.profiles.length > 1 ? Tr.t("ws.subscribe_add_a") : Tr.t("ws.subscribe_add").replace-all("{p}", Ws.profiles[Ws.target]); clicked => { Ws.subscribe(true); } }
+                    if !Ws.card.working && !Ws.card.subscribed : Act { subtle: Ws.target >= 0; primary: Ws.target < 0; enabled: Ws.reqs-state != 0; text: Ws.target >= 0 ? Tr.t("ws.only_subscribe") : Tr.t("ws.subscribe"); clicked => { Ws.subscribe(false); } }
                     Act { subtle: true; icon: @image-url("icons/external-link-1_75.svg"); text: Tr.t("detail.steam"); clicked => { Ws.open-steam(true); } } } }
+                if Ws.brings != "" : VerticalLayout { padding-top: 10px; Left { Check { text: Ws.brings; on: Ws.with-needs; toggled(v) => { Ws.with-needs = v; } } }
+                    HorizontalLayout { padding-left: 29px; T { width: list.w - 29px; text: Ws.brings-new; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } } }
                 if Ws.card.progress != "" : HorizontalLayout { padding-top: 8px; spacing: 6px; alignment: start; Mid { Icon { size: 13px; source: @image-url("icons/download-2.svg"); tint: Theme.c.ink_2; } } T { text: Ws.card.progress; size: 12.5px; tone: Theme.c.ink_2; } }
                 Heading { text: Tr.t("ws.requires"); }
                 if Ws.reqs-state < 2 : VerticalLayout { padding-top: 12.5px; padding-bottom: 12.5px; T { text: Ws.reqs-state == 0 ? "…" : Tr.t("ws.nothing"); size: 12.5px; tone: Theme.c.ink_3; } }
@@ -231,21 +233,23 @@ component Details inherits TouchArea {
                     for r[i] in Ws.reqs : Rectangle { height: max(24.125px, need.height + 6px); property <length> ends: r.done ? 18px + yes.natural : no.natural;
                         need := T { x: 0; y: 3px; width: min(self.natural-line + 0.1px, parent.width - ends - 8px); text: r.title; size: 12.5px; wrap: true; accessible-role: none; } link := Press { x: 0; y: 3px; width: need.width; height: need.height; name: r.title; clicked => { Ws.open-req(i); } if self.hover : Rectangle { y: need.base + 3px; height: 1px; background: Theme.c.ink; } if self.ring : Ring { } }
                         if r.done : Icon { x: parent.width - ends; y: 6px; size: 12px; source: @image-url("icons/check-2.svg"); tint: Theme.c.ok; } yes := T { visible: r.done; x: parent.width - self.width; y: 3px; width: self.natural; text: Tr.t("ws.subscribed"); size: 12.5px; tone: Theme.c.ok; } no := T { visible: !r.done; x: parent.width - self.width; y: 3px; width: self.natural; text: Tr.t("ws.missing"); size: 12.5px; tone: Theme.c.warn; } }
-                    if lacks() : VerticalLayout { padding-top: 6px; Btn { horizontal-stretch: 1; width: list.w; text: Tr.t("ws.subscribe_reqs"); clicked => { Ws.subscribe-reqs(); } } } }
+                    if Ws.lacking : VerticalLayout { padding-top: 6px; Btn { horizontal-stretch: 1; width: list.w; text: Tr.t("ws.subscribe_reqs"); clicked => { Ws.subscribe-reqs(); } } } }
                 Written { room: list.w; } }
             if Ws.card-state == 4 : VerticalLayout { alignment: start;
                 HorizontalLayout { padding-top: 14px; spacing: 8px; alignment: start; Btn { subtle: true; text: Tr.t("ws.all"); clicked => { Ws.choose-all(true); } } Btn { subtle: true; text: Tr.t("ws.none"); clicked => { Ws.choose-all(false); } } }
                 Rectangle { height: 10px; } Line { }
                 kids := Rectangle { property <int> n: Ws.children.length; property <length> from: list.absolute-position.y - self.absolute-position.y; property <int> slots: min(n, ceil(root.height / 35px) + 2); property <int> first: max(0, min(n - slots, floor(from / 35px))); height: n * 35px;
                     for i in kids.slots : Rectangle { property <int> k: kids.first + mod(i - mod(kids.first, kids.slots) + kids.slots, kids.slots); property <WsChild> h: Ws.children[k]; y: k * 35px; height: 35px; property <string> url: h.url; init => { Ws.near-child(k); } changed url => { Ws.near-child(k); }
-                        Check { x: 0; y: 7px; width: 21px; name: h.title; on: h.on; toggled => { Ws.choose-child(k); } } Pic { x: 29px; y: 5px; width: 28px; height: 24px; url: h.url; pic: h.pic; here: h.pictured; alive: over.has-hover; } T { x: 75px; y: 11.578125px; width: min(self.natural, parent.width - 85px - (h.done ? 12px : 0px)); text: h.title; weight: 500; size: 12.5px; }
+                        Check { x: 0; y: 7px; width: 21px; name: h.title; on: h.on; toggled => { Ws.choose-child(k); } } Pic { x: 29px; y: 5px; width: 28px; height: 24px; url: h.url; pic: h.pic; here: h.pictured; alive: over.has-hover; } T { x: 75px; y: 8px; width: min(self.natural, parent.width - 85px - (h.done ? 12px : 0px)); text: h.title; weight: 500; size: 12.5px; }
                         over := TouchArea { x: 21px; width: parent.width - 21px - (h.done ? 12px : 0px); mouse-cursor: pointer; clicked => { Ws.choose-child(k); } } if h.done : Icon { x: parent.width - 12px; y: 11px; size: 12px; source: @image-url("icons/check-2.svg"); tint: Theme.c.ok; }
                         Line { x: 0; y: 34px; width: parent.width; tone: Theme.c.line.with-alpha(0.55); } } }
-                foot := Rectangle { height: 49px; property <length> under: max(0px, foot.absolute-position.y + 49px - (list.absolute-position.y + list.height));
-                    Rectangle { x: -16px; y: -foot.under; width: list.inner; height: 49px; background: Theme.c.surface; TouchArea { } Line { x: 0; y: 0; width: parent.width; }
-                        HorizontalLayout { x: 16px; y: 11px; width: self.preferred-width; height: 28px; spacing: 8px; if Ws.fresh != "" : Btn { primary: true; text: Ws.fresh; enabled: !Ws.fresh-taken; clicked => { Ws.subscribe-chosen(); } } Btn { subtle: true; icon: @image-url("icons/external-link-1_75.svg"); text: Tr.t("detail.steam"); clicked => { Ws.open-steam(true); } } } } }
+                foot := Rectangle { height: 21px + does.preferred-height; vertical-stretch: 0; property <length> under: max(0px, foot.absolute-position.y + foot.height - (list.absolute-position.y + list.height));
+                    Rectangle { x: -16px; y: -foot.under; width: list.inner; height: foot.height; background: Theme.c.surface; TouchArea { } Line { x: 0; y: 0; width: parent.width; }
+                        does := FlexboxLayout { x: 16px; y: 11px; width: list.w; height: self.preferred-height; spacing: 8px; cross-axis-line-alignment: start;
+                            Joined { primary: true; enabled: Ws.picked && !Ws.taken; text: Tr.t(Ws.profiles.length > 1 ? (Ws.fresh != "" ? "ws.subscribe_add_a" : "ws.add_a") : Ws.fresh != "" ? "ws.subscribe_new" : "ws.make_new"); clicked => { Ws.subscribe-chosen(true); } }
+                            if Ws.fresh != "" : Act { subtle: true; enabled: !Ws.taken; text: Ws.fresh; clicked => { Ws.subscribe-chosen(false); } }
+                            Act { subtle: true; icon: @image-url("icons/external-link-1_75.svg"); text: Tr.t("detail.steam"); clicked => { Ws.open-steam(true); } } } } }
                 if Ws.card.written : Written { room: list.w; } } } }
-    pure function lacks() -> bool { return !(Ws.reqs[0].done || Ws.reqs.length < 1) || !(Ws.reqs[1].done || Ws.reqs.length < 2) || !(Ws.reqs[2].done || Ws.reqs.length < 3) || !(Ws.reqs[3].done || Ws.reqs.length < 4) || !(Ws.reqs[4].done || Ws.reqs.length < 5) || !(Ws.reqs[5].done || Ws.reqs.length < 6); }
     Plate { at: root.absolute-position; w: root.width; h: root.height; border-radius: 4px; border-width: Theme.hair; border-color: root.has-hover ? Theme.c.line_strong : Theme.c.line; }
 }
 

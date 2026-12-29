@@ -172,7 +172,7 @@ impl Pen<'_> {
     fn mod_name(&self, id: Option<&str>) -> String {
         match id {
             Some("game") => self.s.t("perf.game"),
-            Some(id) => id.into(),
+            Some(id) => self.s.mod_name(id).into(),
             None => self.s.t("perf.unknown"),
         }
     }
@@ -198,7 +198,7 @@ fn num(t: impl Into<slint::SharedString>) -> Cell {
 fn mono(t: impl Into<slint::SharedString>) -> Cell {
     Cell {
         text: t.into(),
-        mono: 2,
+        mono: true,
         ..Default::default()
     }
 }
@@ -333,7 +333,6 @@ impl Report<'_> {
         for c in all {
             let p = &self.pen;
             let name = Cell {
-                mono: i32::from(c.key.is_some()),
                 faint: if c.few_data && !once {
                     self.t("perf.few")
                 } else {
@@ -450,7 +449,7 @@ impl Report<'_> {
                     ]);
                     j.java_mods.iter().for_each(|x| {
                         t.row(vec![
-                            mono(x.id.as_str()),
+                            text(p.mod_name(Some(&x.id))),
                             num(p.pct(x.samples as f64 / j.samples as f64)),
                         ])
                     });
@@ -484,7 +483,7 @@ impl Report<'_> {
                     let mut cells = vec![
                         Cell {
                             tip: id.as_str().into(),
-                            ..mono(id.as_str())
+                            ..text(id.as_str())
                         },
                         Cell {
                             tip: c.file.as_str().into(),
@@ -549,11 +548,9 @@ impl Report<'_> {
                     ]);
                     errors.into_iter().for_each(|(id, n)| {
                         t.row(vec![
-                            mono(if id.is_empty() {
-                                self.t("perf.unknown")
-                            } else {
-                                id
-                            }),
+                            text(
+                                p.mod_name(Some(&id).filter(|x| !x.is_empty()).map(|x| x.as_str())),
+                            ),
                             num(n.to_string()),
                         ])
                     });
@@ -607,7 +604,7 @@ impl Report<'_> {
                     ]);
                     with.iter().for_each(|c| {
                         t.row(vec![
-                            mono(p.mod_name(c.id.as_deref())),
+                            text(p.mod_name(c.id.as_deref())),
                             num(p.mb(c.bytes as f64)),
                             num(p.mb(self.per_min(c.bytes as f64))),
                         ])
@@ -624,15 +621,8 @@ impl Report<'_> {
     }
 
     fn cost(&self, c: &pzmm_core::meter::SpikeCost) -> Cost {
-        let game = c.name == "game";
         Cost {
-            name: if game {
-                self.t("perf.game")
-            } else {
-                c.name.clone()
-            }
-            .into(),
-            mono: !game,
+            name: self.pen.mod_name(Some(&c.name)).into(),
             ms: format!("{} ms", self.pen.n(c.ms, usize::from(c.ms < 10.0))).into(),
         }
     }
@@ -827,12 +817,12 @@ fn history(p: &Pen, k: &Kept) -> Vec<PerfBlock> {
         } else {
             String::new()
         };
-        let name = if r.id == "game" {
-            text(t("perf.game"))
-        } else {
-            mono(r.id.as_str())
-        };
-        table.row(vec![name, write(&r.before), write(&r.after), num(change)]);
+        table.row(vec![
+            text(p.mod_name(Some(&r.id))),
+            write(&r.before),
+            write(&r.after),
+            num(change),
+        ]);
     }
     out.push(table.block());
     out
@@ -936,11 +926,7 @@ fn chart(r: &Report) {
                 .map(|c| {
                     format!(
                         "{} {} ms",
-                        if c.name == "game" {
-                            r.t("perf.game")
-                        } else {
-                            c.name.clone()
-                        },
+                        p.mod_name(Some(&c.name)),
                         p.n(c.ms, usize::from(c.ms < 10.0))
                     )
                 })

@@ -12,8 +12,8 @@ use crate::order::list;
 use crate::profile::{self, Did};
 use crate::state::{State, attempt, job, open_outside, state};
 use crate::{
-    Dep, Details, Fact, FindingRow, PatchLine as Line, Rich, Word, conflicts, shell, texts, when,
-    words,
+    Dep, Details, Fact, FindingRow, PatchLine as Line, Rich, Word, conflicts, shell, subscribe,
+    texts, when, words,
 };
 
 const PATCHES_SHOWN: usize = 6;
@@ -590,6 +590,10 @@ fn uninstall(s: &Rc<State>, v: &ProfileView, r: &Row) {
             }
             x.remove_many(id.into(), mods).map(|_| Did::default())
         },
-        |_, _| (),
+        move |s, done| {
+            if let Some(id) = ws.filter(|_| done) {
+                subscribe::forget(s, id);
+            }
+        },
     );
 }

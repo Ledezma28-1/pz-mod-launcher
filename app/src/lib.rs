@@ -1036,6 +1036,125 @@ pub fn profile_add(
     })
 }
 
+pub fn profile_add_items(
+    app: App,
+    id: String,
+    items: Vec<WaitingItem>,
+    outdated: bool,
+) -> R<AddedItems> {
+    let e = app.state();
+    let pending = if outdated {
+        Default::default()
+    } else {
+        pending_items(&game(e)?)
+    };
+    let vis = profile_mods(e, &id)?;
+    let mut added = AddedItems::default();
+    let here = |id: u64| {
+        let mut of = vis.iter().map(|m| &m.source);
+        !pending.contains(&id)
+            && of.any(|s| matches!(s, mods::Source::Workshop { id: i } if *i == id))
+    };
+    if !items.iter().any(|w| here(w.id)) {
+        return Ok(added);
+    }
+    modify(&id, |p| {
+        added = add_items(p, &vis, &pending, &items);
+        Ok(())
+    })?;
+    Ok(added)
+}
+
+fn add_items(
+    p: &mut Profile,
+    vis: &[ScannedMod],
+    pending: &std::collections::BTreeSet<u64>,
+    items: &[WaitingItem],
+) -> AddedItems {
+    let ready: Vec<_> = vis
+        .iter()
+        .filter(|m| match m.source {
+            mods::Source::Workshop { id } => !pending.contains(&id),
+            mods::Source::Local => true,
+        })
+        .collect();
+    let of = |item: u64| -> Vec<&ScannedMod> {
+        let own =
+            |m: &&&ScannedMod| matches!(m.source, mods::Source::Workshop { id } if id == item);
+        let with_id = |m: &&&ScannedMod| m.id().is_some();
+        ready.iter().filter(own).filter(with_id).copied().collect()
+    };
+    let mut out = AddedItems::default();
+    let several =
+        |w: &&WaitingItem| w.needed_by.is_some_and(|main| main != w.id) && of(w.id).len() > 1;
+    for w in items.iter().filter(|w| !several(w)) {
+        let mods = of(w.id);
+        if !mods.is_empty() {
+            out.items.push(w.id);
+            let needs = if w.needed_by.is_some() {
+                ready.as_slice()
+            } else {
+                &[]
+            };
+            enable(p, mods, needs, &mut out.names);
+        }
+    }
+    for w in items.iter().filter(several) {
+        if w.needed_by.is_none_or(|main| of(main).is_empty()) {
+            continue;
+        }
+        let mods = of(w.id);
+        let on: Vec<_> = p.mods.iter().filter(|x| x.enabled).collect();
+        let on: Vec<_> = vis
+            .iter()
+            .filter(|m| on.iter().any(|x| x.key == m.key))
+            .collect();
+        let mut wanted = mods.clone();
+        wanted.retain(|m| on.iter().any(|x| asks(x, m)));
+        if wanted.is_empty() {
+            wanted = mods.clone();
+            wanted.retain(|m| !mods.iter().any(|o| asks(m, o)));
+        }
+        out.items.push(w.id);
+        enable(p, wanted, &ready, &mut out.names);
+    }
+    p.regroup();
+    out
+}
+
+fn asks(x: &ScannedMod, m: &ScannedMod) -> bool {
+    let requires = x.info.iter().flat_map(|i| &i.requires);
+    requires.into_iter().any(|r| Some(r.as_str()) == m.id())
+}
+
+fn enable<'a>(
+    p: &mut Profile,
+    mut mods: Vec<&'a ScannedMod>,
+    needs: &[&'a ScannedMod],
+    names: &mut Vec<String>,
+) {
+    let section = p.sections.last().cloned();
+    let mut i = 0;
+    while let Some(m) = mods.get(i).copied() {
+        i += 1;
+        let mid = m.id().unwrap_or_default();
+        match p.mods.iter_mut().find(|x| x.id == mid) {
+            Some(x) if x.enabled => continue,
+            Some(x) => x.enabled = true,
+            None => p.mods.push(ModEntry {
+                key: m.key.clone(),
+                id: mid.to_string(),
+                enabled: true,
+                pinned: false,
+                section: section.clone(),
+            }),
+        }
+        let name = m.info.as_ref().and_then(|i| i.name.as_deref());
+        names.push(name.unwrap_or(mid).to_string());
+        mods.extend(needs.iter().filter(|o| asks(m, o)));
+    }
+}
+
 pub fn profile_settings(id: String, settings: ProfileSettings) -> R<()> {
     modify(&id, |p| {
         if !["prompt", "deny-new", "allow-all"].contains(&settings.policy.as_str()) {
@@ -1323,15 +1442,18 @@ fn sorted(app: &App, id: &str, section: Option<String>) -> R<(OrderProposal, Vec
     Ok((OrderProposal::of(&r, &info, rules.len()), r.order))
 }
 
-pub fn library(app: App) -> R<Vec<LibraryMod>> {
-    let e = app.state();
-    let j = game(e)?;
-    let pending_ids: std::collections::BTreeSet<u64> = j
-        .library
+fn pending_items(j: &Game) -> std::collections::BTreeSet<u64> {
+    j.library
         .as_ref()
         .and_then(|b| steam::read_workshop_state(b, PZ_APP_ID).ok())
         .map(|w| w.pending_ids().into_iter().collect())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+pub fn library(app: App) -> R<Vec<LibraryMod>> {
+    let e = app.state();
+    let j = game(e)?;
+    let pending_ids = pending_items(&j);
     Ok(visible_mods(e, false)?
         .iter()
         .map(|m| LibraryMod::of(m, &pending_ids))

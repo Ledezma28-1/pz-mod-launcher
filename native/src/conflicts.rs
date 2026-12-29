@@ -206,7 +206,7 @@ fn buttons(s: &State, fixes: &[Fix], l: &str, acts: &mut Vec<Act>) -> slint::Mod
                 String::new()
             };
             FixButton {
-                text: s.named(&words::fix(f, l)).into(),
+                text: words::fix(f, l, |id| s.mod_name(id).into()).into(),
                 tip: s.named(&words::fix_help(f, l).unwrap_or_default()).into(),
                 ask: ask.into(),
                 act: acts.len() as i32 - 1,

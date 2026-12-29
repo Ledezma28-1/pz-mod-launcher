@@ -99,7 +99,8 @@ component What inherits VerticalLayout {
 }
 
 component Row inherits Rectangle {
-    in property <ConflictRow> r; in property <bool> narrow;
+    in property <ConflictRow> r; in property <bool> slim;
+    property <bool> narrow: slim || (r.kind != 2 && r.fixes.length > 0 && self.width - x-text - 24px - min(sizes.preferred-width, 420px) - (r.kind == 1 ? name.natural + 10px : 0px) < min(240px, r.kind == 1 ? why.natural : 240px));
     property <int> inside; property <bool> lit: ta.has-hover || r.selected || inside > 0 || (r.kind == 2);
     property <bool> with-fixes: lit && r.fixes.length > 0;
     property <length> left: r.sub ? 46px : 16px; property <length> x-text: left + 30px;
@@ -147,6 +148,6 @@ export component ConflictsTab inherits Rectangle {
                     title := T { x: 16px + (r.severity > 0 ? 21px : 0px); y: 16px; width: self.natural; text: r.title; size: 11.5px; weight: 600; tone: Theme.c.ink_2; }
                     T { x: title.x + title.natural + 6px; y: 16px; width: self.natural; text: r.count; num: true; size: 11.5px; tone: Theme.c.ink_3; }
                     Line { x: 0; y: parent.height - self.height; width: parent.width; } }
-                if r.kind > 0 && r.kind < 4 : Row { r: r; narrow: root.width <= 620px; }
+                if r.kind > 0 && r.kind < 4 : Row { r: r; slim: root.width <= 620px; }
                 if r.kind == 4 : HorizontalLayout { alignment: start; padding: 8px; padding-bottom: 4px; padding-left: 46px; padding-right: 16px; T { width: min(sixty-four.natural - 62px, list.inner - 62px); text: r.text; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } } } } }
 }

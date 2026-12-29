@@ -12,7 +12,7 @@ use slint::ComponentHandle;
 
 use crate::order::list;
 use crate::state::{State, attempt, job, state};
-use crate::{Buddy, BuddyRef, Channel, Screen, Shell, clipboard, home, shell, texts};
+use crate::{Buddy, BuddyRef, Channel, Screen, Shell, clipboard, home, shell, subscribe, texts};
 
 const CHANNELS: [(&str, u64); 2] = [("estable", 3_619_862_853), ("beta", 3_812_624_292)];
 
@@ -319,6 +319,7 @@ fn unsubscribe(s: &Rc<State>, channel: String) {
             if let Err(e) = r {
                 return set_error(s, Some((channel, texts::error(&e, &s.language()))));
             }
+            subscribe::forget(s, id);
             if FLOW.with_borrow(|f| f.pending.as_ref().is_some_and(|p| p.channel == channel)) {
                 stop(s);
             }

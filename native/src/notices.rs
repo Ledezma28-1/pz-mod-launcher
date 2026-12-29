@@ -313,7 +313,7 @@ fn block_line(s: &State, c: &Cluster, l: &str) -> (BlockLine, LineFix) {
         select: h.mods.first().map_or("", String::as_str).into(),
         fix: fix
             .as_ref()
-            .map(|f| s.named(&words::fix(f, l)))
+            .map(|f| words::fix(f, l, |id| s.mod_name(id).into()))
             .unwrap_or_default()
             .into(),
         fix_tip: fix

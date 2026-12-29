@@ -277,16 +277,22 @@ fn fix_name(a: &Fix) -> &'static str {
     }
 }
 
-pub fn fix(a: &Fix, l: &str) -> String {
+pub fn fix(a: &Fix, l: &str, name: impl Fn(&str) -> String) -> String {
     let section = match a {
         Fix::MoveToSection(_, s) if s.is_empty() => text("sections.none", l),
         Fix::MoveToSection(_, s) => s.clone(),
         _ => String::new(),
     };
+    let of = fix_mod(a);
+    let of = if matches!(a, Fix::UseId(..)) {
+        of
+    } else {
+        name(&of)
+    };
     fill(
         &format!("conflict.fix.{}", fix_name(a)),
         l,
-        &[("d", &fix_mod(a)), ("s", &section)],
+        &[("d", &of), ("s", &section)],
     )
 }
 

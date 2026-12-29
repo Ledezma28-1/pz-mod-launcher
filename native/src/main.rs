@@ -98,7 +98,7 @@ fn main() -> Result<(), slint::PlatformError> {
         slint::CloseRequestResponse::HideWindow
     });
     app.start();
-    subscribe::add_downloaded(&s);
+    subscribe::add_downloaded(&s, None);
     if !pzmm_core::platform::can_download() {
         s.fail("para usar la red hace falta curl o wget");
     }
