@@ -175,6 +175,8 @@ fn kind_of(m: &ScannedMod) -> &'static str {
         "map"
     } else if cat.contains("vehicle") {
         "vehicle"
+    } else if !m.maps().is_empty() {
+        "map"
     } else {
         "lua"
     }

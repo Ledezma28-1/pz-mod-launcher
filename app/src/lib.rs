@@ -601,7 +601,9 @@ pub fn rescan(app: App) -> R<usize> {
         mod_cache::clear(&dir);
     }
     forget_mods(e);
-    Ok(visible_mods(e, true)?.len())
+    let found = visible_mods(e, true)?.len();
+    app.tell(Event::ModsChanged);
+    Ok(found)
 }
 
 pub type Unreadable = (String, String, String);
@@ -619,6 +621,15 @@ pub fn profiles() -> R<(Vec<ProfileSummary>, Vec<Unreadable>)> {
     Ok((good.iter().map(ProfileSummary::of).collect(), bad))
 }
 
+fn game_list(path: &std::path::Path) -> R<Option<pzmm_core::mod_list::ModList>> {
+    if !path.try_exists().map_err(err)? {
+        return Ok(None);
+    }
+    pzmm_core::mod_list::ModList::read_file(path)
+        .map(Some)
+        .map_err(err)
+}
+
 pub fn profile_create(app: App, name: String, do_import: bool) -> R<ProfileSummary> {
     let a = store()?;
     let name = name.trim();
@@ -626,16 +637,9 @@ pub fn profile_create(app: App, name: String, do_import: bool) -> R<ProfileSumma
         return Err("el perfil necesita un nombre".into());
     }
     let list = if do_import {
-        let path = user_mods_folder(game(app.state()).ok().as_ref())
-            .map(|m| m.join("default.txt"))
+        let mods = user_mods_folder(game(app.state()).ok().as_ref())
             .ok_or("no se encuentra la carpeta del usuario")?;
-        if !path.is_file() {
-            return Err(format!(
-                "el juego no tiene todavía una lista de mods que copiar: falta {}",
-                path.display()
-            ));
-        }
-        Some(pzmm_core::mod_list::ModList::read_file(&path).map_err(err)?)
+        game_list(&mods.join("default.txt"))?
     } else {
         None
     };

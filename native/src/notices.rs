@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use pzmm_app::{MoveDto, ProfileView};
+use pzmm_app::{MoveDto, ProfileView, ReasonDto};
 use pzmm_core::conflicts::{Fix, Kind, Severity};
 use pzmm_core::order::Effect;
 use slint::ComponentHandle;
@@ -114,8 +114,8 @@ fn game_list(s: &State) {
     let ids: Vec<String> = c
         .enabled
         .iter()
-        .map(|m| format!("+{m}"))
-        .chain(c.disabled.iter().map(|m| format!("−{m}")))
+        .map(|m| format!("+{}", s.mod_name(m)))
+        .chain(c.disabled.iter().map(|m| format!("−{}", s.mod_name(m))))
         .collect();
     let short = ids.iter().take(4).cloned().collect::<Vec<_>>().join(", ")
         + if ids.len() > 4 { "…" } else { "" };
@@ -182,13 +182,8 @@ fn saves(s: &State) {
         .gaps
         .iter()
         .map(|g| {
-            let short = g
-                .missing
-                .iter()
-                .take(4)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ")
+            let names: Vec<_> = g.missing.iter().map(|m| s.mod_name(m)).collect();
+            let short = names[..names.len().min(4)].join(", ")
                 + if g.missing.len() > 4 { "…" } else { "" };
             SaveRow {
                 dir: g.dir.as_str().into(),
@@ -200,7 +195,7 @@ fn saves(s: &State) {
                 )
                 .into(),
                 missing: s.fill("saves.missing", &[("m", &short)]).into(),
-                tip: g.missing.join("\n").into(),
+                tip: names.join("\n").into(),
                 on: !o.skipped.contains(&g.dir),
             }
         })
@@ -211,10 +206,11 @@ fn saves(s: &State) {
         .iter()
         .filter(|g| !o.skipped.contains(&g.dir))
         .collect();
-    let mut maps: Vec<&str> = Vec::new();
+    let mut maps = Vec::new();
     for m in picked.iter().flat_map(|g| &g.with_map) {
-        if !maps.contains(&m.as_str()) {
-            maps.push(m);
+        let name = s.mod_name(m);
+        if !maps.contains(&name) {
+            maps.push(name);
         }
     }
     ui.set_saves_picked(picked.len() as i32);
@@ -352,7 +348,19 @@ fn proposal(s: &State, v: &ProfileView) {
     for c in &p.cycles {
         rows.push(ProposalRow {
             kind: if c.hard { 1 } else { 0 },
-            name: s.fill("order.cycle", &[("m", &c.mods.join(" → "))]).into(),
+            name: s
+                .fill(
+                    "order.cycle",
+                    &[(
+                        "m",
+                        &c.mods
+                            .iter()
+                            .map(|m| s.mod_name(m))
+                            .collect::<Vec<_>>()
+                            .join(" → "),
+                    )],
+                )
+                .into(),
             ..Default::default()
         });
     }
@@ -379,7 +387,6 @@ fn proposal(s: &State, v: &ProfileView) {
             });
         }
         for (i, m) in moves.iter().enumerate() {
-            let because = because(s, m);
             rows.push(ProposalRow {
                 kind: 2,
                 name: v
@@ -390,12 +397,7 @@ fn proposal(s: &State, v: &ProfileView) {
                     .as_str()
                     .into(),
                 places: format!("{} → {}", m.from + 1, m.to + 1).into(),
-                reason: if because.is_empty() {
-                    Default::default()
-                } else {
-                    format!("{} {because}", s.t("order.reason")).into()
-                },
-                tip: because.into(),
+                reason: because(s, m).into(),
                 down: m.to > m.from,
                 first: i == 0,
                 last: i + 1 == moves.len(),
@@ -406,17 +408,25 @@ fn proposal(s: &State, v: &ProfileView) {
     ui.set_proposal(true);
 }
 
+fn rule(r: &ReasonDto, id: &str, before: &str, after: &str, l: &str) -> String {
+    let side = match r.rule.as_str() {
+        "Requires" | "LoadAfter" | "LoadBefore" | "FileRule" if r.before == id => ".first",
+        _ => "",
+    };
+    texts::fill(
+        &format!("rule.{}{side}", r.rule),
+        l,
+        &[("a", before), ("b", after)],
+    )
+}
+
 fn because(s: &State, m: &MoveDto) -> String {
+    let l = s.language();
     let mut parts: Vec<String> = m
         .reasons
         .iter()
         .take(2)
-        .map(|r| {
-            s.fill(
-                &format!("rule.{}", r.rule),
-                &[("a", &r.before), ("b", &r.after)],
-            )
-        })
+        .map(|r| rule(r, &m.id, &s.mod_name(&r.before), &s.mod_name(&r.after), &l))
         .collect();
     parts.extend(m.position.as_ref().map(|p| s.t(&format!("order.pos.{p}"))));
     if let Some(c) = &m.category {

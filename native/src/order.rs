@@ -111,7 +111,8 @@ pub fn show(s: &Rc<State>) {
     }
     let mut unmet: HashMap<&str, String> = HashMap::new();
     for e in v.edges.iter().filter(|e| e.broken) {
-        let rule = s.fill("order.unmet", &[("a", &e.before), ("b", &e.after)]);
+        let names = (s.mod_name(&e.before), s.mod_name(&e.after));
+        let rule = s.fill("order.unmet", &[("a", &names.0), ("b", &names.1)]);
         for id in [&e.before, &e.after] {
             unmet.entry(id).or_insert_with(|| rule.clone());
         }

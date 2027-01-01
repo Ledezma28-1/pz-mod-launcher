@@ -298,7 +298,8 @@ fn facts(s: &State, v: &ProfileView, d: &ModDetails) -> Vec<Fact> {
         });
     }
     if !d.incompatible.is_empty() {
-        out.push(plain("detail.incompatible", &d.incompatible.join(", ")));
+        let names: Vec<_> = d.incompatible.iter().map(|m| s.mod_name(m)).collect();
+        out.push(plain("detail.incompatible", &names.join(", ")));
     }
     out
 }

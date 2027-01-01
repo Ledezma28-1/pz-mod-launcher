@@ -412,11 +412,11 @@ pub fn connect(s: &Rc<State>) {
         };
         attempt(
             move |x| x.create(name, import),
-            |s, p| {
+            move |s, p| {
                 let ui = s.ui.global::<Home>();
                 ui.set_name("".into());
                 ui.set_creating(false);
-                shell::load_profiles(s, Some(p.id));
+                shell::created(s, p, import);
             },
         );
     });

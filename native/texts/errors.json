@@ -126,7 +126,6 @@
   ["^anular la suscripción a$","unsubscribing from"],
   ["^(\\S+) en (\\S+) del juego \\(otra versión de Steamworks\\)$","$1 in the game’s $2 (another Steamworks version)"],
   ["^este perfil se está jugando: cierra el juego antes$","This profile is being played: close the game first"],
-  ["^el juego no tiene todavía una lista de mods que copiar: falta (.+)$","The game has no mod list to copy yet: $1 is missing"],
   ["^la carpeta del perfil \\((.+)\\) no puede estar dentro de la del juego$","The profile’s folder ($1) can’t be inside the game’s"],
   ["^sin cambios$","No changes"],
   ["^la partida (.+)$","the save $1"],

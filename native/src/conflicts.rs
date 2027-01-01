@@ -380,11 +380,14 @@ fn finding(
             total,
             ..
         } => {
-            lines.extend(
-                functions
-                    .iter()
-                    .map(|f| line(0, words::lua(f, wins.as_deref(), l))),
-            );
+            let wins = wins.as_deref().map(|m| s.mod_name(m));
+            lines.extend(functions.iter().map(|f| {
+                let mut f = f.clone();
+                for x in &mut f.lost {
+                    x.mod_id = s.mod_name(&x.mod_id).into_owned();
+                }
+                line(0, words::lua(&f, wins.as_deref(), l))
+            }));
             if *total > functions.len() {
                 lines.push(line(
                     1,

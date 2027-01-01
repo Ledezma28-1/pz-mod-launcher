@@ -330,7 +330,7 @@ export component Search inherits Field {
     callback changed-text();
     edited => { self.changed-text(); } cancelled => { if (self.text != "") { self.text = ""; self.changed-text(); } }
     Icon { x: 8px; y: root.icon-y; size: root.small ? 13px : 14px; source: @image-url("icons/search-1_75.svg"); tint: Theme.c.ink_3; }
-    if root.text != "" : Press { x: root.width - 25px; y: 3px; width: 22px; height: 22px; tab: false; clicked => { root.text = ""; root.changed-text(); root.take-focus(); } Path { x: 3.5px; y: 6.5px; width: 9px; height: 9px; fit: preserve; stroke-width: 2.7px; stroke: Theme.dark ? #fbfbfb : @linear-gradient(180deg, #4b7dc0 0%, #2f4d7b 100%); commands: "M 1.15 1.15 L 7.85 7.85 M 7.85 1.15 L 1.15 7.85"; } }
+    if root.text != "" : Press { x: root.width - 25px; y: 3px; width: 22px; height: 22px; tab: false; name: Tr.t("common.clear_search"); clicked => { root.text = ""; root.changed-text(); root.take-focus(); } Path { x: 3.5px; y: 6.5px; width: 9px; height: 9px; fit: preserve; stroke-width: 2.7px; stroke: Theme.dark ? #fbfbfb : @linear-gradient(180deg, #4b7dc0 0%, #2f4d7b 100%); commands: "M 1.15 1.15 L 7.85 7.85 M 7.85 1.15 L 1.15 7.85"; } }
 }
 
 component Bar inherits Rectangle {

@@ -69,6 +69,11 @@ fn main() -> Result<(), slint::PlatformError> {
     if demo::asked() {
         return demo::run();
     }
+    #[cfg(feature = "demo")]
+    if std::env::var_os("PZMM_REAL").is_none() {
+        eprintln!("use --demo <data>, or PZMM_REAL=1 with test folders");
+        std::process::exit(2);
+    }
     let Some(_lock) = pzmm_app::only_copy() else {
         logging::info("already open: showing that window");
         return Ok(());

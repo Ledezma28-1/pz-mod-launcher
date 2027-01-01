@@ -4,7 +4,7 @@ import { Profile, Tab } from "profile.slint";
 
 export struct BlockLine { words: Rich, tip: string, select: string, to-conflicts: bool, fix: string, fix-tip: string }
 export struct SaveRow { dir: string, name: string, meta: string, missing: string, tip: string, on: bool }
-export struct ProposalRow { kind: int, name: string, places: string, reason: string, tip: string, down: bool, first: bool, last: bool }
+export struct ProposalRow { kind: int, name: string, places: string, reason: string, down: bool, first: bool, last: bool }
 
 export global Notices {
     in property <bool> game; in property <Rich> game-text; in property <string> game-ids; in property <string> game-tip; in property <bool> game-emptied;
@@ -34,7 +34,7 @@ component GameList inherits Notice {
     height: 14px + 2 * Theme.hair + max(28px, text-h); accessible-role: groupbox; accessible-label: Tr.t("gamelist.title");
     Icon { x: 10px + Theme.hair; y: (root.height - 15px) / 2; size: 15px; source: @image-url("icons/list-restart-2.svg"); tint: Theme.c.warn; }
     text := Flow { x: 33px + Theme.hair; y: (root.height - root.text-h) / 2; width: root.room; rich: Notices.game-text; }
-    ids := T { visible: Notices.game-ids != ""; x: text.x; y: text.y + text.height; width: root.room; text: Notices.game-ids; size: 12.5px; mono: true; tone: Theme.c.ink_2; Hint { tip: Notices.game-tip; } }
+    ids := T { visible: Notices.game-ids != ""; x: text.x; y: text.y + text.height; width: root.room; text: Notices.game-ids; size: 12.5px; tone: Theme.c.ink_2; Hint { tip: Notices.game-tip; } }
     buttons := HorizontalLayout { x: root.width - 10px - Theme.hair - self.width; y: (root.height - 28px) / 2; width: self.preferred-width; height: 28px; spacing: 4px;
         if !Notices.game-emptied : Btn { text: Tr.t("gamelist.take"); enabled: !Profile.taken; clicked => { Notices.take-game-list(); } }
         Btn { subtle: true; text: Tr.t("gamelist.discard"); tip: Tr.t("gamelist.discard_help"); enabled: !Profile.taken; clicked => { Notices.discard-game-list(); } } }
@@ -68,7 +68,7 @@ component Saves inherits Notice {
     if root.open : Rectangle { x: 33px + Theme.hair; y: 7px + Theme.hair + root.head + 8px; width: root.width - 43px - 2 * Theme.hair; height: Notices.save-rows.length * 24px;
         for g[i] in Notices.save-rows : HorizontalLayout { x: 0; y: i * 24px; width: parent.width; height: 24px; spacing: 12px;
             HorizontalLayout { horizontal-stretch: 0; spacing: 6px; Mid { SaveName { g: g; } } Mid { T { text: g.meta; size: 11.5px; tone: Theme.c.ink_2; } } }
-            Mid { horizontal-stretch: 1; missing := T { text: g.missing; size: 11.5px; mono: true; tone: Theme.c.ink_2; Hint { tip: g.tip; } } } } }
+            Mid { horizontal-stretch: 1; missing := T { text: g.missing; size: 11.5px; tone: Theme.c.ink_2; Hint { tip: g.tip; } } } } }
     note := T { visible: Notices.saves-note != ""; x: 33px + Theme.hair; y: 7px + Theme.hair + root.head + root.list-h + 6px; width: root.width - 43px - 2 * Theme.hair; text: Notices.saves-note; size: 11.5px; wrap: true; tone: Theme.c.ink_2; }
 }
 
@@ -106,7 +106,7 @@ component Move inherits Rectangle {
     Icon { x: 12px; y: (root.height - 13px) / 2; size: 13px; source: root.m.down ? @image-url("icons/arrow-down-2.svg") : @image-url("icons/arrow-up-2.svg"); tint: Theme.c.accent; }
     T { x: 40px; y: 3px; width: root.mod-w; text: root.m.name; size: 12.5px; }
     T { x: 48px + root.mod-w; y: 3px; width: 80px; text: root.m.places; num: true; size: 12.5px; tone: Theme.c.ink_2; }
-    T { x: 136px + root.mod-w; y: 3px; width: root.width - self.x - 12px; text: root.m.reason; size: 12.5px; tone: Theme.c.ink_2; Hint { tip: root.m.tip; } }
+    T { x: 136px + root.mod-w; y: 3px; width: root.width - self.x - 12px; text: root.m.reason; size: 12.5px; tone: Theme.c.ink_2; Hint { tip: root.m.reason; } }
 }
 
 component Proposal inherits Rectangle {
@@ -131,7 +131,7 @@ component Proposal inherits Rectangle {
             for m in Notices.proposal-rows : Rectangle { height: m.kind == 0 ? 26.67px : m.kind == 1 ? 18.67px : 24.125px + (m.first ? 2px : 0px) + (m.last ? 4px : 0px);
                 if m.kind == 0 : T { x: 12px; y: 8px; width: parent.width - 24px; text: m.name; size: 11.5px; weight: 600; tone: Theme.c.ink_2; }
                 if m.kind == 1 : T { x: 12px; y: 0; width: parent.width - 24px; text: m.name; size: 11.5px; tone: Theme.c.ink_2; }
-                if m.kind == 2 : Move { x: 0; y: m.first ? 2px : 0px; width: parent.width; m: m; mod-w: max(160px, min(260px, list.inner - 148px - 0px)); } } } }
+                if m.kind == 2 : Move { x: 0; y: m.first ? 2px : 0px; width: parent.width; m: m; mod-w: max(160px, min(260px, list.inner * 0.36)); } } } }
 }
 
 export component Over inherits VerticalLayout {

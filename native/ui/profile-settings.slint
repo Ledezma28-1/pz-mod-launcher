@@ -30,7 +30,7 @@ export component ProfileSettingsTab inherits Rectangle {
             Item { tag: Tr.t("settings.memory"); room: root.room; Left { Field { width: 120px; mono: true; size: 11.5px; placeholder: "8g"; name: Tr.t("settings.memory"); text <=> ProfileForm.draft.xmx; accepted => { ProfileForm.save(); } } }
                 T { width: root.room; text: Tr.t("settings.memory_help"); size: 12.5px; wrap: true; tone: Theme.c.ink_2; }
                 if ProfileForm.advice != "" : VerticalLayout { padding-top: 6px; spacing: 2px;
-                    Left { spacing: 8px; Mid { Ink { text: ProfileForm.advice; size: 12.5px; } }
+                    Left { spacing: 8px; Mid { Ink { accessible-role: text; accessible-label: ProfileForm.advice; text: ProfileForm.advice; size: 12.5px; } }
                         if ProfileForm.draft.xmx != ProfileForm.advice-xmx : Mid { Btn { text: ProfileForm.advice-use; clicked => { ProfileForm.draft.xmx = ProfileForm.advice-xmx; } } } }
                     T { width: root.room; text: ProfileForm.advice-why; size: 12.5px; wrap: true; tone: Theme.c.ink_2; } } }
             Item { tag: Tr.t("settings.extra"); help: Tr.t("settings.extra_help"); room: root.room; Field { width: root.room; mono: true; size: 11.5px; name: Tr.t("settings.extra"); text <=> ProfileForm.draft.extra; accepted => { ProfileForm.save(); } } }

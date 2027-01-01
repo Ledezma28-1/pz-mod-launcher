@@ -120,7 +120,7 @@ pub fn connect(s: &Rc<State>) {
         });
         attempt(
             move |x| x.create(name, import),
-            |s, p| shell::load_profiles(s, Some(p.id)),
+            move |s, p| shell::created(s, p, import),
         );
     });
     let shell = s.ui.global::<Shell>();
@@ -727,7 +727,10 @@ fn try_copy(s: &Rc<State>, mod_id: String) {
         });
     }
     header(s);
-    let name = s.fill("perf.without_name", &[("p", &v.name), ("m", &mod_id)]);
+    let name = s.fill(
+        "perf.without_name",
+        &[("p", &v.name), ("m", &s.mod_name(&mod_id))],
+    );
     let id = v.id.clone();
     job(
         move |x| x.launch_without(id, mod_id, name),
@@ -1006,7 +1009,7 @@ pub fn header(s: &Rc<State>) {
     } else if let Some(t) = ours {
         (
             Run::Playing,
-            s.fill("perf.trial_playing", &[("m", &t.mod_id)]),
+            s.fill("perf.trial_playing", &[("m", &s.mod_name(&t.mod_id))]),
         )
     } else if session.is_some_and(|x| x.profile == v.id && !x.loading) && !o.starting {
         (Run::Playing, s.t("session.running"))

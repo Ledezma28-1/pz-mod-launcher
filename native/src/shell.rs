@@ -122,6 +122,13 @@ pub fn load_environment(_: &Rc<State>) {
     );
 }
 
+pub fn created(s: &Rc<State>, p: pzmm_app::ProfileSummary, import: bool) {
+    if import && p.total == 0 {
+        s.notify(s.t("profile.nothing_to_import"));
+    }
+    load_profiles(s, Some(p.id));
+}
+
 pub fn load_profiles(_: &Rc<State>, open: Option<String>) {
     attempt(
         |x| x.profiles(),

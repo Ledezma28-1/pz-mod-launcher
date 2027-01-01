@@ -970,7 +970,8 @@ pub fn show(s: &Rc<State>) {
             _ => 0,
         };
         ui.set_state(state);
-        ui.set_error(error.clone().unwrap_or_default().into());
+        let again = |e: String| s.fill("perf.unreadable_why", &[("e", &e)]);
+        ui.set_error(error.clone().map(again).unwrap_or_default().into());
         if state == 1 {
             options(s, &v, k.picked);
         }
@@ -984,7 +985,7 @@ pub fn show(s: &Rc<State>) {
             if view != "history" {
                 let text = error.map_or_else(
                     || s.t("perf.none.text"),
-                    |e| format!("{}: {e}", s.t("perf.unreadable")),
+                    |e| format!("{}. {}", s.t("perf.unreadable"), again(e)),
                 );
                 ui.set_blocks(list(vec![said(7, text)]));
             }

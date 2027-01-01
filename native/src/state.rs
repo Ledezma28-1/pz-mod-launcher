@@ -194,6 +194,10 @@ fn is_address(target: &str) -> bool {
 }
 
 pub fn open_outside(target: &str) -> R<()> {
+    #[cfg(feature = "demo")]
+    if crate::demo::asked() {
+        return Ok(());
+    }
     if is_address(target) {
         return pzmm_core::platform::open_address(target);
     }
