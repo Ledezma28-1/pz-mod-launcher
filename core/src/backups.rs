@@ -34,6 +34,11 @@ pub struct Manifest {
     pub files: Vec<BackupEntry>,
 }
 
+pub fn sha256_of(bytes: &[u8]) -> String {
+    let h = Sha256::digest(bytes);
+    h.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 pub fn sha256(path: &Path) -> CoreResult<String> {
     let mut f = File::open(paths::long(path)).map_err(Error::io(path))?;
     let mut h = Sha256::new();

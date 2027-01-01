@@ -10,8 +10,8 @@ export global Settings {
     in property <int> theme; in property <int> palette; in property <[Swatch]> swatches; in property <int> scale: 100; in property <int> motion;
     callback set-theme(int); callback set-palette(int); callback set-scale(int); callback set-motion(int);
     in property <bool> ready;
-    in property <int> window; in property <bool> integrity; in property <bool> copies; in property <int> keep: 5; in property <[string]> numbers;
-    callback set-window(int); callback set-integrity(bool); callback set-copies(bool); callback set-keep(int);
+    in property <int> window; in property <bool> integrity; in property <bool> copies; in property <int> keep: 5; in property <bool> ws-status; in property <[string]> numbers;
+    callback set-window(int); callback set-integrity(bool); callback set-copies(bool); callback set-keep(int); callback set-ws-status(bool);
     in property <bool> minimize-note;
     in-out property <Draft> draft; in property <bool> saved; in property <string> draft-error;
     callback save-draft();
@@ -177,6 +177,7 @@ export component SettingsScreen inherits Scroll {
 
             Title { text: Tr.t("settings.section.workshop"); }
             Group { tag: Tr.t("settings.steam"); Left { Select { name: Tr.t("settings.steam"); options: Settings.idle-texts; current: Settings.idle; picked(i) => { Settings.set-idle(i); } } } Help { room: root.room; text: Tr.t("settings.steam_help"); } }
+            if Settings.ready : Group { Left { Check { text: Tr.t("settings.ws_status"); tall: 28px; on: Settings.ws-status; toggled(v) => { Settings.set-ws-status(v); } } } Help { room: root.room; text: Tr.t("settings.ws_status_help"); } }
             Group { Left { Btn { icon: @image-url("icons/refresh-cw-1_75.svg"); text: Tr.t("settings.rescan"); enabled: !Settings.reading; clicked => { Settings.rescan(); } } } }
 
             Title { text: Tr.t("settings.section.maintenance"); }

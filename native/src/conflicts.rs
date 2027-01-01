@@ -12,7 +12,9 @@ use crate::profile;
 use crate::state::{State, job};
 use crate::{ConflictLine, ConflictRow, Conflicts, FixButton, Keep, words};
 
-const GROUPS: [&str; 6] = ["load", "java", "order", "lua", "files", "game"];
+const GROUPS: [&str; 8] = [
+    "load", "java", "order", "broken", "memory", "lua", "files", "game",
+];
 
 fn group_of(h: &Finding) -> &'static str {
     match h.kind {
@@ -25,7 +27,8 @@ fn group_of(h: &Finding) -> &'static str {
         | Kind::ZbApproval { .. }
         | Kind::ZbModNotEnabled
         | Kind::JavaPatchOverlap { .. }
-        | Kind::JavaLinkBroken { .. } => "java",
+        | Kind::JavaLinkBroken { .. }
+        | Kind::JavaCan { .. } => "java",
         Kind::Cycle { .. } | Kind::Incompatible { .. } | Kind::DuplicatedId { .. } => "order",
         Kind::OverriddenFiles { .. }
         | Kind::OverridesGame { .. }
@@ -34,7 +37,9 @@ fn group_of(h: &Finding) -> &'static str {
         | Kind::MapCellsShared { .. }
         | Kind::MapOverTown { .. } => "files",
         Kind::ModifiedInstall { .. } => "game",
+        Kind::MemoryShort { .. } => "memory",
         Kind::LuaGlobalReplaced { .. } => "lua",
+        Kind::LuaBroken { .. } => "broken",
         _ => "load",
     }
 }
@@ -402,6 +407,20 @@ fn finding(
         Kind::OverridesGame { files, .. } if !files.is_empty() => {
             lines.push(line(2, files.join(" · ")))
         }
+        Kind::LuaBroken { files, total } => {
+            lines.extend(files.iter().map(|(f, b)| line(0, words::broken(f, b, l))));
+            if *total > files.len() {
+                lines.push(line(
+                    1,
+                    s.count("conflict.lua_broken_more", total - files.len()),
+                ));
+            }
+        }
+        Kind::JavaCan { risks, .. } => lines.extend(
+            risks
+                .iter()
+                .map(|r| line(i32::from(!r.what.serious()), words::risk(r, l))),
+        ),
         _ if many(h) => {
             for m in &h.mods {
                 let others: Vec<_> = if all_declare {

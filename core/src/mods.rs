@@ -47,6 +47,8 @@ pub(crate) struct ModData {
     maps: OnceLock<Vec<String>>,
     pub(crate) scripts: OnceLock<Scripts>,
     pub(crate) lua_defs: OnceLock<LuaDefs>,
+    pub(crate) lua_broken: OnceLock<LuaBroken>,
+    pub(crate) java: Mutex<Option<crate::java_review::Kept>>,
     pub(crate) hashes: Mutex<HashMap<String, Option<String>>>,
     pub(crate) kept: Mutex<crate::mod_cache::Kept>,
 }
@@ -58,6 +60,7 @@ pub(crate) struct Scripts {
 }
 
 pub(crate) type LuaDefs = HashMap<String, Vec<crate::lua::Def>>;
+pub(crate) type LuaBroken = Vec<(String, crate::lua::Broken)>;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct FileIndex {
@@ -236,12 +239,26 @@ impl ScannedMod {
 
     pub fn lua_definitions(&self) -> &std::collections::HashMap<String, Vec<crate::lua::Def>> {
         self.data.lua_defs.get_or_init(|| {
-            self.relative_paths()
+            let mut broken = Vec::new();
+            let defs = self
+                .relative_paths()
                 .iter()
                 .filter(|r| crate::lua::is_code(r))
-                .filter_map(|r| Some((r.clone(), crate::lua::definitions_of(&self.path_of(r)?))))
-                .collect()
+                .filter_map(|r| {
+                    let (defs, fault) = crate::lua::read_of(&self.path_of(r)?);
+                    broken.extend(fault.map(|f| (r.clone(), f)));
+                    Some((r.clone(), defs))
+                })
+                .collect();
+            broken.sort_by(|a: &(String, _), b| a.0.cmp(&b.0));
+            let _ = self.data.lua_broken.set(broken);
+            defs
         })
+    }
+
+    pub fn lua_broken(&self) -> &[(String, crate::lua::Broken)] {
+        self.lua_definitions();
+        self.data.lua_broken.get().map_or(&[], Vec::as_slice)
     }
 
     pub fn lua_all(mods: &[&ScannedMod]) {

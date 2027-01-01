@@ -990,6 +990,7 @@ fn context_of<'a>(
         maps: p.maps.clone(),
         sections: p.sections.clone(),
         urban: pzmm_core::maps::game_urban(&j.folder),
+        known: Default::default(),
     }
 }
 

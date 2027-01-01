@@ -355,6 +355,15 @@ fn process_path(pid: u32) -> Option<std::path::PathBuf> {
     }
 }
 
+pub fn total_memory() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: plain numbers, and the call asks for the size of the structure in its first field
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: `m` lives through the call
+    (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then_some(m.ullTotalPhys)
+}
+
 pub fn free_space(folder: &Path) -> Option<u64> {
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let path = width(&folder.to_string_lossy());
@@ -447,6 +456,7 @@ impl Drop for Http {
 
 pub(crate) fn https_get(
     url: &str,
+    form: Option<&str>,
     most: usize,
     mut progress: Option<super::Progress>,
 ) -> Result<Vec<u8>, String> {
@@ -470,7 +480,7 @@ pub(crate) fn https_get(
         width("PZModManager"),
         width(host),
         width(path),
-        width("GET"),
+        width(if form.is_some() { "POST" } else { "GET" }),
     );
     // SAFETY: every text ends in 0 and every buffer lives through its call, with its size; the
     // handles are checked before they are used and closed by `Http`, the inner ones first.
@@ -503,7 +513,14 @@ pub(crate) fn https_get(
             ),
             "WinHttpOpenRequest",
         )?;
-        if WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0) == 0
+        let head = width("Content-Type: application/x-www-form-urlencoded");
+        let (head, head_len) = match form {
+            Some(_) => (head.as_ptr(), head.len() as u32 - 1),
+            None => (null(), 0),
+        };
+        let body = form.unwrap_or_default();
+        let (at, len) = (body.as_ptr().cast(), body.len() as u32);
+        if WinHttpSendRequest(request.0, head, head_len, at, len, len, 0) == 0
             || WinHttpReceiveResponse(request.0, null_mut()) == 0
         {
             return Err(failed("el servidor no responde"));

@@ -172,6 +172,7 @@ pub fn connect(s: &Rc<State>) {
     });
     ui.on_set_integrity(|v| change(|x| x.integrity_check = v));
     ui.on_set_copies(|v| change(|x| x.save_copies = v));
+    ui.on_set_ws_status(|v| change(|x| x.workshop_status = v));
     ui.on_set_keep(|n| change(|x| x.save_copies_keep = n as u8));
     ui.on_set_update_mode(|i| change(|x| x.update_mode = UPDATES[i as usize]));
     on!(ui, on_save_draft, |s| save_draft(&s));
@@ -444,6 +445,7 @@ pub fn show(s: &Rc<State>) {
         ui.set_window(at(&WINDOWS, &x.window_on_play));
         ui.set_integrity(x.integrity_check);
         ui.set_copies(x.save_copies);
+        ui.set_ws_status(x.workshop_status);
         ui.set_keep(x.save_copies_keep.into());
         ui.set_update_mode(at(&UPDATES, &x.update_mode));
         ui.set_ready(true);

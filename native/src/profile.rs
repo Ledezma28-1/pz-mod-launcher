@@ -548,6 +548,30 @@ pub fn fix(s: &Rc<State>, fix: Fix) {
         Fix::Disable(m) => one(s, Some(named("Disable", &m)), m, false, true),
         Fix::OpenWorkshop(id) => workshop::go(s, Some(id), false),
         Fix::UpdateZb => s.ui.global::<Shell>().set_screen(Screen::Zb),
+        Fix::ProfileSettings => s.ui.global::<Profile>().set_tab(Tab::Settings),
+        Fix::Fine(f, on) => run(
+            s,
+            Some(s.t(if on {
+                "conflict.done.Fine"
+            } else {
+                "conflict.done.FineOff"
+            })),
+            move |x, _| {
+                let before = x.fine(f.clone(), on)?;
+                let undo: Undo = Box::new(move |x| {
+                    match before {
+                        Some(f) => x.fine(f, true),
+                        None => x.fine(f, !on),
+                    }
+                    .map(|_| ())
+                });
+                Ok(Did {
+                    view: None,
+                    undo: Some(undo),
+                })
+            },
+            |_, _| (),
+        ),
         Fix::Win(m, rivals) => edit(
             s,
             named("Win", &m),

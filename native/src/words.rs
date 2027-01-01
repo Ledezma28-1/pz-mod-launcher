@@ -1,8 +1,11 @@
-use pzmm_core::conflicts::{Finding, Fix, Kind, LuaFn, Pair, Severity};
+use pzmm_core::conflicts::{Finding, Fix, Kind, LuaFn, Pair, Severity, Since};
+use pzmm_core::java_review::{Risk, What};
+use pzmm_core::lua::{Broken, Fault};
 use pzmm_core::zb::ApprovalState;
 
 use crate::groups::Cluster;
 use crate::texts::{error_inside, fill, text};
+use crate::when;
 
 fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
@@ -175,6 +178,15 @@ pub fn cause(h: &Finding, id: &str, l: &str) -> String {
             "tras {after}: no se aplica"
         ),
         Kind::ModifiedInstall { .. } => say!(en, "game modified", "juego modificado"),
+        Kind::MemoryShort { .. } => say!(en, "low memory", "poca memoria"),
+        Kind::WorkshopGone { .. } => say!(en, "withdrawn", "retirado"),
+        Kind::WorkshopLeft { .. } => say!(en, "not maintained", "sin mantener"),
+        Kind::LuaBroken { .. } => say!(en, "broken Lua", "Lua roto"),
+        Kind::JavaCan {
+            since: Since::NotBySteam,
+            ..
+        } => say!(en, "changed on this PC", "cambió en tu PC"),
+        Kind::JavaCan { .. } => say!(en, "check its Java", "mira su Java"),
     }
 }
 
@@ -206,6 +218,8 @@ pub fn why(h: &Finding, l: &str) -> String {
             let chain: Vec<_> = because.iter().map(|b| quoted(b, en)).collect();
             fill("conflict.why.wontload", l, &[("c", &chain.join(" → "))])
         }
+        Kind::WorkshopGone { .. } => text("conflict.why.gone", l),
+        Kind::WorkshopLeft { says } => fill("conflict.why.left", l, &[("s", says)]),
         _ => finding(h, l),
     }
 }
@@ -248,6 +262,120 @@ pub fn cluster_title(c: &Cluster, l: &str) -> String {
     }
 }
 
+pub fn risk(r: &Risk, l: &str) -> String {
+    let en = l == "en";
+    let what = match r.what {
+        What::Programs => say!(en, "Starts other programs", "Abre otros programas"),
+        What::Internet => say!(en, "Connects to the internet", "Se conecta a internet"),
+        What::Native => say!(
+            en,
+            "Uses native code (not Java)",
+            "Usa código nativo (no es Java)"
+        ),
+        What::LoadsCode => say!(
+            en,
+            "Loads code that isn’t in its JAR",
+            "Carga código que no está en su JAR"
+        ),
+        What::Hidden => say!(
+            en,
+            "Hides a file under a different extension",
+            "Esconde un archivo con otra extensión"
+        ),
+        What::Obfuscated => say!(
+            en,
+            "The names in its code are hidden",
+            "Los nombres de su código están ocultos"
+        ),
+        What::Loose => say!(en, "Brings a loose program", "Trae un programa suelto"),
+        What::Script => say!(en, "Brings a loose script", "Trae un script suelto"),
+        What::Unreadable => say!(
+            en,
+            "Has code that can’t be read",
+            "Tiene código que no se puede leer"
+        ),
+        What::Text => say!(
+            en,
+            "Contains a text malware often uses",
+            "Contiene un texto habitual en programas maliciosos"
+        ),
+        What::Files => say!(en, "Writes or deletes files", "Escribe o borra archivos"),
+        What::Reflection => say!(
+            en,
+            "Uses reflection (reaches the inside of other code)",
+            "Usa reflexión (accede por dentro a otro código)"
+        ),
+        What::Patches => say!(
+            en,
+            "Changes classes while the game runs",
+            "Cambia clases mientras el juego funciona"
+        ),
+        What::Clipboard => say!(
+            en,
+            "Uses the clipboard or the mouse",
+            "Usa el portapapeles o el ratón"
+        ),
+    };
+    let more = match r.times.saturating_sub(1) {
+        0 => String::new(),
+        n => say!(en, " and {n} more", " y {n} más"),
+    };
+    let (at, with) = (&r.at, &r.with);
+    match (at.is_empty(), with.is_empty()) {
+        (true, _) => what,
+        (_, true) => format!("{what}: {at}{more}"),
+        _ => say!(
+            en,
+            "{what}: {with} in {at}{more}",
+            "{what}: {with} en {at}{more}"
+        ),
+    }
+}
+
+fn called_fine(h: &Finding) -> bool {
+    h.fixes.iter().any(|f| matches!(f, Fix::Fine(_, false)))
+}
+
+pub fn risks(h: &Finding, l: &str) -> String {
+    let Kind::JavaCan { risks, .. } = &h.kind else {
+        return String::new();
+    };
+    risks
+        .iter()
+        .map(|r| format!("\n· {}", risk(r, l)))
+        .collect()
+}
+
+pub fn broken(file: &str, b: &Broken, l: &str) -> String {
+    let en = l == "en";
+    let line = b.line;
+    let why = match &b.fault {
+        Fault::Text => say!(en, "a text is not closed", "hay un texto sin cerrar"),
+        Fault::Long => say!(
+            en,
+            "a long text or comment is not closed",
+            "hay un texto o un comentario largo sin cerrar"
+        ),
+        Fault::Open(x) => say!(
+            en,
+            "the “{x}” on this line is never closed",
+            "el «{x}» de esta línea no se cierra"
+        ),
+        Fault::Close(x) => say!(en, "there is one “{x}” too many", "sobra un «{x}»"),
+    };
+    say!(
+        en,
+        "{file}, line {line}: {why}",
+        "{file}, línea {line}: {why}"
+    )
+}
+
+pub fn gb(mb: f64, l: &str) -> String {
+    let v = mb / 1024.0;
+    let digits = usize::from((v - v.round()).abs() >= 0.05);
+    format!("{} GB", when::decimal(v, digits, l))
+}
+
 fn fix_mod(a: &Fix) -> String {
     match a {
         Fix::Win(x, _)
@@ -258,7 +386,7 @@ fn fix_mod(a: &Fix) -> String {
         | Fix::Disable(x)
         | Fix::RemoveCopy(x) => x.clone(),
         Fix::OpenWorkshop(id) => id.to_string(),
-        Fix::Accept(_) | Fix::UpdateZb => String::new(),
+        Fix::Accept(_) | Fix::UpdateZb | Fix::ProfileSettings | Fix::Fine(..) => String::new(),
     }
 }
 
@@ -274,6 +402,9 @@ fn fix_name(a: &Fix) -> &'static str {
         Fix::Keep(..) => "Keep",
         Fix::MoveToSection(..) => "MoveToSection",
         Fix::UseId(..) => "UseId",
+        Fix::ProfileSettings => "ProfileSettings",
+        Fix::Fine(_, true) => "Fine",
+        Fix::Fine(_, false) => "FineOff",
     }
 }
 
@@ -307,7 +438,9 @@ pub fn fix_help(a: &Fix, l: &str) -> Option<String> {
     match a {
         Fix::Win(d, r) => Some(fill(&key, l, &[("d", d), ("r", &names(r))])),
         Fix::Keep(_, r) => Some(fill(&key, l, &[("r", &names(r))])),
-        Fix::Accept(_) | Fix::MoveToSection(..) | Fix::UseId(..) => Some(text(&key, l)),
+        Fix::Accept(_) | Fix::MoveToSection(..) | Fix::UseId(..) | Fix::Fine(_, true) => {
+            Some(text(&key, l))
+        }
         _ => None,
     }
 }
@@ -408,6 +541,14 @@ pub fn lua(f: &LuaFn, wins: Option<&str>, l: &str) -> String {
 }
 
 pub fn finding(h: &Finding, l: &str) -> String {
+    let said = sentence(h, l);
+    if called_fine(h) && !matches!(h.kind, Kind::JavaCan { .. }) {
+        return format!("{said} {}", text("conflict.fine_said", l));
+    }
+    said
+}
+
+fn sentence(h: &Finding, l: &str) -> String {
     let en = l == "en";
     let m = h.mods.join(", ");
     let ms = h
@@ -784,6 +925,77 @@ pub fn finding(h: &Finding, l: &str) -> String {
             en,
             "“{m}” asks to load after “{after}”, which is in the later section “{section}”. The automatic order doesn’t cross sections, so it isn’t applied.",
             "«{m}» pide cargar después de «{after}», que está en la sección posterior «{section}». El orden automático no cruza secciones, así que no se aplica."
+        ),
+        Kind::MemoryShort { advice, has } => {
+            let has =
+                pzmm_core::memory::mb_of(has).map_or_else(|| has.clone(), |mb| gb(mb.into(), l));
+            let need = gb(f64::from(advice.gb) * 1024.0, l);
+            let n = advice.mods;
+            match advice.measured_mb.map(|mb| gb(mb, l)) {
+                Some(used) => say!(
+                    en,
+                    "This profile gives the game {has} of memory and it needs about {need}: in its last measured session the game used {used}.",
+                    "Este perfil da al juego {has} de memoria y necesita unos {need}: en la última sesión medida el juego usó {used}."
+                ),
+                None => say!(
+                    en,
+                    "This profile gives the game {has} of memory. With {n} mods it should have about {need}. It is an estimate.",
+                    "Este perfil da al juego {has} de memoria. Con {n} mods conviene que tenga unos {need}. Es una estimación."
+                ),
+            }
+        }
+        Kind::WorkshopGone { .. } => say!(
+            en,
+            "“{m}” is no longer in the Workshop: it was removed, or its author hid it. Your copy still works, but it will get no updates and nobody else can download it.",
+            "«{m}» ya no está en el Workshop: lo han retirado o su autor lo ha ocultado. Tu copia sigue funcionando, pero no recibirá actualizaciones y nadie más podrá descargarlo."
+        ),
+        Kind::WorkshopLeft { says } => say!(
+            en,
+            "The author of “{m}” says in the Workshop that it is no longer maintained: “{says}”.",
+            "El autor de «{m}» dice en el Workshop que ya no lo mantiene: «{says}»."
+        ),
+        Kind::LuaBroken { total, .. } => {
+            let n = if en {
+                count(*total, "Lua file", "Lua files")
+            } else {
+                count(*total, "archivo Lua", "archivos Lua")
+            };
+            say!(
+                en,
+                "The game can’t read {n} of “{m}”, so that part of the mod does nothing. Only its author can fix it.",
+                "El juego no puede leer {n} de «{m}», así que esa parte del mod no hace nada. Solo puede arreglarlo su autor."
+            )
+        }
+        Kind::JavaCan {
+            since: Since::NotBySteam,
+            ..
+        } => say!(
+            en,
+            "The files of “{m}” changed after you marked it as fine, and Steam had not updated it: something else on your PC changed them. Reinstall the mod if it wasn’t you.",
+            "Los archivos de «{m}» han cambiado desde que lo diste por bueno, y Steam no lo había actualizado: los cambió otra cosa en tu PC. Si no fuiste tú, reinstala el mod."
+        ),
+        Kind::JavaCan {
+            since: Since::Changed,
+            ..
+        } => say!(
+            en,
+            "“{m}” is not what you marked as fine: it was updated, or it uses other files with this version of the game. Its Java code does things worth a look.",
+            "«{m}» ya no es lo que diste por bueno: se ha actualizado o usa otros archivos con esta versión del juego. Su código Java hace cosas que conviene mirar."
+        ),
+        Kind::JavaCan { .. } if called_fine(h) => say!(
+            en,
+            "You marked the Java code of “{m}” as fine. What it can do:",
+            "Diste por bueno el código Java de «{m}». Lo que puede hacer:"
+        ),
+        Kind::JavaCan { .. } if h.severity == Severity::Detail => say!(
+            en,
+            "What the Java code of “{m}” can do:",
+            "Lo que puede hacer el código Java de «{m}»:"
+        ),
+        Kind::JavaCan { .. } => say!(
+            en,
+            "The Java code of “{m}” does things worth a look. That doesn’t make it bad: some good mods need them.",
+            "El código Java de «{m}» hace cosas que conviene mirar. Eso no significa que sea malo: hay mods buenos que las necesitan."
         ),
         Kind::ModifiedInstall { detail } => {
             let d = error_inside(detail, l);

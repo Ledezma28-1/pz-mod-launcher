@@ -20,6 +20,8 @@ pub struct Measurement {
     pub mods_loaded_s: Option<f64>,
     #[serde(default)]
     pub without: Option<String>,
+    #[serde(default)]
+    pub active: Option<usize>,
 }
 
 pub fn save(profile_dir: &Path, m: &Measurement) -> CoreResult<()> {
@@ -122,6 +124,8 @@ struct Light {
     mods_loaded_s: Option<f64>,
     #[serde(default)]
     without: Option<String>,
+    #[serde(default)]
+    active: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +164,16 @@ pub fn headers(profile_dir: &Path) -> Vec<Header> {
             jfr: m.jfr.map(JfrFigures::from),
         })
         .collect()
+}
+
+pub fn heap_peak(profile_dir: &Path, active: usize) -> Option<f64> {
+    let alike = |then: usize| then.abs_diff(active) <= 5.max(active / 10);
+    newest::<Light>(profile_dir)
+        .filter(|m| m.without.is_none() && m.view.played_s >= crate::memory::LONG_ENOUGH_S)
+        .filter(|m| m.active.is_some_and(alike))
+        .find_map(|m| m.jfr)
+        .map(|j| JfrFigures::from(j).heap_peak_mb)
+        .filter(|mb| *mb > 0.0)
 }
 
 pub fn baseline(profile_dir: &Path) -> Option<u64> {

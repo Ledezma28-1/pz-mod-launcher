@@ -136,6 +136,8 @@ pub struct ProfileSettings {
     pub meter_memory: bool,
     #[serde(default)]
     pub meter_options: Vec<MeterOption>,
+    #[serde(default)]
+    pub memory: Option<pzmm_core::memory::Advice>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -331,6 +333,7 @@ impl ProfileView {
                 meter: p.launch.meter,
                 meter_memory: p.launch.meter_memory,
                 meter_options: Vec::new(),
+                memory: None,
             },
         }
     }

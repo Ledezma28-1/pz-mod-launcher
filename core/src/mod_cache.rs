@@ -5,9 +5,9 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::mods::{FileIndex, LuaDefs, ScannedMod, Scripts, Source, in_threads};
+use crate::mods::{FileIndex, LuaBroken, LuaDefs, ScannedMod, Scripts, Source, in_threads};
 
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 fn app() -> String {
     format!("{}-{FORMAT}", env!("CARGO_PKG_VERSION"))
@@ -29,6 +29,7 @@ struct Out<'a> {
     index: &'a FileIndex,
     scripts: Option<&'a Scripts>,
     lua: Option<&'a LuaDefs>,
+    lua_broken: Option<&'a LuaBroken>,
     hashes: HashMap<&'a str, &'a str>,
 }
 
@@ -40,6 +41,7 @@ struct Saved {
     index: FileIndex,
     scripts: Option<Scripts>,
     lua: Option<LuaDefs>,
+    lua_broken: Option<LuaBroken>,
     hashes: HashMap<String, String>,
 }
 
@@ -109,6 +111,7 @@ fn fill_one(dir: &Path, m: &ScannedMod, manifest: Manifest) -> Option<()> {
         let _ = d.scripts.set(x);
     }
     if let Some(x) = s.lua {
+        let _ = d.lua_broken.set(s.lua_broken.unwrap_or_default());
         let _ = d.lua_defs.set(x);
     }
     lock(&d.hashes).extend(s.hashes.into_iter().map(|(k, v)| (k, Some(v))));
@@ -140,6 +143,7 @@ fn save_one(dir: &Path, m: &ScannedMod, manifest: Manifest) -> Option<()> {
         index,
         scripts: m.data.scripts.get(),
         lua: m.data.lua_defs.get(),
+        lua_broken: m.data.lua_broken.get(),
         hashes: hashes
             .iter()
             .filter_map(|(k, v)| Some((k.as_str(), v.as_deref()?)))

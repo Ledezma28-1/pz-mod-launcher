@@ -11,7 +11,7 @@ use crate::order::list;
 use crate::profile::{self, Did};
 use crate::settings::{POLICIES, ZB_USES};
 use crate::state::{State, attempt, state};
-use crate::{ProfileDraft, ProfileForm, shell};
+use crate::{ProfileDraft, ProfileForm, shell, words};
 
 thread_local! {
     static OF: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -96,6 +96,34 @@ pub fn show(s: &Rc<State>, entered: bool) {
         names.push(name);
         meters.push((o.kind, o.unavailable.is_none()));
     }
+    let advice = x.memory.as_ref().map(|a| {
+        let l = s.language();
+        let gb = |gb: f64| words::gb(gb * 1024.0, &l);
+        let n = gb(a.gb.into());
+        let why = match a.measured_mb {
+            Some(mb) => s.fill(
+                "settings.memory_measured",
+                &[
+                    ("u", &words::gb(mb, &l)),
+                    ("n", &n),
+                    ("r", &gb(a.ram_gb.saturating_sub(a.gb).into())),
+                ],
+            ),
+            None => s.fill("settings.memory_estimate", &[("k", &a.mods.to_string())]),
+        };
+        let xmx = format!("{}g", a.gb);
+        (
+            s.fill("settings.memory_advice", &[("n", &n)]),
+            why,
+            s.fill("settings.memory_use", &[("x", &n)]),
+            xmx,
+        )
+    });
+    let (advice, why, using, xmx) = advice.unwrap_or_default();
+    ui.set_advice(advice.into());
+    ui.set_advice_why(why.into());
+    ui.set_advice_use(using.into());
+    ui.set_advice_xmx(xmx.into());
     let at = |all: &[&str], x: &str| all.iter().position(|y| *y == x).unwrap_or(0) as i32;
     ui.set_meters(list(names.into_iter().map(Into::into).collect()));
     let meter = x
@@ -147,6 +175,7 @@ fn save(s: &Rc<State>, d: ProfileDraft, then: impl FnOnce(&Rc<State>) + Send + '
         meter,
         meter_memory: d.memory,
         meter_options: Vec::new(),
+        memory: None,
     };
     let name = d.name.trim().to_string();
     let new = (!name.is_empty() && Some(&name) != old.as_ref()).then_some(name);

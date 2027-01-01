@@ -843,7 +843,7 @@ pub enum ApprovalState {
     Pending,
 }
 
-fn jar_hash(jar: &Path) -> crate::CoreResult<String> {
+pub(crate) fn jar_hash(jar: &Path) -> crate::CoreResult<String> {
     type Cache =
         std::sync::Mutex<std::collections::HashMap<PathBuf, (u64, std::time::SystemTime, String)>>;
     static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();

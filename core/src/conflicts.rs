@@ -147,6 +147,31 @@ pub enum Kind {
         accepted: bool,
         movable: bool,
     },
+    MemoryShort {
+        advice: crate::memory::Advice,
+        has: String,
+    },
+    WorkshopGone {
+        item: u64,
+    },
+    WorkshopLeft {
+        says: String,
+    },
+    LuaBroken {
+        files: Vec<(String, crate::lua::Broken)>,
+        total: usize,
+    },
+    JavaCan {
+        risks: Vec<crate::java_review::Risk>,
+        since: Since,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Since {
+    Same,
+    Changed,
+    NotBySteam,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -217,6 +242,8 @@ pub enum Fix {
     Keep(String, Vec<String>),
     MoveToSection(String, String),
     UseId(String, String),
+    ProfileSettings,
+    Fine(crate::fine::Fine, bool),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -433,6 +460,26 @@ impl Finding {
                 "“{m}” asks to load after “{after}”, which is in the later section “{section}”: it is not applied"
             ),
             Kind::ModifiedInstall { detail } => format!("modified game installation: {detail}"),
+            Kind::MemoryShort { advice, has } => format!(
+                "the profile gives Java {} and its mods need about {} GB",
+                if has.is_empty() { "the game's 3 GB" } else { has },
+                advice.gb
+            ),
+            Kind::WorkshopGone { item } => format!("“{m}”: its Workshop item ({item}) is no longer published"),
+            Kind::WorkshopLeft { says } => format!("“{m}”: its author says “{says}”"),
+            Kind::LuaBroken { files, total } => format!(
+                "“{m}”: the game cannot compile {total} Lua file(s): {}",
+                files.iter().map(|(f, b)| format!("{f}:{}", b.line)).collect::<Vec<_>>().join(", ")
+            ),
+            Kind::JavaCan { risks, since } => format!(
+                "“{m}” can: {}{}",
+                risks.iter().map(|r| format!("{:?} ({})", r.what, r.at)).collect::<Vec<_>>().join(", "),
+                match since {
+                    Since::Same => "",
+                    Since::Changed => "; it changed since you called it fine",
+                    Since::NotBySteam => "; its files changed and Steam did not update it",
+                }
+            ),
         }
     }
 }
@@ -489,6 +536,15 @@ pub fn used_copy<'a>(copies: &[&'a ScannedMod]) -> Option<&'a ScannedMod> {
     if there.next().is_some() { None } else { used }
 }
 
+#[derive(Default)]
+pub struct Known {
+    pub memory: Option<crate::memory::Advice>,
+    pub xmx: String,
+    pub workshop: BTreeMap<u64, crate::workshop_status::Status>,
+    pub updated: BTreeMap<u64, u64>,
+    pub fine: Vec<crate::fine::Fine>,
+}
+
 pub struct Context<'a> {
     pub game: Version,
     pub game_files: Option<&'a std::collections::BTreeSet<String>>,
@@ -502,6 +558,7 @@ pub struct Context<'a> {
     pub maps: Vec<String>,
     pub sections: Vec<String>,
     pub urban: Option<std::sync::Arc<crate::maps::Urban>>,
+    pub known: Known,
 }
 
 pub struct ProfileEntry<'a> {
@@ -655,12 +712,7 @@ fn with_game_lua<R>(
                     s.spawn(move || {
                         chunk
                             .iter()
-                            .map(|r| {
-                                (
-                                    r.to_string(),
-                                    crate::lua::definitions_of(&game_path(game, r)),
-                                )
-                            })
+                            .map(|r| (r.to_string(), crate::lua::read_of(&game_path(game, r)).0))
                             .collect::<Vec<_>>()
                     })
                 })
@@ -2489,6 +2541,8 @@ pub fn analyze_with(
         }
     }
 
+    out.extend(known_findings(&all_found, &ctx.known));
+
     for m in &ctx.modifications {
         let (Modification::Pzopt { .. } | Modification::LooseClasses { .. }) = m else {
             continue;
@@ -2507,6 +2561,100 @@ pub fn analyze_with(
             if pairs.iter().any(|p| p.total_lost > 0 && p.warns()));
         (h.severity, !lost)
     });
+    out
+}
+
+fn known_findings(found: &[(&ProfileEntry, &ScannedMod)], known: &Known) -> Vec<Finding> {
+    use crate::fine::{About, Fine};
+    use crate::java_review::all_files;
+    let mut out = Vec::new();
+    if let Some(a) = known.memory.as_ref().filter(|a| a.short(&known.xmx)) {
+        out.push(Finding {
+            severity: Severity::Warning,
+            mods: vec![],
+            kind: Kind::MemoryShort {
+                advice: a.clone(),
+                has: known.xmx.trim().to_string(),
+            },
+            fixes: vec![Fix::ProfileSettings],
+        });
+    }
+    for (e, m) in found {
+        let item = match m.source {
+            crate::mods::Source::Workshop { id } => Some(id),
+            _ => None,
+        };
+        let id = normalize_id(&e.id);
+        let updated = item.and_then(|i| known.updated.get(&i).copied());
+        let before = |about| {
+            known
+                .fine
+                .iter()
+                .find(|f| f.about == about && f.mod_id == id)
+        };
+        let mut add = |severity, kind, about, mark: String| {
+            let fine = before(about).is_some_and(|f| f.mark == mark);
+            let f = Fine {
+                about,
+                mod_id: id.clone(),
+                mark,
+                updated,
+            };
+            out.push(Finding {
+                severity: if fine { Severity::Detail } else { severity },
+                mods: vec![e.id.clone()],
+                kind,
+                fixes: vec![Fix::Fine(f, !fine)],
+            });
+        };
+        if let Some((item, s)) = item.and_then(|i| Some((i, known.workshop.get(&i)?))) {
+            if s.gone {
+                let kind = Kind::WorkshopGone { item };
+                add(Severity::Warning, kind, About::Gone, String::new());
+            } else if let Some(says) = &s.left {
+                let kind = Kind::WorkshopLeft { says: says.clone() };
+                add(Severity::Info, kind, About::Left, says.clone());
+            }
+        }
+        let broken = m.lua_broken();
+        if !broken.is_empty() {
+            let mark: Vec<String> = broken
+                .iter()
+                .map(|(f, b)| format!("{f}:{}:{:?}", b.line, b.fault))
+                .collect();
+            let kind = Kind::LuaBroken {
+                files: broken.iter().take(SHOWS).cloned().collect(),
+                total: broken.len(),
+            };
+            add(Severity::Warning, kind, About::Lua, mark.join(" "));
+        }
+        if [Some(zb::WORKSHOP_STABLE), Some(zb::WORKSHOP_BETA)].contains(&item) {
+            continue;
+        }
+        if let Some((risks, mark)) = crate::java_review::of_mod(m).filter(|(r, _)| !r.is_empty()) {
+            let serious = risks.iter().any(|r| r.what.serious());
+            let since = match before(About::Java) {
+                Some(f) if f.mark != mark => match (f.updated, updated) {
+                    (Some(a), Some(b)) if a == b && all_files(&f.mark) != all_files(&mark) => {
+                        Since::NotBySteam
+                    }
+                    _ => Since::Changed,
+                },
+                _ => Since::Same,
+            };
+            if serious || since == Since::NotBySteam {
+                let kind = Kind::JavaCan { risks, since };
+                add(Severity::Warning, kind, About::Java, mark);
+            } else {
+                out.push(Finding {
+                    severity: Severity::Detail,
+                    mods: vec![e.id.clone()],
+                    kind: Kind::JavaCan { risks, since },
+                    fixes: vec![],
+                });
+            }
+        }
+    }
     out
 }
 

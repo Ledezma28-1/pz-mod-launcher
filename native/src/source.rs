@@ -137,6 +137,7 @@ from! {
     apply_order(id: String, section: Option<String>) -> Layout = profile_apply_order, |app| pzmm_app::profile_apply_order(app, id, section);
     win(id: String, mod_id: String, rivals: Vec<String>) -> Layout = profile_win, |app| pzmm_app::profile_win(app, id, mod_id, rivals);
     accept(id: String, pairs: Vec<(String, String)>) -> Layout = profile_accept, |app| pzmm_app::profile_accept(id, pairs);
+    fine(f: pzmm_core::fine::Fine, on: bool) -> Option<pzmm_core::fine::Fine> = mod_fine, |app| pzmm_app::mod_fine(app, f, on);
     change_id(id: String, old: String, now: String) -> () = profile_change_id, |app| pzmm_app::profile_change_id(id, old, now);
     game_list(id: String) -> Option<GameListChange> = profile_game_list, |app| pzmm_app::profile_game_list(id);
     take_game_list(id: String) -> () = profile_take_game_list, |app| pzmm_app::profile_take_game_list(app, id);

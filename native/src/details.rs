@@ -138,7 +138,7 @@ fn findings(s: &State, v: &ProfileView, r: &Row) {
                     .collect();
                 s.fill("detail.patch_overlap", &[("m", &others.join(", "))])
             } else {
-                words::finding(h, &l)
+                words::finding(h, &l) + &words::risks(h, &l)
             };
             let text = s.named(&text);
             let (severity, name) = match h.severity {

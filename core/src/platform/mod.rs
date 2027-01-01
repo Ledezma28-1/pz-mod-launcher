@@ -110,7 +110,15 @@ pub fn can_download() -> bool {
 
 pub fn https_get(url: &str, most: usize) -> Result<Vec<u8>, String> {
     allowed(url)?;
-    os::https_get(url, most, None)
+    os::https_get(url, None, most, None)
+}
+
+pub fn https_post(url: &str, form: &str, most: usize) -> Result<Vec<u8>, String> {
+    allowed(url)?;
+    if !form.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("formulario no válido".into());
+    }
+    os::https_get(url, Some(form), most, None)
 }
 
 pub fn https_download(
@@ -119,7 +127,7 @@ pub fn https_download(
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<Vec<u8>, String> {
     allowed(url)?;
-    os::https_get(url, most, Some(&mut progress))
+    os::https_get(url, None, most, Some(&mut progress))
 }
 
 pub(crate) type Progress<'a> = &'a mut dyn FnMut(u64, Option<u64>);
@@ -223,6 +231,10 @@ pub(crate) fn sandbox_fs_sees(filesystems: &str, home: &Path, path: &Path) -> bo
 
 pub fn game_processes() -> Vec<u32> {
     os::game_processes()
+}
+
+pub fn total_memory() -> Option<u64> {
+    os::total_memory()
 }
 
 pub fn free_space(folder: &Path) -> Option<u64> {

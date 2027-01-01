@@ -14,6 +14,7 @@ pub struct AppSettings {
     pub update_mode: UpdateMode,
     pub save_copies: bool,
     pub save_copies_keep: u8,
+    pub workshop_status: bool,
 }
 
 impl Default for AppSettings {
@@ -25,6 +26,7 @@ impl Default for AppSettings {
             update_mode: UpdateMode::default(),
             save_copies: true,
             save_copies_keep: 5,
+            workshop_status: true,
         }
     }
 }

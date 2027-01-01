@@ -419,6 +419,13 @@ impl Class {
         })
     }
 
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        self.constants.iter().filter_map(|c| match c {
+            Constant::Str(n) => self.utf8(*n),
+            _ => None,
+        })
+    }
+
     pub fn strings_utf8(&self) -> impl Iterator<Item = &str> {
         self.constants.iter().filter_map(|c| match c {
             Constant::Utf8(s) => Some(s.as_str()),

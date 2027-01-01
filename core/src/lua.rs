@@ -40,12 +40,90 @@ fn long_open(s: &[u8]) -> Option<usize> {
     (s.get(1 + eq) == Some(&b'[')).then_some(eq)
 }
 
-fn tokens(src: &str) -> Vec<(Tok, u32)> {
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Fault {
+    Text,
+    Long,
+    Open(String),
+    Close(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Broken {
+    pub line: u32,
+    pub fault: Fault,
+}
+
+fn broken(t: &[(Tok, u32)], cut: Option<Broken>) -> Option<Broken> {
+    let fault = |line: u32, fault: Fault| Some(Broken { line, fault });
+    let mut open: Vec<(&str, u32)> = Vec::new();
+    for (i, (tok, line)) in t.iter().enumerate() {
+        if cut.as_ref().is_some_and(|c| *line >= c.line) {
+            return cut;
+        }
+        let field = i > 0 && (sym(t.get(i - 1), ".") || sym(t.get(i - 1), ":"));
+        match tok {
+            Tok::Name(n) if !field => match n.as_str() {
+                "function" | "if" | "repeat" | "while" | "for" => {
+                    let n = KEYWORDS
+                        .iter()
+                        .find(|k| *k == n)
+                        .copied()
+                        .unwrap_or_default();
+                    open.push((n, *line));
+                }
+                "do" => match open.last_mut() {
+                    Some(o @ ("while" | "for", _)) => o.0 = "do",
+                    _ => open.push(("do", *line)),
+                },
+                "end" => match open.pop() {
+                    Some(("function" | "if" | "do", _)) => (),
+                    Some((o, l)) => return fault(l, Fault::Open(o.into())),
+                    None => return fault(*line, Fault::Close("end".into())),
+                },
+                "until" => match open.pop() {
+                    Some(("repeat", _)) => (),
+                    Some((o, l)) => return fault(l, Fault::Open(o.into())),
+                    None => return fault(*line, Fault::Close("until".into())),
+                },
+                _ => (),
+            },
+            Tok::Sym(y @ ("(" | "{" | "[")) => open.push((y, *line)),
+            Tok::Sym(y @ (")" | "}" | "]")) => {
+                let wants = match *y {
+                    ")" => "(",
+                    "}" => "{",
+                    _ => "[",
+                };
+                match open.pop() {
+                    Some((o, _)) if o == wants => (),
+                    Some((o, l)) => return fault(l, Fault::Open(o.into())),
+                    None => return fault(*line, Fault::Close((*y).into())),
+                }
+            }
+            _ => (),
+        }
+    }
+    cut.or_else(|| {
+        open.pop()
+            .and_then(|(o, l)| fault(l, Fault::Open(o.into())))
+    })
+}
+
+fn lex(src: &str) -> (Vec<(Tok, u32)>, Option<Broken>) {
+    let mut cut: Option<Broken> = None;
+    let unified;
+    let src = if src.contains('\r') {
+        unified = src.replace("\r\n", "\n").replace('\r', "\n");
+        &unified
+    } else {
+        src
+    };
     let s = src.as_bytes();
     let mut out = Vec::new();
     let (mut i, mut line) = (0usize, 1u32);
     let count_lines = |a: &[u8]| a.iter().filter(|&&c| c == b'\n').count() as u32;
-    let skip_long = |i: usize, eq: usize| -> usize {
+    let skip_long = |i: usize, eq: usize| -> (usize, bool) {
         let close: Vec<u8> = std::iter::once(b']')
             .chain(std::iter::repeat_n(b'=', eq))
             .chain(std::iter::once(b']'))
@@ -54,7 +132,7 @@ fn tokens(src: &str) -> Vec<(Tok, u32)> {
         s[from..]
             .windows(close.len())
             .position(|w| w == close.as_slice())
-            .map_or(s.len(), |p| from + p + close.len())
+            .map_or((s.len(), false), |p| (from + p + close.len(), true))
     };
     while i < s.len() {
         let c = s[i];
@@ -65,7 +143,16 @@ fn tokens(src: &str) -> Vec<(Tok, u32)> {
             i += 1;
         } else if s[i..].starts_with(b"--") {
             let end = match long_open(&s[i + 2..]) {
-                Some(eq) => skip_long(i + 2, eq),
+                Some(eq) => {
+                    let (end, closed) = skip_long(i + 2, eq);
+                    if !closed {
+                        cut.get_or_insert(Broken {
+                            line,
+                            fault: Fault::Long,
+                        });
+                    }
+                    end
+                }
                 None => s[i..]
                     .iter()
                     .position(|&c| c == b'\n')
@@ -74,7 +161,13 @@ fn tokens(src: &str) -> Vec<(Tok, u32)> {
             line += count_lines(&s[i..end]);
             i = end;
         } else if let Some(eq) = long_open(&s[i..]) {
-            let end = skip_long(i, eq);
+            let (end, closed) = skip_long(i, eq);
+            if !closed {
+                cut.get_or_insert(Broken {
+                    line,
+                    fault: Fault::Long,
+                });
+            }
             line += count_lines(&s[i..end]);
             out.push((Tok::Value, line));
             i = end;
@@ -82,6 +175,12 @@ fn tokens(src: &str) -> Vec<(Tok, u32)> {
             let mut j = i + 1;
             while j < s.len() && s[j] != c && s[j] != b'\n' {
                 j += if s[j] == b'\\' { 2 } else { 1 };
+            }
+            if s.get(j) != Some(&c) {
+                cut.get_or_insert(Broken {
+                    line,
+                    fault: Fault::Text,
+                });
             }
             let inner = &src[(i + 1).min(j)..j.min(s.len())];
             let path_like = !inner.is_empty()
@@ -97,7 +196,9 @@ fn tokens(src: &str) -> Vec<(Tok, u32)> {
                 },
                 line,
             ));
-            i = (j + 1).min(s.len());
+            let end = (j + 1).min(s.len());
+            line += count_lines(&s[i..end]);
+            i = end;
         } else if c.is_ascii_alphabetic() || c == b'_' {
             let j = i + s[i..]
                 .iter()
@@ -119,7 +220,7 @@ fn tokens(src: &str) -> Vec<(Tok, u32)> {
             i += src[i..].chars().next().map_or(1, char::len_utf8);
         }
     }
-    out
+    (out, cut)
 }
 
 fn is(t: Option<&(Tok, u32)>, name: &str) -> bool {
@@ -184,7 +285,10 @@ const MAX_CONDITION: usize = 1000;
 const MAX_DEPTH: usize = 1000;
 
 pub fn definitions(src: &str) -> Vec<Def> {
-    let t = tokens(src);
+    definitions_in(&lex(src).0)
+}
+
+fn definitions_in(t: &[(Tok, u32)]) -> Vec<Def> {
     let mut locals: BTreeSet<String> = BTreeSet::new();
     let mut found: Vec<Found> = Vec::new();
     let mut stack: Vec<Frame> = Vec::new();
@@ -247,7 +351,7 @@ pub fn definitions(src: &str) -> Vec<Def> {
                 }
             }
             Tok::Name(n) if n == "function" => {
-                let named = dotted(&t, i + 1).filter(|(_, after)| sym(t.get(*after), "("));
+                let named = dotted(t, i + 1).filter(|(_, after)| sym(t.get(*after), "("));
                 let open = named.as_ref().map_or(i + 1, |(_, after)| *after);
                 if sym(t.get(open), "(") {
                     let mut j = open + 1;
@@ -307,7 +411,7 @@ pub fn definitions(src: &str) -> Vec<Def> {
                         .take_while(|(x, _)| !matches!(x, Tok::Name(y) if y == "then"))
                         .any(|(x, _)| matches!(x, Tok::Name(y) if y == "isServer"));
                 let missing = (n == "if" && is(t.get(i + 1), "not"))
-                    .then(|| dotted(&t, i + 2))
+                    .then(|| dotted(t, i + 2))
                     .flatten()
                     .filter(|(_, after)| is(t.get(*after), "then"))
                     .map(|(parts, _)| parts.join("."));
@@ -330,7 +434,7 @@ pub fn definitions(src: &str) -> Vec<Def> {
                     || sym(prev, ",")
                     || is(prev, "local")
                     || is(prev, "function"));
-                if starts && let Some((parts, after)) = dotted(&t, i) {
+                if starts && let Some((parts, after)) = dotted(t, i) {
                     if top
                         && parts.len() == 3
                         && parts[0] == "Events"
@@ -360,7 +464,7 @@ pub fn definitions(src: &str) -> Vec<Def> {
                             i = after + 1;
                             continue;
                         }
-                        let keeps = dotted(&t, after + 1)
+                        let keeps = dotted(t, after + 1)
                             .is_some_and(|(p, a)| p == parts && is(t.get(a), "or"));
                         if top && !keeps {
                             found.push(Found {
@@ -396,7 +500,7 @@ pub fn definitions(src: &str) -> Vec<Def> {
         }
         i += 1;
     }
-    let read = values_read(&t);
+    let read = values_read(t);
     found
         .into_iter()
         .filter(|f| !f.guarded)
@@ -457,13 +561,20 @@ fn values_read(t: &[(Tok, u32)]) -> BTreeSet<String> {
 
 const MAX_FILE: u64 = 16 << 20;
 
-pub fn definitions_of(path: &Path) -> Vec<Def> {
+pub fn read_of(path: &Path) -> (Vec<Def>, Option<Broken>) {
     let path = crate::paths::long(path);
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_FILE) {
-        return Vec::new();
+        return Default::default();
     }
     std::fs::read(path)
-        .map(|b| definitions(&String::from_utf8_lossy(&b)))
+        .map(|b| {
+            let src = String::from_utf8_lossy(&b);
+            let (t, cut) = lex(&src);
+            let fault = (!src.starts_with('\u{1b}'))
+                .then(|| broken(&t, cut))
+                .flatten();
+            (definitions_in(&t), fault)
+        })
         .unwrap_or_default()
 }
 

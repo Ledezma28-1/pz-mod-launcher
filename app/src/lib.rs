@@ -1,3 +1,4 @@
+mod commands_known;
 mod commands_sandbox;
 mod commands_saves;
 mod commands_server_import;
@@ -29,6 +30,7 @@ use pzmm_core::steamworks::{self, Steamworks};
 use pzmm_core::version::Version;
 use pzmm_core::{PZ_APP_ID, backups, bisect, diagnosis, launch, links, order, steam, zb};
 
+pub use commands_known::mod_fine;
 pub use commands_sandbox::*;
 pub use commands_saves::*;
 pub use commands_server_import::*;
@@ -222,7 +224,13 @@ pub fn settings_set(app: App, s: AppSettings) -> R<()> {
     let e = app.state();
     let mut current = lock(&e.settings);
     app_settings::write(&settings_file()?, &s).map_err(err)?;
+    let asks = current.workshop_status != s.workshop_status;
     *current = s;
+    drop(current);
+    if asks {
+        lock(&e.counts).clear();
+        app.tell(Event::ModsChanged);
+    }
     Ok(())
 }
 
@@ -1251,6 +1259,7 @@ fn context<'a>(
         maps: p.maps.clone(),
         sections: p.sections.clone(),
         urban: pzmm_core::maps::game_urban(&j.folder),
+        known: conflicts::Known::default(),
     }
 }
 
@@ -1322,9 +1331,12 @@ fn view_of(app: &App, id: &str) -> R<ProfileView> {
             .collect();
         ScannedMod::lua_all_with(&with_lua, &counted("lua"));
         tell("conflicts", 0, 0);
-        let ctx = context(&j, &p, &media);
+        let mut ctx = context(&j, &p, &media);
+        ctx.known = commands_known::known(e, &j, &p, &resolved);
+        commands_known::ask_status(app, &resolved);
         let findings = conflicts::analyze_with(&resolved, &vis, &ctx, &counted("conflicts"));
         let mut v = ProfileView::of(&p, &resolved, findings);
+        v.settings.memory = ctx.known.memory.take();
         v.settings.meter_options = meter_options(ctx.zb.as_deref(), &p.zombiebuddy.policy);
         logging::info(&format!("analysis of {id}: done in {:?}", start.elapsed()));
         let signature = signature_count(&p, &vis);
@@ -2365,6 +2377,10 @@ fn save_measurement(
         jfr,
         mods_loaded_s: mods_loaded,
         without: left_out,
+        active: store()
+            .ok()
+            .and_then(|a| a.load(&owner).ok())
+            .map(|p| p.mods.iter().filter(|m| m.enabled).count()),
     };
     pzmm_core::measurements::save(&store()?.folder(&owner), &m).map_err(err)?;
     app.tell(Event::Measurement(owner.to_string()));
@@ -2663,7 +2679,15 @@ fn why_not_loaded(findings: &[conflicts::Finding], id: &str) -> Option<String> {
         .iter()
         .filter(about)
         .find(|f| f.severity == conflicts::Severity::Blocks)
-        .or_else(|| findings.iter().find(about))
+        .or_else(|| {
+            let other = |f: &&conflicts::Finding| {
+                !matches!(
+                    f.kind,
+                    conflicts::Kind::JavaCan { .. } | conflicts::Kind::LuaBroken { .. }
+                )
+            };
+            findings.iter().filter(other).find(about)
+        })
         .and_then(|f| serde_json::to_value(&f.kind).ok())
         .and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(str::to_string))
 }
@@ -3516,7 +3540,8 @@ pub fn profile_count(app: App, id: String) -> R<Count> {
     let start = Instant::now();
     let resolved = entries_to_analyze(e, &p, &vis);
     let media = game_media(e)?;
-    let ctx = context(&j, &p, &media);
+    let mut ctx = context(&j, &p, &media);
+    ctx.known = commands_known::known(e, &j, &p, &resolved);
     let active = resolved.iter().filter(|x| x.enabled).count();
     logging::info(&format!("count of {id}: {active} enabled"));
     let r = Count::of(&p, &conflicts::analyze(&resolved, &vis, &ctx));

@@ -103,6 +103,12 @@ pub(super) fn symbol(h: Handle, name: &CStr) -> Option<*const c_void> {
     (!p.is_null()).then_some(p.cast_const())
 }
 
+pub fn total_memory() -> Option<u64> {
+    let t = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let l = t.lines().find_map(|l| l.strip_prefix("MemTotal:"))?;
+    Some(l.split_whitespace().next()?.parse::<u64>().ok()? * 1024)
+}
+
 pub fn free_space(folder: &Path) -> Option<u64> {
     let out = std::process::Command::new("df")
         .arg("-Pk")
@@ -217,6 +223,7 @@ fn in_path(program: &str) -> bool {
 
 pub(crate) fn https_get(
     url: &str,
+    form: Option<&str>,
     most: usize,
     mut progress: Option<super::Progress>,
 ) -> Result<Vec<u8>, String> {
@@ -228,6 +235,10 @@ pub(crate) fn https_get(
         .ok_or("para usar la red hace falta curl o wget")?;
     let mut child = std::process::Command::new(program)
         .args(*args)
+        .args(form.into_iter().flat_map(|f| {
+            let curl = *program == "curl";
+            [if curl { "--data-raw" } else { "--post-data" }, f]
+        }))
         .arg(url)
         .env("LC_ALL", "C")
         .stdout(Stdio::piped())
